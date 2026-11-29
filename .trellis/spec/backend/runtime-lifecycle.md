@@ -159,10 +159,19 @@ Frontend controller eviction alone is not backend process cleanup.
   transport failure rolls back only flags that were previously idle. Compaction
   is tracked separately so `CompactionEnd` cannot clear an ongoing agent turn.
   `ChatSessionState` exposes both `activeTurn` and `compacting` from `state()` /
-  `states()`. The shared `runtimeActivityFromStates` includes running compactions
+  `states()`. The shared `chatRuntimeShowsActivity` includes running compactions
   in Desktop/WebUI/mobile sidebar activity. Frontend `compacting?: boolean`
   tolerates older Host responses. Do not set `activeTurn` for compaction or widen
   `chatRuntimeHasOpenTurn`: turn adoption and prompt handling need the real turn.
+- `ChatSessionState` is three independent machines: process (`snapshot.state`),
+  readiness (`initialized`) and work (`activeTurn`, `compacting`). Frontend code
+  reads them only through `shared/chat/chat-session-runtime-model.ts`:
+  `chatRuntimeProcessLive` (running or starting), `chatRuntimeAcceptsCommands`
+  (initialized and running; passive RPCs must not start Pi), `chatRuntimeBusy`
+  (turn or compaction flag), `chatRuntimeHasOpenTurn`, `chatRuntimeShowsActivity`.
+  Do not re-derive them from raw fields at call sites. The CLI `session.status`
+  `state` comes from `SessionRunState` in `session_ops.rs`; keep its table test
+  in step with `agent-control.md`.
 - A `prompt` that flips an idle active-turn flag records its command id as the
   flag owner; `send` injects `pilo-prompt-<n>` when the caller sends none. Pi
   echoes the id in its prompt response. The owned flag rolls back when that
