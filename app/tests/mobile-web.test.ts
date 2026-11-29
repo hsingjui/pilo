@@ -706,6 +706,18 @@ test("mobile toasts adapt to narrow viewports, safe area, visible close button, 
 	await narrow.waitFor("id:app-toast-overlay", { state: "gone" });
 });
 
+test("mobile chat shows compaction from the chat runtime", async () => {
+	const app = await open("./mobile-web-fixture.tsx", {
+		platform: "ios",
+		locale: "en-US",
+		width: 390,
+		height: 844,
+		storage: { "fixture.scenario": "compacting" },
+	});
+
+	await app.waitFor("id:chat-compacting");
+});
+
 test("mobile composer collapses empty textarea and edit buttons while external Pi is running", async () => {
 	const locked = await open("./mobile-web-fixture.tsx", {
 		platform: "ios",

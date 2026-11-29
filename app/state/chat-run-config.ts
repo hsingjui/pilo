@@ -64,7 +64,6 @@ export type ChatRunConfigState = {
 	session: ChatSessionRuntimeState | null;
 	/** The saved session's header has no metadata. */
 	headerMissing: boolean;
-	compacting: boolean;
 	changing: boolean;
 	/** The first config read for this chat finished (or Pi was unreachable). */
 	ready: boolean;
@@ -86,8 +85,9 @@ type BackgroundSend = {
 const RPC_TIMEOUT_MS = 10_000;
 
 /**
- * The open chat's runtime configuration — model, thinking level, session
- * overlay and compaction state — driven by Pi RPCs and session events.
+ * The open chat's runtime configuration — model, thinking level and session
+ * overlay — driven by Pi RPCs and session events. Compaction is runtime work
+ * state: read it from the chat runtime (`ComposerStore.compacting`).
  *
  * Saved sessions (`sessionPath` set) seed from history metadata and keep the
  * selection local until Pi runs, when a dirty selection is pushed. A chat
@@ -156,7 +156,6 @@ export class ChatRunConfigStore {
 			thinkingDirty: false,
 			session: null,
 			headerMissing: false,
-			compacting: false,
 			changing: !!background,
 			ready: false,
 			error: null,
@@ -363,7 +362,7 @@ export class ChatRunConfigStore {
 			.catch(() => null);
 		if (request !== this.requests || open !== this.opens) return;
 		if (!runtime || runtime.snapshot.state !== "running") {
-			this.update({ ready: true, compacting: runtime?.compacting ?? false });
+			this.update({ ready: true });
 			return;
 		}
 		if (apply && runtime.initialized) {
@@ -433,18 +432,13 @@ export class ChatRunConfigStore {
 		}
 	}
 
-	/** Session events move compaction state and refresh stats during a turn. */
+	/** Session events refresh the config and stats during a turn. */
 	private applyEvent(event: PiloClientEvent): void {
 		switch (event.type) {
-			case "compaction_start":
-				this.update({ compacting: true });
-				return;
 			case "compaction_end":
-				this.update({ compacting: false });
 				void this.refreshStats();
 				return;
 			case "pi_reattached":
-				this.update({ compacting: event.compacting });
 				void this.refresh();
 				return;
 			case "process_state":

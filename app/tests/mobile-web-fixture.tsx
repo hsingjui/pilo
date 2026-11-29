@@ -259,6 +259,7 @@ async function run() {
 	}
 
 	const queueScenario = scenario === "queue" || scenario === "queue-offline";
+	const compactingScenario = scenario === "compacting";
 	const externalReadOnlyScenario =
 		scenario === "external-readonly" || scenario === "external-readonly-draft";
 	const s1Key = chatSessionKey("p1", "s1");
@@ -275,7 +276,7 @@ async function run() {
 		projects:
 			scenario === "multi-project" ? [project, secondProject] : [project],
 		sessions: async (projectId) => (projectId === "p1" ? sessions : []),
-		chatSessions: queueScenario
+		chatSessions: compactingScenario
 			? ([
 					{
 						sessionKey: s1Key,
@@ -284,10 +285,23 @@ async function run() {
 						prepared: true,
 						initialized: true,
 						snapshot: { state: "running", generation: 1 },
-						activeTurn: { id: "t1" },
+						activeTurn: null,
+						compacting: true,
 					},
 				] as unknown as ChatSessionRuntimeState[])
-			: undefined,
+			: queueScenario
+				? ([
+						{
+							sessionKey: s1Key,
+							projectId: "p1",
+							sessionPath: "/sessions/s1.jsonl",
+							prepared: true,
+							initialized: true,
+							snapshot: { state: "running", generation: 1 },
+							activeTurn: { id: "t1" },
+						},
+					] as unknown as ChatSessionRuntimeState[])
+				: undefined,
 		onCommand: queueScenario
 			? (sessionKey, command) => {
 					const type = String(command.type ?? "");
@@ -337,6 +351,32 @@ async function run() {
 			return { method: "trash" };
 		},
 		themeSettings,
+		onSnapshot: (sessionKey) =>
+			compactingScenario && sessionKey === s1Key
+				? {
+						eventSequence: 0,
+						sessionKey,
+						generation: 1,
+						history: {
+							history: {
+								events: [
+									{
+										type: "user_message_start",
+										text: "Compact this session",
+										timestampMs: 1000,
+										sourceEntryId: "u1",
+									},
+								],
+								model: null,
+								thinkingLevel: null,
+								name: null,
+								sourceMessageCount: 1,
+							},
+							fingerprint: null,
+						},
+						live: { type: "idle" },
+					}
+				: undefined,
 		history: async (sessionPath) =>
 			sessionPath === "/sessions/s1.jsonl"
 				? [
@@ -443,7 +483,6 @@ async function run() {
 		thinkingLevel: "medium",
 		thinkingLevels: ["off", "low", "medium", "high"],
 		ready: true,
-		compacting: false,
 		modelDirty: false,
 		thinkingDirty: false,
 		headerMissing: false,
@@ -577,7 +616,7 @@ async function run() {
 		mount(MobileAppShell, shellProps);
 	}
 	await store.start();
-	if (queueScenario || externalReadOnlyScenario) {
+	if (queueScenario || externalReadOnlyScenario || compactingScenario) {
 		store.selectSession("p1", "/sessions/s1.jsonl");
 	}
 	if (externalReadOnlyScenario) {
