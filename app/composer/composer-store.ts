@@ -54,6 +54,7 @@ import {
 	chatRuntimeHasOpenTurn,
 	runtimeSessionPathKey,
 } from "@shared/chat/chat-session-runtime-model";
+import { ChatSubmitAttempt } from "@shared/chat/chat-submit-attempt";
 import { appLocale, t } from "../shell/i18n";
 import { rememberLocalChatImages } from "../chat/chat-user-image-cache";
 import { requestPiRpcOutcome } from "../client/chat-rpc";
@@ -235,7 +236,7 @@ export class ComposerStore {
 	 * or sends without a queue), so Stop can end it at any stage.
 	 */
 	private readonly activeSubmits = signal<
-		ReadonlyMap<string, { dispatched: boolean; stopped: boolean }>
+		ReadonlyMap<string, ChatSubmitAttempt>
 	>(new Map());
 	/**
 	 * A plain prompt that is starting Pi or awaiting Pi's prompt reply while
@@ -243,7 +244,7 @@ export class ComposerStore {
 	 */
 	private readonly startingPrompts = new Map<
 		string,
-		{ dispatched: boolean; stopped: boolean; settled: Promise<boolean> }
+		{ attempt: ChatSubmitAttempt; settled: Promise<boolean> }
 	>();
 	private readonly startingPromptSessions = signal<ReadonlySet<string>>(
 		new Set(),
@@ -653,11 +654,7 @@ export class ComposerStore {
 
 	private setStartingPrompt(
 		sessionKey: string,
-		entry: {
-			dispatched: boolean;
-			stopped: boolean;
-			settled: Promise<boolean>;
-		} | null,
+		entry: { attempt: ChatSubmitAttempt; settled: Promise<boolean> } | null,
 	) {
 		if (entry) {
 			this.startingPrompts.set(sessionKey, entry);
@@ -675,7 +672,7 @@ export class ComposerStore {
 
 	private setActiveSubmit(
 		sessionKey: string,
-		submit: { dispatched: boolean; stopped: boolean } | null,
+		submit: ChatSubmitAttempt | null,
 	) {
 		this.activeSubmits.update((submits) => {
 			const next = new Map(submits);
@@ -960,7 +957,7 @@ export class ComposerStore {
 
 	private async ensureStartedForSubmit(
 		target: ComposerTarget,
-		submit: { stopped: boolean },
+		submit: ChatSubmitAttempt,
 		onStarting?: () => void,
 		inBackground = false,
 	): Promise<boolean> {
@@ -1015,7 +1012,7 @@ export class ComposerStore {
 			scheduled,
 		}: { draft?: ComposerDraft; scheduled?: ChatSessionRuntimeState } = {},
 	) {
-		const submit = { dispatched: false, stopped: false };
+		const submit = new ChatSubmitAttempt();
 		this.setActiveSubmit(target.sessionKey, submit);
 		if (draft) {
 			this.historyCursor = null;
@@ -1057,8 +1054,7 @@ export class ComposerStore {
 						)
 							return false;
 					}
-					submit.dispatched = true;
-					return true;
+					return submit.dispatch();
 				},
 			);
 			if (submit.stopped && outcome.type === "not_sent") return;
@@ -1237,26 +1233,12 @@ export class ComposerStore {
 			!target.sessionPath &&
 			!isTemporarySessionKey(target.sessionKey);
 		let resolveSettled: ((ok: boolean) => void) | undefined;
-		const submit = { dispatched: false, stopped: false };
+		const submit = new ChatSubmitAttempt();
 		if (nonBlockingStart) {
 			const settled = new Promise<boolean>((resolve) => {
 				resolveSettled = resolve;
 			});
-			this.setStartingPrompt(target.sessionKey, {
-				get dispatched() {
-					return submit.dispatched;
-				},
-				set dispatched(next: boolean) {
-					submit.dispatched = next;
-				},
-				get stopped() {
-					return submit.stopped;
-				},
-				set stopped(next: boolean) {
-					submit.stopped = next;
-				},
-				settled,
-			});
+			this.setStartingPrompt(target.sessionKey, { attempt: submit, settled });
 		} else {
 			this.setActiveSubmit(target.sessionKey, submit);
 		}
@@ -1296,8 +1278,8 @@ export class ComposerStore {
 				: undefined;
 			let pendingStartDispatched = true;
 			if (pendingStart) {
-				if (delivery === "send_now" && !pendingStart.dispatched) {
-					pendingStart.stopped = true;
+				if (delivery === "send_now" && !pendingStart.attempt.dispatched) {
+					pendingStart.attempt.stop();
 					pendingStartDispatched = false;
 				}
 				const started = await pendingStart.settled;
@@ -1366,34 +1348,31 @@ export class ComposerStore {
 			let disposition: PiPromptResult["disposition"] | undefined;
 			if (stillRunning) {
 				if (this.queue && delivery !== "send_now") {
-					submit.dispatched = true;
+					submit.dispatch();
 					await this.queue.enqueue(target, delivery, submission);
 				} else {
 					const sentWithQueue =
 						delivery === "send_now" &&
 						(await this.queue?.sendNow?.(target, submission, this, () => {
-							if (submit.stopped) return false;
-							submit.dispatched = true;
-							return true;
+							return submit.dispatch();
 						}));
 					if (!sentWithQueue) {
 						for (const command of this.commandFor(delivery, submission)) {
-							if (submit.stopped) return;
-							submit.dispatched = true;
+							if (!submit.dispatch()) return;
 							// oxlint-disable-next-line no-await-in-loop -- `abort` must precede `prompt`.
 							await this.client.sendChatCommand(target.sessionKey, command);
 						}
 					}
 				}
 			} else if (isExtensionCommand && slash) {
-				submit.dispatched = true;
+				submit.dispatch();
 				await this.client.sendChatCommand(target.sessionKey, {
 					type: "prompt",
 					message: slash.raw,
 				});
 			} else {
 				localStatus("sending");
-				submit.dispatched = true;
+				submit.dispatch();
 				const queueOwner = this.queue?.queueOwner;
 				const outcome = await requestPiRpcOutcome<PiPromptResult>(
 					this.client,
@@ -1520,11 +1499,10 @@ export class ComposerStore {
 		if (!target) return;
 		const submit =
 			this.activeSubmits().get(target.sessionKey) ??
-			this.startingPrompts.get(target.sessionKey);
+			this.startingPrompts.get(target.sessionKey)?.attempt;
 		if (submit) {
-			submit.stopped = true;
 			// Nothing has reached Pi yet: cancel any locally queued follow-ups and exit.
-			if (!submit.dispatched && !chatRuntimeBusy(this.chatState())) {
+			if (!submit.stop() && !chatRuntimeBusy(this.chatState())) {
 				await this.queue?.clearForStop?.(target, this);
 				return;
 			}

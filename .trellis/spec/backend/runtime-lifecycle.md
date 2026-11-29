@@ -172,6 +172,12 @@ Frontend controller eviction alone is not backend process cleanup.
   Do not re-derive them from raw fields at call sites. The CLI `session.status`
   `state` comes from `SessionRunState` in `session_ops.rs`; keep its table test
   in step with `agent-control.md`.
+- A composer submission's way to Pi is `ChatSubmitAttempt`
+  (`shared/chat/chat-submit-attempt.ts`): `pending → dispatched → aborted` or
+  `pending → cancelled`. Mark the send with `dispatch()` (false once stopped)
+  right before Pi or its queue can take the input; Stop calls `stop()`, which
+  answers whether Pi must be aborted. Do not track ad hoc `dispatched`/`stopped`
+  booleans beside it.
 - A `prompt` that flips an idle active-turn flag records its command id as the
   flag owner; `send` injects `pilo-prompt-<n>` when the caller sends none. Pi
   echoes the id in its prompt response. The owned flag rolls back when that
