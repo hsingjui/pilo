@@ -584,6 +584,49 @@ pub(crate) async fn trash(
     Ok(json!({"sessionKey": target.key, "deleted": true, "result": result}))
 }
 
+/// `session.status`'s `state`: one value from the Host runtime's process
+/// lifecycle and its turn/compaction flags. A compaction wins over an open turn,
+/// and a starting Pi counts as running because it may already own a prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionRunState {
+    NotRunning,
+    Error,
+    Compacting,
+    Running,
+    Idle,
+}
+
+impl SessionRunState {
+    fn of(state: Option<&ChatSessionState>) -> Self {
+        let Some(state) = state else {
+            return Self::NotRunning;
+        };
+        match state.snapshot.state {
+            PiProcessState::Stopped | PiProcessState::Stopping => Self::NotRunning,
+            PiProcessState::Failed => Self::Error,
+            _ if state.compacting => Self::Compacting,
+            PiProcessState::Starting => Self::Running,
+            PiProcessState::Running if state.active_turn => Self::Running,
+            PiProcessState::Running => Self::Idle,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NotRunning => "not_running",
+            Self::Error => "error",
+            Self::Compacting => "compacting",
+            Self::Running => "running",
+            Self::Idle => "idle",
+        }
+    }
+
+    /// A Pi process holds the session, so its transcript snapshot is worth reading.
+    fn has_live_process(self) -> bool {
+        matches!(self, Self::Compacting | Self::Running | Self::Idle)
+    }
+}
+
 /// A one-shot status read. It never starts Pi or subscribes to events.
 pub(crate) async fn status(
     runtime: &Runtime,
@@ -593,19 +636,11 @@ pub(crate) async fn status(
     let target = resolve(runtime, project, id).await?;
     let session_id = target.session_id();
     let process = target.state.as_ref().map(|state| state.snapshot.state);
-    let state = match (&target.state, process) {
-        (None, _) | (_, Some(PiProcessState::Stopped | PiProcessState::Stopping)) => "not_running",
-        (_, Some(PiProcessState::Failed)) => "error",
-        (Some(state), _) if state.compacting => "compacting",
-        (Some(state), _) if state.active_turn || process == Some(PiProcessState::Starting) => {
-            "running"
-        }
-        _ => "idle",
-    };
+    let state = SessionRunState::of(target.state.as_ref());
     let mut turn = Value::Null;
     let mut running_tools = Value::Null;
     let mut last_assistant = None;
-    if matches!(state, "running" | "compacting" | "idle")
+    if state.has_live_process()
         && let Ok(snapshot) = runtime
             .chat_transcript_snapshot(
                 &target.key,
@@ -650,7 +685,7 @@ pub(crate) async fn status(
     }
     Ok(json!({
         "sessionId": session_id,
-        "state": state,
+        "state": state.as_str(),
         "turn": turn,
         "runningTools": running_tools,
         "lastAssistantMessage": last_assistant,

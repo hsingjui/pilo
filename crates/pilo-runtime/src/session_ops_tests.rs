@@ -66,3 +66,51 @@ fn messages_and_titles_are_validated() {
     assert!(validate_title(" ").is_err());
     assert!(validate_title("Release notes").is_ok());
 }
+
+#[test]
+fn session_run_state_follows_process_then_compaction_then_turn() {
+    use crate::session_snapshot::PiSessionSnapshot;
+    fn state(process: PiProcessState, active_turn: bool, compacting: bool) -> ChatSessionState {
+        ChatSessionState {
+            session_key: "key".to_owned(),
+            project_id: "project".to_owned(),
+            session_path: None,
+            prepared: true,
+            initialized: true,
+            active_turn,
+            compacting,
+            cache_keep_alive: None,
+            snapshot: PiSessionSnapshot {
+                generation: 1,
+                state: process,
+                connection: None,
+                project_id: Some("project".to_owned()),
+            },
+        }
+    }
+    use PiProcessState::*;
+    let cases = [
+        (Stopped, true, true, "not_running"),
+        (Stopping, true, false, "not_running"),
+        (Failed, true, true, "error"),
+        (Starting, false, false, "running"),
+        (Starting, false, true, "compacting"),
+        (Running, false, false, "idle"),
+        (Running, true, false, "running"),
+        (Running, true, true, "compacting"),
+        (Running, false, true, "compacting"),
+    ];
+    assert_eq!(SessionRunState::of(None).as_str(), "not_running");
+    for (process, active_turn, compacting, expected) in cases {
+        let run = SessionRunState::of(Some(&state(process, active_turn, compacting)));
+        assert_eq!(
+            run.as_str(),
+            expected,
+            "{process:?} turn={active_turn} compacting={compacting}"
+        );
+        assert_eq!(
+            run.has_live_process(),
+            matches!(expected, "running" | "compacting" | "idle")
+        );
+    }
+}
