@@ -22,6 +22,7 @@ import type {
 	SessionHistoryResult,
 } from "@shared/api/sessions-types";
 import type { AssistantPendingStatus } from "@shared/chat/chat-activity-state";
+import { chatRuntimeBusy } from "@shared/chat/chat-session-runtime-model";
 import { createConversationState } from "@shared/chat/conversation-reducer";
 import {
 	markExternalTurnLive,
@@ -1239,8 +1240,8 @@ export class ChatTranscriptStore {
 					return;
 				}
 				after = snapshot.eventSequence;
-				if (!settled && (runtime?.activeTurn || runtime?.compacting)) {
-					if (runtime.activeTurn && snapshot.liveElapsedMs !== undefined) {
+				if (!settled && chatRuntimeBusy(runtime)) {
+					if (runtime?.activeTurn && snapshot.liveElapsedMs !== undefined) {
 						waitingClockStartedAtMs =
 							performance.now() - snapshot.liveElapsedMs;
 					}

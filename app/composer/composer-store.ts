@@ -49,6 +49,8 @@ import {
 } from "@shared/chat/session-mentions";
 import type { ComposerSuggestion } from "@shared/chat/composer-suggestions";
 import {
+	chatRuntimeAcceptsCommands,
+	chatRuntimeBusy,
 	chatRuntimeHasOpenTurn,
 	runtimeSessionPathKey,
 } from "@shared/chat/chat-session-runtime-model";
@@ -614,10 +616,7 @@ export class ComposerStore {
 		)
 			return;
 		const chat = this.chatState(sessionKey);
-		if (
-			!chat?.initialized ||
-			(chat.snapshot && chat.snapshot.state !== "running")
-		) {
+		if (!chat || !chatRuntimeAcceptsCommands(chat)) {
 			untracked(() => this.cancelPendingCompact(sessionKey));
 			return;
 		}
@@ -700,8 +699,7 @@ export class ComposerStore {
 		if (!sessionKey) return false;
 		const chat = this.chatState(sessionKey);
 		return Boolean(
-			chat?.activeTurn ||
-			chat?.compacting ||
+			chatRuntimeBusy(chat) ||
 			this.startingPromptSessions().has(sessionKey) ||
 			this.transcript?.hasLiveTurn?.(sessionKey),
 		);
@@ -1051,10 +1049,9 @@ export class ComposerStore {
 					if (scheduled) {
 						const chat = this.chatState(target.sessionKey);
 						if (
-							!chat?.initialized ||
+							!chatRuntimeAcceptsCommands(chat) ||
 							this.running(target.sessionKey) ||
-							chat.snapshot?.generation !== scheduled.snapshot?.generation ||
-							(chat.snapshot && chat.snapshot.state !== "running") ||
+							chat?.snapshot?.generation !== scheduled.snapshot?.generation ||
 							(isTemporarySessionKey(target.sessionKey) &&
 								this.targetSignal()?.sessionKey !== target.sessionKey)
 						)
@@ -1316,8 +1313,7 @@ export class ComposerStore {
 				running &&
 				(pendingStartDispatched ||
 					Boolean(
-						this.chatState()?.activeTurn ||
-						this.chatState()?.compacting ||
+						chatRuntimeBusy(this.chatState()) ||
 						this.transcript?.hasLiveTurn?.(target.sessionKey),
 					));
 			if (!stillRunning) {
@@ -1528,11 +1524,7 @@ export class ComposerStore {
 		if (submit) {
 			submit.stopped = true;
 			// Nothing has reached Pi yet: cancel any locally queued follow-ups and exit.
-			if (
-				!submit.dispatched &&
-				!this.chatState()?.activeTurn &&
-				!this.chatState()?.compacting
-			) {
+			if (!submit.dispatched && !chatRuntimeBusy(this.chatState())) {
 				await this.queue?.clearForStop?.(target, this);
 				return;
 			}

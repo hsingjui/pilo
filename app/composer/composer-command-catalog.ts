@@ -3,6 +3,7 @@ import { signal } from "nsh";
 
 import type { HostClient } from "@shared/api/host-client";
 import type { PiCommand } from "@shared/api/pi-runtime-types";
+import { chatRuntimeAcceptsCommands } from "@shared/chat/chat-session-runtime-model";
 import { mergePiCommands } from "@shared/chat/pi-command-suggestions";
 
 import { requestPiRpc } from "../client/chat-rpc";
@@ -99,12 +100,7 @@ export class ComposerCommandCatalog {
 				return;
 			}
 			// Passive `/` completion must never start a stopped Pi process.
-			if (
-				!chat?.initialized ||
-				(chat.snapshot && chat.snapshot.state !== "running")
-			) {
-				return;
-			}
+			if (!chatRuntimeAcceptsCommands(chat)) return;
 			const reply = await requestPiRpc<{ commands: PiCommand[] }>(
 				this.deps.client,
 				target.sessionKey,

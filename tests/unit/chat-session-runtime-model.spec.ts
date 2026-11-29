@@ -4,7 +4,11 @@ import test from "node:test";
 import type { ChatSessionRuntimeState } from "../../shared/api/chat-session-types.ts";
 import {
 	chatRpcRenamesSession,
+	chatRuntimeAcceptsCommands,
+	chatRuntimeBusy,
 	chatRuntimeHasOpenTurn,
+	chatRuntimeProcessLive,
+	chatRuntimeShowsActivity,
 	findReusableChatRuntime,
 	runtimeSessionIdFromKey,
 } from "../../shared/chat/chat-session-runtime-model.ts";
@@ -105,4 +109,68 @@ test("recognizes the Pi rename response that renames a session", () => {
 	);
 	assert.equal(chatRpcRenamesSession("set_session_name"), false);
 	assert.equal(chatRpcRenamesSession(null), false);
+});
+
+test("reads the process, readiness and work machines through one selector each", () => {
+	const base = runtime(
+		JSON.stringify(["project-1", "id"]),
+		"/sessions/a.jsonl",
+	);
+	const states = [
+		"stopped",
+		"starting",
+		"running",
+		"stopping",
+		"failed",
+	] as const;
+	for (const process of states) {
+		for (const initialized of [false, true]) {
+			for (const activeTurn of [false, true]) {
+				for (const compacting of [false, true, undefined]) {
+					const state: ChatSessionRuntimeState = {
+						...base,
+						initialized,
+						activeTurn,
+						compacting,
+						snapshot: { ...base.snapshot, state: process },
+					};
+					const live = process === "running" || process === "starting";
+					const label = JSON.stringify({
+						process,
+						initialized,
+						activeTurn,
+						compacting,
+					});
+					assert.equal(chatRuntimeProcessLive(state), live, label);
+					assert.equal(
+						chatRuntimeAcceptsCommands(state),
+						initialized && process === "running",
+						label,
+					);
+					assert.equal(
+						chatRuntimeBusy(state),
+						activeTurn || compacting === true,
+						label,
+					);
+					assert.equal(
+						chatRuntimeHasOpenTurn(state),
+						activeTurn && live,
+						label,
+					);
+					assert.equal(
+						chatRuntimeShowsActivity(state),
+						(activeTurn && live) ||
+							(compacting === true && process === "running"),
+						label,
+					);
+				}
+			}
+		}
+	}
+	for (const missing of [null, undefined]) {
+		assert.equal(chatRuntimeProcessLive(missing), false);
+		assert.equal(chatRuntimeAcceptsCommands(missing), false);
+		assert.equal(chatRuntimeBusy(missing), false);
+		assert.equal(chatRuntimeShowsActivity(missing), false);
+	}
 });
