@@ -702,8 +702,8 @@ export class ComposerStore {
 		);
 	}
 
-	compacting(): boolean {
-		return Boolean(this.chatState()?.compacting);
+	compacting(sessionKey = this.targetSignal()?.sessionKey): boolean {
+		return Boolean(this.chatState(sessionKey)?.compacting);
 	}
 
 	/**
@@ -1197,7 +1197,7 @@ export class ComposerStore {
 							return false;
 						}
 						if (mode !== "follow_up") return true;
-						if (this.chatState(target.sessionKey)?.compacting) return false;
+						if (this.compacting(target.sessionKey)) return false;
 						// Only slash input requires the previous turn to still be running.
 						return (
 							!chatSubmissionMessage(submission).startsWith("/") ||
