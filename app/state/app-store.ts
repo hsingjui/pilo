@@ -756,8 +756,8 @@ export class AppStore {
 			const bootstraps = this.bootstraps;
 			try {
 				const chat = await this.client.chatState(sessionKey);
-				// A bootstrap applied meanwhile is newer than this answer.
-				if (this.bootstraps === bootstraps) {
+				// Do not overwrite a newer bootstrap or chat event with this read.
+				if (this.bootstraps === bootstraps && !read.again) {
 					this.apply({ type: "chat_session_loaded", sessionKey, chat });
 				}
 			} catch {
