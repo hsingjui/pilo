@@ -9,7 +9,7 @@ use portable_pty::{Child as PtyChild, CommandBuilder, MasterPty, PtySize, native
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::environment::{cached_login_path, default_shell_in_path};
+use crate::environment::{default_shell_in_path, process_launch_path};
 use crate::session::windows_verbatim_path;
 use crate::{ServerState, blocking};
 
@@ -61,7 +61,7 @@ pub(crate) async fn terminal_open(
         })
         .map_err(|error| format!("failed to open terminal PTY: {error}"))?;
 
-    let path = cached_login_path(state).await;
+    let path = process_launch_path(state).await;
     let shell = default_shell_in_path(&path);
     let command = build_terminal_command(&shell, &params.project, &path);
     let child = pair

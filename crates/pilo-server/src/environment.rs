@@ -193,7 +193,7 @@ pub(crate) async fn resolve_pi_executable(
     state: &ServerState,
     requested: Option<&str>,
 ) -> Result<(String, String), String> {
-    let mut path = tool_search_path(&cached_login_path(state).await);
+    let mut path = tool_search_path(&process_launch_path(state).await);
     if let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) {
         let executable = resolve_program(&path, requested);
         if let Some(parent) = Path::new(&executable)
@@ -412,6 +412,19 @@ pub(crate) async fn cached_login_path(state: &ServerState) -> String {
         .lock()
         .await
         .clone()
+}
+
+pub(crate) async fn process_launch_path(state: &ServerState) -> String {
+    // The Windows server can outlive changes to user PATH (e.g. installing the CLI).
+    // A cold cache already reads it; keep previously discovered tool directories too.
+    #[cfg(windows)]
+    if let Some(cached) = state.login_path.get()
+        && let Some(current) = login_path(&default_shell()).await
+    {
+        let cached = cached.lock().await;
+        return append_search_paths(&current, std::env::split_paths(cached.as_str()));
+    }
+    cached_login_path(state).await
 }
 
 pub(crate) async fn cached_toolchain(state: &ServerState) -> Result<&ToolchainInfo, String> {
