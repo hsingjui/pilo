@@ -326,6 +326,15 @@ export function MobileDrawer(props: MobileDrawerProps) {
 			),
 		}));
 	});
+	const defaultExpandedProjectId = computed(() => {
+		const projects = groups().flatMap((group) => group.projects);
+		const selected = projects.find(
+			(project) => project.id === activeProjectId(),
+		);
+		return selected && !isDefaultWorkspace(selected)
+			? selected.id
+			: projects.find((project) => !isDefaultWorkspace(project))?.id;
+	});
 	const projectNameById = computed(
 		() =>
 			new Map(
@@ -363,10 +372,10 @@ export function MobileDrawer(props: MobileDrawerProps) {
 		},
 	);
 
-	// Load sessions for the active project when the drawer opens.
+	// Load sessions for the default expanded project when the drawer opens.
 	effect(() => {
 		if (!props.open()) return;
-		const projectId = activeProjectId();
+		const projectId = defaultExpandedProjectId();
 		if (!projectId) return;
 		const existing = untracked(() => store.state().sessionIndexes[projectId]);
 		if (!existing) {
@@ -1073,9 +1082,11 @@ export function MobileDrawer(props: MobileDrawerProps) {
 																		const projKey = `project:${project.id}`;
 																		const isSelectedProject =
 																			activeProjectId() === project.id;
+																		const defaultExpanded =
+																			defaultExpandedProjectId() === project.id;
 																		const projExpanded =
 																			sectionOverrides()[projKey] ??
-																			isSelectedProject;
+																			defaultExpanded;
 																		const index =
 																			store.state().sessionIndexes[project.id];
 																		const loading = index?.status === "loading";
@@ -1116,7 +1127,7 @@ export function MobileDrawer(props: MobileDrawerProps) {
 																						onPress={() => {
 																							toggleSection(
 																								projKey,
-																								isSelectedProject,
+																								defaultExpanded,
 																							);
 																							if (!projExpanded) {
 																								void store.loadSessions(
