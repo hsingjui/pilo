@@ -478,7 +478,18 @@ test("compaction events move the chat's compaction flag before the state read", 
 	});
 	expect(reattached.chatSessions[0]?.compacting).toBe(true);
 
-	// An event of another Pi process, or of a chat the app does not hold, waits for the read.
+	// A replayed event, one of another Pi process, or one of a chat the app
+	// does not hold waits for the read.
+	const replayed = reduce(started, {
+		type: "event",
+		event: event(10, {
+			type: "compaction_start",
+			sessionKey: "k1",
+			generation: 1,
+			reason: "manual",
+		}),
+	});
+	expect(replayed).toBe(started);
 	for (const body of [
 		{ sessionKey: "k1", generation: 2 },
 		{ sessionKey: "k3", generation: 1 },

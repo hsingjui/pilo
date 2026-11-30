@@ -532,9 +532,11 @@ function reconcileDrafts(
  */
 function withChatCompacting(
 	state: AppState,
-	event: { sessionKey?: string; generation: number },
+	event: { sessionKey?: string; sequence: number; generation: number },
 	compacting: boolean,
 ): AppState {
+	// A replayed event at or below the bootstrap cut is already in its chat state.
+	if (event.sequence <= state.latestSequence) return state;
 	const chat = state.chatSessions.find(
 		(held) => held.sessionKey === event.sessionKey,
 	);
