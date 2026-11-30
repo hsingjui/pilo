@@ -83,8 +83,10 @@ type WebChatTouchEvent = {
 	};
 };
 
-type WebChatFocusEvent = {
+type WebChatInputEvent = {
 	target?: { tagName?: string } | null;
+	isPrimary?: boolean;
+	pointerType?: string;
 };
 
 interface WebChatViewport extends ChatScrollElementLike {
@@ -133,12 +135,14 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 			hidden: boolean;
 			querySelector(selector: string): WebChatViewport | null;
 			addEventListener?: (
-				type: "focusin" | "visibilitychange",
-				listener: (event: WebChatFocusEvent) => void,
+				type: "focusin" | "pointerdown" | "visibilitychange",
+				listener: (event: WebChatInputEvent) => void,
+				capture?: boolean,
 			) => void;
 			removeEventListener?: (
-				type: "focusin" | "visibilitychange",
-				listener: (event: WebChatFocusEvent) => void,
+				type: "focusin" | "pointerdown" | "visibilitychange",
+				listener: (event: WebChatInputEvent) => void,
+				capture?: boolean,
 			) => void;
 		};
 		requestAnimationFrame(callback: () => void): number;
@@ -270,17 +274,14 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 		}
 		follower.onTouchMove(touch.clientY, readMetrics(), touch.clientX);
 	};
-	const readTouchEnd = (event: WebChatTouchEvent) => {
-		if (
-			suspended() ||
-			lastTouchClientY === null ||
-			(event.touches?.length ?? 0) > 0
-		) {
-			return;
-		}
+	const finishTouch = () => {
+		if (lastTouchClientY === null) return;
 		touchTarget = null;
 		lastTouchClientY = null;
 		follower.onTouchEnd(readMetrics());
+	};
+	const readTouchEnd = (event: WebChatTouchEvent) => {
+		if (!suspended() && !event.touches?.length) finishTouch();
 	};
 	const readScroll = () => {
 		if (!suspended()) applyCommand(follower.onScroll(readMetrics(), nowMs()));
@@ -319,14 +320,18 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 			);
 		}
 	};
-	const readFocusIn = (event: WebChatFocusEvent) => {
+	const readInputIntent = (event: WebChatInputEvent) => {
 		if (suspended()) return;
+		const touchTap = event.pointerType === "touch" && event.isPrimary;
+		if (event.pointerType !== undefined && !touchTap) return;
 		const target = event.target;
 		const tag = target?.tagName?.toUpperCase();
 		if (
 			(tag === "TEXTAREA" || tag === "INPUT") &&
 			(!viewport.contains || !viewport.contains(target))
 		) {
+			// A new primary tap can follow a swipe whose target was recycled.
+			if (touchTap) finishTouch();
 			applyCommand(follower.onViewportShrinkIntent(readMetrics(), nowMs()));
 		}
 	};
@@ -338,7 +343,9 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 	viewport.addEventListener("touchend", readTouchEnd, { passive: true });
 	viewport.addEventListener("touchcancel", readTouchEnd, { passive: true });
 	visualViewport?.addEventListener("resize", readVisualViewportResize);
-	document?.addEventListener?.("focusin", readFocusIn);
+	// Tapping an already-focused input can open the keyboard without focusin.
+	document?.addEventListener?.("pointerdown", readInputIntent, true);
+	document?.addEventListener?.("focusin", readInputIntent);
 	document?.addEventListener?.("visibilitychange", readVisibilityChange);
 	resize.observe(viewport);
 	resize.observe(content);
@@ -382,7 +389,8 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 			viewport.removeEventListener("touchend", readTouchEnd);
 			viewport.removeEventListener("touchcancel", readTouchEnd);
 			visualViewport?.removeEventListener("resize", readVisualViewportResize);
-			document?.removeEventListener?.("focusin", readFocusIn);
+			document?.removeEventListener?.("pointerdown", readInputIntent, true);
+			document?.removeEventListener?.("focusin", readInputIntent);
 			document?.removeEventListener?.("visibilitychange", readVisibilityChange);
 		},
 	};

@@ -218,7 +218,12 @@ export function MobileAppShell(props: MobileAppShellProps) {
 	const renaming = signal(false);
 	const confirmingHeaderDelete = signal(false);
 
-	const status = computed(() => store.state().status);
+	// A reconnect can deliver a new ready snapshot without changing the view.
+	const status = computed(() => store.state().status.type);
+	const startupError = () => {
+		const startup = store.state().status;
+		return startup.type === "failed" ? startup.message : "";
+	};
 	const project = computed(() => activeProject(store.state()));
 	const workspace = new WorkspaceStore();
 	const terminals =
@@ -309,7 +314,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 
 	composer.followVisibleSendIssue(
 		() =>
-			status().type === "ready" &&
+			status() === "ready" &&
 			!drawerOpen() &&
 			!workspaceShowing() &&
 			!previewImage() &&
@@ -382,7 +387,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 	);
 	const headerOverlay = computed(
 		() =>
-			status().type === "ready" &&
+			status() === "ready" &&
 			!hasMessages() &&
 			chat.state().status !== "loading",
 	);
@@ -1094,7 +1099,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 								<View class="relative min-h-0 min-w-0 flex-1 flex-col">
 									{() => {
 										const current = status();
-										if (current.type === "starting") {
+										if (current === "starting") {
 											return (
 												<View class="min-h-0 flex-1 flex-col">
 													<View
@@ -1121,7 +1126,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 												</View>
 											);
 										}
-										if (current.type === "failed") {
+										if (current === "failed") {
 											return (
 												<View
 													testID="mobile-workspace-swipe"
@@ -1132,7 +1137,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 													<ErrorState
 														testID="mobile-startup-failed"
 														title={() => t("common.loadFailed")}
-														description={() => current.message}
+														description={startupError}
 														onRetry={() => store.retry()}
 														retryLabel={() => t("common.retry")}
 														retryTestID="mobile-startup-retry"
@@ -1140,7 +1145,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 												</View>
 											);
 										}
-										if (current.type === "closed") {
+										if (current === "closed") {
 											return (
 												<View
 													testID="mobile-workspace-swipe"
