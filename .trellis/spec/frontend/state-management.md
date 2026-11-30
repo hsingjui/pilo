@@ -101,6 +101,17 @@ and WebUI; do not hide empty rows only in one viewport or alter Pi's queue order
   (`@tanstack/react-virtual`, `chat-history-window-store`) — keep it out of
   React state to avoid re-render storms.
 
+## Sidebar Draft Rows
+
+`app/state/app-state.ts` keeps an accepted new chat in `sentDrafts` until its
+session file is indexed. The session key can outlive Pi's runtime, so a replayed
+`user_message_start` at or below the bootstrap event cut must not create a
+sidebar row unless that generation still has an open turn. This gate is for
+sidebar state only; the transcript still consumes replay independently. A
+bootstrap or per-chat lookup that confirms the runtime is missing drops the
+placeholder, unless the local first send is still pending. A matching indexed
+file replaces the placeholder without changing the underlying chat.
+
 ## Session Refresh and Opened-Chat Cache
 
 - **Scope:** Desktop workspace refresh must remove stale persisted entries from

@@ -15,6 +15,7 @@ import type { ThemeSettings } from "@shared/theme-settings-types";
 import {
 	chatRpcChangesActivity,
 	chatRpcRenamesSession,
+	chatRuntimeHasOpenTurn,
 	chatRuntimeShowsActivity,
 	runtimeSessionPathKey,
 } from "@shared/chat/chat-session-runtime-model";
@@ -495,12 +496,16 @@ function withSentDraft(
 	return { ...state, sentDrafts };
 }
 
-function adoptIndexedSession(state: AppState): AppState {
+function reconcileDrafts(
+	state: AppState,
+	runtimeMissing?: (sessionKey: string) => boolean,
+): AppState {
 	let sentDrafts: Map<string, DraftSummary> | undefined;
 	for (const [key, draft] of state.sentDrafts ?? []) {
 		if (
 			!hasProject(state.projects, draft.projectId) ||
-			indexedDraftSession(state, draft.projectId, key)
+			indexedDraftSession(state, draft.projectId, key) ||
+			(!state.pendingDrafts.has(key) && runtimeMissing?.(key))
 		) {
 			sentDrafts ??= new Map(state.sentDrafts);
 			sentDrafts.delete(key);
@@ -542,10 +547,22 @@ function reduceEvent(state: AppState, event: PiloClientEvent): AppState {
 			}));
 		case "external_session_activity_changed":
 			return withExternalActivity(state, event.projectId, event.activities);
-		case "user_message_start":
-			return event.sessionKey
-				? withSentDraft(state, event.sessionKey, event.text, event.timestampMs)
-				: state;
+		case "user_message_start": {
+			const { sessionKey, sequence, generation, text, timestampMs } = event;
+			if (!sessionKey) return state;
+			// Transcript replay can include turns from a draft runtime already gone.
+			if (
+				sequence <= state.latestSequence &&
+				!state.chatSessions.some(
+					(chat) =>
+						chat.sessionKey === sessionKey &&
+						chat.snapshot.generation === generation &&
+						chatRuntimeHasOpenTurn(chat),
+				)
+			)
+				return state;
+			return withSentDraft(state, sessionKey, text, timestampMs);
+		}
 		case "session_read_state_changed": {
 			const key = readStateKey(event.state.projectId, event.state.sessionPath);
 			return {
@@ -565,7 +582,7 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 	switch (action.type) {
 		case "bootstrapped": {
 			const { snapshot } = action;
-			return {
+			const next: AppState = {
 				...withRunningSince(state, snapshot.chatSessions),
 				status: { type: "ready" },
 				latestSequence: snapshot.latestSequence,
@@ -581,6 +598,10 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 				),
 				navigation: withKnownSelection(state.navigation, snapshot.projects),
 			};
+			return reconcileDrafts(
+				next,
+				(key) => !snapshot.chatSessions.some((chat) => chat.sessionKey === key),
+			);
 		}
 		case "bootstrap_failed":
 			return { ...state, status: { type: "failed", message: action.message } };
@@ -636,7 +657,7 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 			if (current?.status === "loaded" && sessions === current.sessions) {
 				return state;
 			}
-			return adoptIndexedSession(
+			return reconcileDrafts(
 				withSessionIndex(state, action.projectId, () => ({
 					status: "loaded",
 					sessions,
@@ -707,14 +728,18 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 			return closeSelectedSession(next, action.projectId, action.sessionPath);
 		}
 		case "chat_session_loaded": {
+			const { sessionKey, chat } = action;
 			const chatSessions = withChatSession(
 				state.chatSessions,
-				action.sessionKey,
-				action.chat,
+				sessionKey,
+				chat,
 			);
-			return chatSessions === state.chatSessions
-				? state
-				: adoptIndexedSession(withRunningSince(state, chatSessions));
+			const next =
+				chatSessions === state.chatSessions
+					? state
+					: withRunningSince(state, chatSessions);
+			if (!chat) return reconcileDrafts(next, (key) => key === sessionKey);
+			return reconcileDrafts(next);
 		}
 		case "event":
 			return reduceEvent(state, action.event);
