@@ -23,7 +23,7 @@ export interface AppToast {
 	variant?: "default" | "success" | "info" | "warning" | "error";
 	title: string;
 	description?: string;
-	/** Optional countdown formatter; updates the description each second while active. */
+	/** Counts down to dismissal without pausing when the stack expands. */
 	countdown?: (secondsLeft: number) => string;
 	action?: { label: string; onPress: () => void };
 	/** Triggered when the toast expires or is dismissed without clicking `action`. */
@@ -49,8 +49,8 @@ export class AppToasts {
 		string,
 		{
 			format: (secondsLeft: number) => string;
-			remainingMs: number;
-			present: boolean;
+			timeout: number;
+			deadline: number | null;
 			seconds: Signal<number>;
 		}
 	>();
@@ -58,7 +58,6 @@ export class AppToasts {
 	private readonly current = signal<ToastEntry[]>([]);
 	private readonly expanded = signal(false);
 	private timer: ReturnType<typeof setInterval> | null = null;
-	private lastAdvanceAt = performance.now();
 	private disposed = false;
 
 	show({ action, countdown, onDismiss, ...toast }: AppToast): string | null {
@@ -70,8 +69,8 @@ export class AppToasts {
 		if (countdown && Number.isFinite(timeout) && timeout > 0) {
 			this.countdowns.set(id, {
 				format: countdown,
-				remainingMs: timeout,
-				present: false,
+				timeout,
+				deadline: null,
 				seconds: signal(Math.ceil(timeout / 1_000)),
 			});
 		}
@@ -90,7 +89,7 @@ export class AppToasts {
 		const onDismiss = this.dismissCallbacks.get(id);
 		this.dismissCallbacks.delete(id);
 		const countdown = this.countdowns.get(id);
-		if (countdown) countdown.present = false;
+		if (countdown) countdown.deadline = null;
 		this.manager.dismiss(id);
 		this.tick();
 		onDismiss?.();
@@ -131,31 +130,27 @@ export class AppToasts {
 
 	private advance(): boolean {
 		const now = performance.now();
-		const elapsed = now - this.lastAdvanceAt;
-		this.lastAdvanceAt = now;
-		const paused = this.expanded();
-		const { changed, presented, ending, removed } =
-			this.manager.advance(paused);
-		let expired = false;
-		if (!paused) {
-			for (const [id, countdown] of this.countdowns) {
-				if (!countdown.present) continue;
-				countdown.remainingMs -= elapsed;
-				if (countdown.remainingMs <= 0) {
-					countdown.present = false;
-					if (this.manager.dismiss(id)) {
-						ending.push(id);
-						expired = true;
-					}
-				} else {
-					const seconds = Math.ceil(countdown.remainingMs / 1_000);
-					if (seconds !== countdown.seconds()) countdown.seconds.set(seconds);
-				}
-			}
-		}
+		const { changed, presented, ending, removed } = this.manager.advance(
+			this.expanded(),
+		);
 		for (const id of presented) {
 			const countdown = this.countdowns.get(id);
-			if (countdown) countdown.present = true;
+			if (countdown) countdown.deadline = now + countdown.timeout;
+		}
+		let expired = false;
+		for (const [id, countdown] of this.countdowns) {
+			if (countdown.deadline === null) continue;
+			const remainingMs = countdown.deadline - now;
+			if (remainingMs <= 0) {
+				countdown.deadline = null;
+				if (this.manager.dismiss(id)) {
+					ending.push(id);
+					expired = true;
+				}
+			} else {
+				const seconds = Math.ceil(remainingMs / 1_000);
+				if (seconds !== countdown.seconds()) countdown.seconds.set(seconds);
+			}
 		}
 		for (const id of ending) {
 			this.actions.delete(id);
@@ -166,6 +161,8 @@ export class AppToasts {
 		for (const entry of removed) {
 			this.countdowns.delete(entry.id);
 		}
+		// An unmounted stack cannot report that the pointer left it.
+		if (removed.length > 0 && this.manager.isEmpty()) this.expanded.set(false);
 		return changed || expired;
 	}
 

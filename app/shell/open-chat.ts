@@ -206,8 +206,8 @@ export function endLeftTemporaryChats(
 		graceMs?: number;
 		/**
 		 * Notify the UI that a temporary chat is pending cleanup.
-		 * Return a dismiss callback when a toast's `onDismiss` owns the cleanup
-		 * trigger (`onDismiss` passed here), so hover-paused toasts stay in sync.
+		 * Return a dismiss callback when the toast's countdown and `onDismiss`
+		 * drive cleanup, so the displayed time and cleanup stay in sync.
 		 */
 		onLeaving?: (info: {
 			projectId: string;
