@@ -13,6 +13,7 @@ import {
 	indexedDraftSession,
 	isDraftSessionId,
 	isSessionUnread,
+	readStateKey,
 } from "../state/app-state";
 
 /** A connection and its projects, as the sidebar groups them. */
@@ -117,6 +118,8 @@ export function sidebarSessions(
 			untitled,
 			running.get(runtimeSessionPathKey(entry.sessionPath)),
 			isSessionUnread(state, projectId, entry.sessionPath),
+			state.sendIssues?.get(readStateKey(projectId, entry.sessionPath))
+				?.seen === false,
 		),
 	);
 	if (scope === "archived") return saved;
@@ -138,6 +141,7 @@ function reuseUnsavedRow(
 	latestMessageMs: number,
 	active: boolean,
 	runningSinceMs: number | undefined,
+	unseenSendIssue: boolean,
 ): SidebarSession {
 	const cached = unsavedRows.get(cacheKey);
 	if (
@@ -147,6 +151,7 @@ function reuseUnsavedRow(
 		cached.projectId === projectId &&
 		cached.latestMessageAt.getTime() === latestMessageMs &&
 		cached.active === active &&
+		Boolean(cached.unseenSendIssue) === unseenSendIssue &&
 		cached.runningSince?.getTime() === runningSinceMs
 	) {
 		return cached;
@@ -160,6 +165,7 @@ function reuseUnsavedRow(
 		projectId,
 		latestMessageAt,
 		active,
+		...(unseenSendIssue ? { unseenSendIssue } : {}),
 		runningSince:
 			runningSinceMs !== undefined
 				? runningSinceMs === latestMessageMs
@@ -182,6 +188,7 @@ function savedSession(
 	untitled: string,
 	runningSince: number | undefined,
 	unread: boolean,
+	unseenSendIssue: boolean,
 ): SidebarSession {
 	const title =
 		entry.titleOverride ??
@@ -196,6 +203,7 @@ function savedSession(
 		cached.title === title &&
 		cached.active === active &&
 		cached.unread === unread &&
+		Boolean(cached.unseenSendIssue) === unseenSendIssue &&
 		cached.runningSince?.getTime() === runningSince
 	) {
 		return cached;
@@ -213,12 +221,13 @@ function savedSession(
 		runningSince:
 			runningSince !== undefined ? new Date(runningSince) : undefined,
 		unread,
+		...(unseenSendIssue ? { unseenSendIssue } : {}),
 	};
 	savedRows.set(entry, row);
 	return row;
 }
 
-/** Sent or sending chats whose files have not reached the index yet. */
+/** Sent, sending or failed new chats whose files have not reached the index. */
 function unsavedSessions(
 	state: AppState,
 	projectId: string,
@@ -228,16 +237,20 @@ function unsavedSessions(
 	const keys = new Set([
 		...state.pendingDrafts.keys(),
 		...(state.sentDrafts?.keys() ?? []),
+		...(state.sendIssues?.keys() ?? []),
 	]);
 	for (const key of keys) {
 		const pending = state.pendingDrafts.get(key);
 		const sent = state.sentDrafts?.get(key);
+		const issue = state.sendIssues?.get(key);
 		const draft = sent ?? pending;
-		if (draft?.projectId !== projectId) continue;
+		if ((draft ?? issue)?.projectId !== projectId) continue;
 		const sessionId = runtimeSessionIdFromKey(key, projectId);
 		if (!sessionId || !isDraftSessionId(sessionId)) continue;
-		// The file can be indexed before the send finishes clearing its pending state.
-		if (pending && indexedDraftSession(state, projectId, key)) continue;
+		// The indexed file owns the row as soon as it exists.
+		if (indexedDraftSession(state, projectId, key)) continue;
+		const startedAt = draft?.startedAt ?? issue?.createdAt;
+		if (startedAt === undefined) continue;
 		const chat = state.chatSessions.find((held) => held.sessionKey === key);
 		const active = Boolean(pending) || chatRuntimeShowsActivity(chat);
 		rows.push(
@@ -246,9 +259,10 @@ function unsavedSessions(
 				sessionId,
 				sent?.title || untitled,
 				projectId,
-				draft.startedAt,
+				startedAt,
 				active,
-				active ? (state.runningSince[key] ?? draft.startedAt) : undefined,
+				active ? (state.runningSince[key] ?? startedAt) : undefined,
+				issue?.seen === false,
 			),
 		);
 	}

@@ -56,6 +56,7 @@ export function createWorkspaceComposer(deps: {
 		transcript: chat,
 		onPendingDraft: (target, text) => store.setPendingDraft(target, text),
 		onUnsentDraft: (target, text) => store.setUnsentDraft(target, text),
+		onSendIssue: (target, change) => store.updateSendIssue(target, change),
 		onPromptStarted: (target, text) => {
 			store.confirmDraft(target, text);
 			nameSession(target, text);

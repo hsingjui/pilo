@@ -81,6 +81,7 @@ export interface MobileDrawerProps {
 		title: string;
 	}) => void;
 	onOpenSearch?: () => void;
+	onSelectChat?: () => void;
 	onNewChat: (projectId?: string) => void;
 	onDefaultWorkspaceShown?: (connectionId: string, shown: boolean) => void;
 }
@@ -351,6 +352,7 @@ export function MobileDrawer(props: MobileDrawerProps) {
 	const drawerReadStates = computed(() => store.state().readStates);
 	const drawerPendingDrafts = computed(() => store.state().pendingDrafts);
 	const drawerSentDrafts = computed(() => store.state().sentDrafts);
+	const drawerSendIssues = computed(() => store.state().sendIssues);
 	const recent = computed(
 		() => {
 			// Keep the list current during drawer animations, but skip it when hidden.
@@ -363,6 +365,7 @@ export function MobileDrawer(props: MobileDrawerProps) {
 			drawerReadStates();
 			drawerPendingDrafts();
 			drawerSentDrafts();
+			drawerSendIssues();
 			return recentSessions(untracked(store.state), t("app.newChat"));
 		},
 		{
@@ -405,6 +408,7 @@ export function MobileDrawer(props: MobileDrawerProps) {
 		} else {
 			store.selectDraft(session.projectId, session.id);
 		}
+		props.onSelectChat?.();
 		close();
 	};
 
@@ -428,6 +432,20 @@ export function MobileDrawer(props: MobileDrawerProps) {
 		const confirming = () => confirmingDeleteKey() === key;
 		const saved = session.sessionPath !== "";
 		const archived = session.archivedAt != null;
+		const leading = () => (
+			<View class="h-5 w-4 shrink-0 items-center justify-center">
+				{session.unseenSendIssue ? (
+					<Icon
+						name="TriangleAlert"
+						testID={`mobile-session:${session.id}:send-issue`}
+						size={13}
+						color={token("destructive")}
+					/>
+				) : !session.active && unread ? (
+					<View class="size-1.5 rounded-full bg-sidebar-primary" />
+				) : null}
+			</View>
+		);
 		const age = computed(() =>
 			showSessionTime()
 				? sessionAgeText(session.latestMessageAt, sessionAgeNow())
@@ -448,13 +466,7 @@ export function MobileDrawer(props: MobileDrawerProps) {
 					}`}
 					style={selected() ? selectedRingStyle() : undefined}
 				>
-					{!archived && (
-						<View class="h-5 w-4 shrink-0 items-center justify-center">
-							{!session.active && unread ? (
-								<View class="size-1.5 rounded-full bg-sidebar-primary" />
-							) : null}
-						</View>
-					)}
+					{(!archived || session.unseenSendIssue) && leading()}
 					<Text
 						class={`min-w-0 flex-1 truncate font-sans text-sm text-(length:--pilo-ui-text-sm) leading-tight ${
 							selected()
@@ -518,18 +530,16 @@ export function MobileDrawer(props: MobileDrawerProps) {
 					class={`min-w-0 flex-1 flex-row gap-2 ${ROW_RADIUS_CLASS} p-2 hover:bg-sidebar-hover active:bg-sidebar-hover ${
 						projectName ? "min-h-14 items-start" : "min-h-11 items-center"
 					}`}
-					accessibilityLabel={
-						age() ? `${session.title}, ${age()}` : session.title
-					}
+					accessibilityLabel={[
+						session.title,
+						session.unseenSendIssue ? t("chat.unseenSendIssue") : "",
+						age(),
+					]
+						.filter(Boolean)
+						.join(", ")}
 					onPress={() => selectSession(session)}
 				>
-					{!archived && (
-						<View class="h-5 w-4 shrink-0 items-center justify-center">
-							{!session.active && unread ? (
-								<View class="size-1.5 rounded-full bg-sidebar-primary" />
-							) : null}
-						</View>
-					)}
+					{(!archived || session.unseenSendIssue) && leading()}
 					<View class="min-w-0 flex-1">
 						<Text
 							testID={`mobile-session-title:${session.id}`}
@@ -560,7 +570,7 @@ export function MobileDrawer(props: MobileDrawerProps) {
 					<View class="h-5 shrink-0 flex-row items-center gap-1">
 						{session.active ? (
 							<View class="size-1.5 animate-pulse rounded-full bg-sidebar-primary" />
-						) : archived && unread ? (
+						) : archived && unread && !session.unseenSendIssue ? (
 							<View class="size-1.5 rounded-full bg-sidebar-primary" />
 						) : null}
 						{() =>

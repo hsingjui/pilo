@@ -3,6 +3,7 @@ import { signal } from "nsh";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import type { PiPromptResult } from "@shared/api/pi-runtime-types";
 import { userErrorMessage } from "@shared/app-error";
+import { retainChatFiles } from "@shared/chat/chat-file-lifecycle";
 import {
 	chatSubmissionMessage,
 	createChatSubmission,
@@ -10,7 +11,11 @@ import {
 	type ChatSubmission,
 } from "@shared/chat/chat-submission";
 import { randomId } from "@shared/random-id";
-import { requestPiRpcReply, type PiCommandClient } from "../client/chat-rpc";
+import {
+	requestPiRpcOutcome,
+	requestPiRpcReply,
+	type PiCommandClient,
+} from "../client/chat-rpc";
 import type {
 	ComposerQueue,
 	ComposerQueueEnqueueResult,
@@ -257,25 +262,20 @@ export class ChatQueueStore implements ComposerQueue {
 					this.removeLocal(target.sessionKey, entry.id);
 					return "cancelled";
 				}
-				if (beforeSend) {
-					const ready = await beforeSend();
-					if (!ready || isCancelled()) {
+				let result: PiPromptResult | undefined;
+				let dispatched = false;
+				try {
+					if (beforeSend && (!(await beforeSend()) || isCancelled())) {
 						this.removeLocal(target.sessionKey, entry.id);
 						return "cancelled";
 					}
-				}
-
-				let result: PiPromptResult | undefined;
-				try {
-					result = await this.send(
-						target,
-						kind,
-						submission,
-						() => !isCancelled(),
-					);
+					result = await this.send(target, kind, submission, () => {
+						dispatched = !isCancelled();
+						return dispatched;
+					});
 				} catch (error) {
 					this.removeLocal(target.sessionKey, entry.id);
-					if (isCancelled()) return "cancelled";
+					if (!dispatched && isCancelled()) return "cancelled";
 					throw error;
 				}
 
@@ -663,13 +663,14 @@ export class ChatQueueStore implements ComposerQueue {
 		this.revision.update((n) => n + 1);
 	}
 
-	private send(
+	private async send(
 		target: ComposerTarget,
 		type: ComposerQueueKind | "prompt",
 		submission: ChatSubmission,
 		canDispatch?: () => boolean,
 	) {
-		return this.rpc<PiPromptResult>(
+		const outcome = await requestPiRpcOutcome<PiPromptResult>(
+			this.client,
 			target.sessionKey,
 			{
 				type,
@@ -683,6 +684,12 @@ export class ChatQueueStore implements ComposerQueue {
 			120_000,
 			canDispatch,
 		);
+		if (outcome.type === "reply") return outcome.reply.data;
+		if (outcome.type === "unconfirmed") {
+			retainChatFiles(submission.text);
+			throw new Error(t("chat.promptUnconfirmed"));
+		}
+		throw new Error(t("chat.promptNotSent"));
 	}
 
 	private async rpc<T>(

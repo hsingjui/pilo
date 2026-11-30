@@ -109,8 +109,20 @@ available; it must not show unconfirmed prompt text as the title. Use one row
 per session key across pending and confirmed drafts, and prefer the indexed
 file over both. If a leading slash requires a live extension lookup, register
 its pending row after classifying it as a normal prompt and before dispatch.
-Clearing a failed send removes the pending row and leaves the restored text in
-the composer. Unsent drafts and temporary chats stay out of the sidebar.
+A normal new chat with a send issue keeps its row after the pending send
+settles, even if Pi has not written a file. Unsent drafts without a send issue
+and temporary chats stay out of the sidebar.
+
+Send issues are local to the client and use the draft session key until the
+file is indexed, then the normalized project/path key. When navigation prevents
+dispatch, restore the draft and report that the message was not sent. A Stop
+before dispatch restores the draft without reporting a failure, even if startup
+later rejects. Use `requestPiRpcOutcome` for both direct and queued messages:
+a missing reply after dispatch (including a transport error) is unconfirmed,
+and the warning must tell the user to check before retrying. Only the foreground
+composer can acknowledge the sidebar badge; a visible extension dialog blocks
+acknowledgment. Viewing, editing, and navigating do not dismiss the inline
+explanation. Explicit dismissal or another submission after viewing clears it.
 
 `app/state/app-state.ts` keeps an accepted new chat in `sentDrafts` until its
 session file is indexed. The session key can outlive Pi's runtime, so a replayed

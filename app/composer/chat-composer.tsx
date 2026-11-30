@@ -705,7 +705,7 @@ export function ChatComposer(props: ChatComposerProps) {
 				) : null
 			}
 			{() =>
-				state().status ? (
+				store.status() ? (
 					<View
 						testID="chat-composer-status"
 						role="alert"
@@ -713,7 +713,7 @@ export function ChatComposer(props: ChatComposerProps) {
 					>
 						<View selectable class="min-w-0 flex-1 py-1">
 							<Text class="font-sans text-xs leading-5 text-destructive">
-								{() => state().status ?? ""}
+								{() => store.status() ?? ""}
 							</Text>
 						</View>
 						<Button
@@ -722,7 +722,7 @@ export function ChatComposer(props: ChatComposerProps) {
 							size="icon"
 							class="-my-1 size-7 shrink-0"
 							accessibilityLabel={t("common.close")}
-							onPress={() => store.setStatus(null)}
+							onPress={() => store.dismissStatus()}
 						>
 							<Icon name="X" size={14} color={token("muted-foreground")} />
 						</Button>
@@ -772,7 +772,7 @@ export function ChatComposer(props: ChatComposerProps) {
 				) : null
 			}
 			{() =>
-				!state().status && assistance?.result()?.unavailable ? (
+				!store.status() && assistance?.result()?.unavailable ? (
 					<View
 						testID="chat-composer-suggestion-unavailable"
 						role="alert"

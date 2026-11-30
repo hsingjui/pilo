@@ -752,6 +752,8 @@ const zhCN = {
 		retrieveFailed: "无法取回排队消息",
 		immediateSendFailed: "无法立即发送消息",
 		promptNotSent: "消息未能发出，已恢复草稿。",
+		promptCancelledBySwitch: "发送前切换了会话，消息未发出，已恢复草稿。",
+		unseenSendIssue: "有未查看的发送异常",
 		promptUnconfirmed:
 			"Pi 未确认收到消息，已恢复草稿。请先查看会话，再决定是否重新发送。",
 		stopPiFailed: "停止 Pi 失败",

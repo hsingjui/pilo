@@ -451,6 +451,16 @@ export function AppShell(props: AppShellProps) {
 	effect(() => {
 		if (store.newChatFocus()) untracked(() => showChat(project()?.id));
 	});
+	composer.followVisibleSendIssue(
+		() =>
+			status().type === "ready" &&
+			store.isShown() &&
+			!modalOpen() &&
+			!paletteOpen() &&
+			!shownTerminal() &&
+			!shownGitProjectId() &&
+			!shownFile(),
+	);
 	const focusRequest = {
 		sessionKey: () =>
 			modalOpen() ||

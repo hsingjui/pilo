@@ -795,6 +795,9 @@ const enUS = {
 		retrieveFailed: "Couldn't retrieve queued messages",
 		immediateSendFailed: "Unable to send message immediately",
 		promptNotSent: "Couldn't send the message. Your draft was restored.",
+		promptCancelledBySwitch:
+			"Switched chats before the message was sent. Your draft was restored.",
+		unseenSendIssue: "Unviewed message delivery issue",
 		promptUnconfirmed:
 			"Pi didn't confirm the message. Your draft was restored; check the conversation before sending it again.",
 		stopPiFailed: "Failed to stop Pi",

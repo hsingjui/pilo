@@ -1,4 +1,12 @@
-import { type Accessor, batch, computed, effect, signal, untracked } from "nsh";
+import {
+	type Accessor,
+	batch,
+	computed,
+	effect,
+	lifecycle,
+	signal,
+	untracked,
+} from "nsh";
 import { Storage } from "nsh";
 
 import { LOCAL_HOST_ID } from "@shared/host-id";
@@ -62,9 +70,11 @@ import type { HostClient } from "@shared/api/host-client";
 import type { DesktopShell } from "../shell/desktop-shell";
 import {
 	type AppState,
+	chatSendIssueKey,
 	isExternalTurnOpen,
 	isTemporarySessionKey,
 } from "../state/app-state";
+import type { AppStore } from "../state/app-store";
 import type { ChatTranscriptStore } from "../state/chat-transcript-store";
 import type { ModelCatalogStore } from "../state/model-catalog";
 import { ComposerAttachments } from "./composer-attachments";
@@ -201,6 +211,7 @@ export class ComposerStore {
 	private readonly onNewChat?: () => void;
 	private readonly onCompacted?: (result: PiCompactionResult) => void;
 	private readonly onNotice?: (notice: ComposerNotice) => void;
+	private readonly onSendIssue?: AppStore["updateSendIssue"];
 	private readonly draftRepo: ComposerDraftRepository;
 	private readonly history: ComposerInputHistory;
 	private readonly commandCatalog: ComposerCommandCatalog;
@@ -252,11 +263,13 @@ export class ComposerStore {
 	private fileQueryRequest = 0;
 
 	readonly state: Accessor<ComposerViewState>;
+	readonly status: Accessor<string | null>;
 	readonly target: Accessor<ComposerTarget | null>;
 	/** A new token for each message submitted from this composer. */
 	readonly lastSubmission = () => this.lastSubmissionSignal();
 	readonly commands: Accessor<readonly ComposerSuggestion[]>;
 	readonly fileSuggestions: Accessor<readonly ComposerSuggestion[]>;
+	private readonly sendIssues: Accessor<AppState["sendIssues"]>;
 	private readonly appProjects: Accessor<AppState["projects"]>;
 	private readonly appSessionIndexes: Accessor<AppState["sessionIndexes"]>;
 	private readonly sessionMentionsComputed: Accessor<readonly SessionMention[]>;
@@ -295,6 +308,7 @@ export class ComposerStore {
 		onCompacted?: (result: PiCompactionResult) => void;
 		/** Surfaces slash-command notifications as app toasts. */
 		onNotice?: (notice: ComposerNotice) => void;
+		onSendIssue?: AppStore["updateSendIssue"];
 	}) {
 		this.client = deps.client;
 		this.shell = deps.shell;
@@ -334,8 +348,16 @@ export class ComposerStore {
 		this.onNewChat = deps.onNewChat;
 		this.onCompacted = deps.onCompacted;
 		this.onNotice = deps.onNotice;
+		this.onSendIssue = deps.onSendIssue;
 		this.state = this.stateSignal;
 		this.target = this.targetSignal;
+		this.sendIssues = computed(() => this.app().sendIssues);
+		this.status = computed(() => {
+			const target = this.targetSignal();
+			return (
+				(target && this.sendIssue(target)?.message) ?? this.stateSignal().status
+			);
+		});
 		this.commands = computed(() =>
 			createPiCommandSuggestions(this.commandCatalog.merged()),
 		);
@@ -506,6 +528,35 @@ export class ComposerStore {
 		)
 			return;
 		this.stateSignal.update((s) => ({ ...s, status }));
+	}
+
+	private sendIssue(target: ComposerTarget) {
+		return this.sendIssues()?.get(chatSendIssueKey(target));
+	}
+
+	/** Clear the sidebar badge only once the composer can show the error. */
+	followVisibleSendIssue(visible: Accessor<boolean>) {
+		effect(() => {
+			if (!visible() || lifecycle() !== "active") return;
+			const target = this.targetSignal();
+			if (!target || this.sendIssue(target)?.seen !== false) return;
+			untracked(() => this.onSendIssue?.(target, "view"));
+		});
+	}
+
+	dismissStatus() {
+		const target = this.targetSignal();
+		if (target && this.sendIssue(target)) {
+			this.onSendIssue?.(target, "dismiss");
+		} else this.setStatus(null);
+	}
+
+	private reportSendIssue(target: ComposerTarget, message: string) {
+		target = this.resolveDraftTarget(target);
+		if (this.onSendIssue) this.onSendIssue(target, { message });
+		else if (this.targetSignal()?.sessionKey === target.sessionKey)
+			this.setStatus(message);
+		else this.sessionStatuses.set(target.sessionKey, message);
 	}
 
 	/** Surfaces an operational error via toast when wired, otherwise session status. */
@@ -1168,6 +1219,7 @@ export class ComposerStore {
 			this.lastSubmissionSignal.set({ sessionKey: target.sessionKey });
 		}
 		const delivery = mode ?? sendMode;
+		if (this.sendIssue(target)?.seen) this.onSendIssue?.(target, "dismiss");
 		if (delivery === "send_now") {
 			this.resetTransientSendMode();
 		}
@@ -1182,6 +1234,7 @@ export class ComposerStore {
 			}));
 			rememberLocalChatImages(submission.images);
 			const pendingStart = this.startingPrompts.get(target.sessionKey);
+			let cancelledBySwitch = false;
 			try {
 				const outcome = await this.queue.enqueue(
 					target,
@@ -1194,6 +1247,8 @@ export class ComposerStore {
 							this.beforeSend &&
 							!(await this.beforeSend(target.sessionKey))
 						) {
+							cancelledBySwitch =
+								this.targetSignal()?.sessionKey !== target.sessionKey;
 							return false;
 						}
 						if (mode !== "follow_up") return true;
@@ -1208,17 +1263,15 @@ export class ComposerStore {
 				);
 				if (outcome === "cancelled") {
 					this.restoreQueuedDraft(target, [submission]);
+					if (cancelledBySwitch)
+						this.reportSendIssue(target, t("chat.promptCancelledBySwitch"));
 					return;
 				}
 				retainChatFiles(submission.text);
 				await this.appendHistory(target.projectId, submission.text);
 			} catch (error) {
 				this.restoreQueuedDraft(target, [submission]);
-				this.reportError(
-					t("chat.queueFailed"),
-					errorMessage(error),
-					target.sessionKey,
-				);
+				this.reportSendIssue(target, errorMessage(error));
 			}
 			return;
 		}
@@ -1440,6 +1493,7 @@ export class ComposerStore {
 		} finally {
 			if (!sent) {
 				if (local) this.transcript?.dropLocal(local);
+				if (submit.stopped && !submit.dispatched) failure = undefined;
 				if (isExtensionCommand && failure) {
 					this.notify({
 						variant: "error",
@@ -1447,11 +1501,16 @@ export class ComposerStore {
 						description: failure,
 					});
 				}
-				this.restoreDraft(
-					target,
-					{ value, images },
-					isExtensionCommand && this.onNotice ? undefined : failure,
-				);
+				this.restoreDraft(target, { value, images });
+				if (!failure && !submit.stopped && !submit.dispatched) {
+					failure =
+						!inBackground &&
+						this.targetSignal()?.sessionKey !== target.sessionKey
+							? t("chat.promptCancelledBySwitch")
+							: t("chat.promptNotSent");
+				}
+				if (failure && !(isExtensionCommand && this.onNotice))
+					this.reportSendIssue(target, failure);
 			}
 			if (pendingDraft) this.onPendingDraft?.(target, null);
 			if (nonBlockingStart) {

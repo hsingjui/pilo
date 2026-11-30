@@ -545,14 +545,14 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 			}}
 		>
 			{() =>
-				state().status ? (
+				store.status() ? (
 					<View
 						testID="chat-composer-status"
 						role="alert"
 						class="mb-1.5 min-w-0 flex-row items-center gap-2 rounded-xl border border-border/60 bg-muted pl-3 pr-1"
 					>
 						<Text class="min-w-0 flex-1 py-1.5 font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-destructive">
-							{() => state().status ?? ""}
+							{() => store.status() ?? ""}
 						</Text>
 						<Button
 							testID="chat-composer-status-dismiss"
@@ -561,7 +561,7 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 							class="-my-1 h-8 w-11 shrink-0"
 							hitSlop={{ top: 6, bottom: 6 }}
 							accessibilityLabel={t("common.close")}
-							onPress={() => store.setStatus(null)}
+							onPress={() => store.dismissStatus()}
 						>
 							<Icon name="X" size={14} color={token("muted-foreground")} />
 						</Button>

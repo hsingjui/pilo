@@ -363,6 +363,17 @@ export function SessionRow(props: {
 			>
 				{() => session().title}
 			</Text>
+			{() =>
+				session().unseenSendIssue ? (
+					<Icon
+						name="TriangleAlert"
+						testID={`session:${session().id}:send-issue`}
+						class="ml-1 shrink-0"
+						size={13}
+						color={token("destructive")}
+					/>
+				) : null
+			}
 		</View>
 	);
 	const projectTag = () => {
@@ -430,6 +441,7 @@ export function SessionRow(props: {
 	);
 
 	const unreadMarker = () =>
+		!session().unseenSendIssue &&
 		!session().active &&
 		session().unread &&
 		!store.isViewingSession(session().projectId, session().sessionPath) ? (
@@ -584,9 +596,13 @@ export function SessionRow(props: {
 				style={rowStyle()}
 				focusVisibleStyle={insetFocusOutline(token("sidebar-foreground-muted"))}
 				selected={selected()}
-				accessibilityLabel={
-					age() ? `${session().title}, ${age()}` : session().title
-				}
+				accessibilityLabel={[
+					session().title,
+					session().unseenSendIssue ? t("chat.unseenSendIssue") : "",
+					age(),
+				]
+					.filter(Boolean)
+					.join(", ")}
 				onPress={() => {
 					glide?.dismiss();
 					const { projectId, sessionPath, id } = session();

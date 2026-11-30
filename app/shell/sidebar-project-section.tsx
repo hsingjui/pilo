@@ -22,7 +22,7 @@ import { summarizeProjectSessions } from "@shared/sidebar/session-list";
 import { chatSessionKey } from "@shared/api/chat-session-key";
 import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 import { displayProjectPath } from "@shared/project-path";
-import { activeProject } from "../state/app-state";
+import { activeProject, isDraftSessionId } from "../state/app-state";
 import type { AppStore } from "../state/app-store";
 import { AppToaster, showToast } from "./app-toasts";
 import { Foreground } from "../ui/foreground";
@@ -91,8 +91,12 @@ export function ProjectSection(props: {
 		if (open.projectId !== id() || open.sessionId === undefined) return false;
 		// Once the draft has its own sidebar row, only that row is selected.
 		const key = chatSessionKey(open.projectId, open.sessionId);
-		const { pendingDrafts, sentDrafts } = store.state();
-		return !pendingDrafts.has(key) && !sentDrafts?.has(key);
+		const { pendingDrafts, sentDrafts, sendIssues } = store.state();
+		return (
+			!pendingDrafts.has(key) &&
+			!sentDrafts?.has(key) &&
+			!(isDraftSessionId(open.sessionId) && sendIssues?.has(key))
+		);
 	});
 	// Reading the sessions again, as the WebUI row's `refreshing`.
 	const refreshing = computed(
@@ -547,6 +551,7 @@ function ProjectSessions(props: {
 				previous.every((item, at) => item === next[at]),
 		},
 	);
+	const sendIssues = computed(() => store.state().sendIssues);
 	const listed = computed(() => {
 		index();
 		externalActivity();
@@ -555,6 +560,7 @@ function ProjectSessions(props: {
 		projectSentDrafts();
 		projectRunningSince();
 		projectReadStates();
+		sendIssues();
 		return sidebarSessions(
 			untracked(store.state),
 			props.projectId(),

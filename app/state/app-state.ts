@@ -21,6 +21,7 @@ import {
 	runtimeSessionPathKey,
 } from "@shared/chat/chat-session-runtime-model";
 import { reuseSessionEntries } from "@shared/sidebar/session-index";
+import type { ChatTranscriptTarget } from "./chat-transcript-store";
 
 export type StartupStatus =
 	| { type: "starting" }
@@ -101,6 +102,13 @@ type DraftSummary = {
 	startedAt: number;
 };
 
+type ChatSendIssue = {
+	projectId: string;
+	message: string;
+	seen: boolean;
+	createdAt: number;
+};
+
 export type AppState = {
 	status: StartupStatus;
 	/** Event cut of the last bootstrap. */
@@ -113,6 +121,8 @@ export type AppState = {
 	unsentDrafts?: ReadonlyMap<string, DraftSummary>;
 	/** New chats with a confirmed user message, until their files are indexed. */
 	sentDrafts?: ReadonlyMap<string, DraftSummary>;
+	/** Send issues stay with the restored draft; viewing only clears the badge. */
+	sendIssues?: ReadonlyMap<string, ChatSendIssue>;
 	/**
 	 * When each running chat (by session key) was first seen running, so the
 	 * sidebar keeps running sessions in a stable order as their files change.
@@ -209,6 +219,14 @@ export function activeProject(state: AppState): Project | null {
 
 export function readStateKey(projectId: string, sessionPath: string) {
 	return `${projectId}\n${runtimeSessionPathKey(sessionPath)}`;
+}
+
+export function chatSendIssueKey({
+	projectId,
+	sessionKey,
+	sessionPath,
+}: ChatTranscriptTarget) {
+	return sessionPath ? readStateKey(projectId, sessionPath) : sessionKey;
 }
 
 export function isSessionUnread(
@@ -518,7 +536,19 @@ function reconcileDrafts(
 			sentDrafts.delete(key);
 		}
 	}
-	const next = sentDrafts ? { ...state, sentDrafts } : state;
+	let sendIssues: Map<string, ChatSendIssue> | undefined;
+	for (const [key, issue] of state.sendIssues ?? []) {
+		const indexed = indexedDraftSession(state, issue.projectId, key);
+		if (!indexed) continue;
+		sendIssues ??= new Map(state.sendIssues);
+		const savedKey = readStateKey(issue.projectId, indexed.sessionPath);
+		const saved = sendIssues.get(savedKey);
+		if (!saved || saved.createdAt < issue.createdAt)
+			sendIssues.set(savedKey, issue);
+		sendIssues.delete(key);
+	}
+	let next = sentDrafts ? { ...state, sentDrafts } : state;
+	if (sendIssues) next = { ...next, sendIssues };
 	const open = next.navigation.session;
 	if (!open?.sessionId) return next;
 	const key = chatSessionKey(open.projectId, open.sessionId);
@@ -771,7 +801,14 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 					(entry) => entry.sessionPath !== action.sessionPath,
 				),
 			}));
-			return closeSelectedSession(next, action.projectId, action.sessionPath);
+			const key = readStateKey(action.projectId, action.sessionPath);
+			const sendIssues = new Map(next.sendIssues);
+			sendIssues.delete(key);
+			return closeSelectedSession(
+				{ ...next, sendIssues },
+				action.projectId,
+				action.sessionPath,
+			);
 		}
 		case "chat_session_loaded": {
 			const { sessionKey, chat } = action;

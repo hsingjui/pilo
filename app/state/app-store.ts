@@ -22,6 +22,7 @@ import {
 	type SessionSelection,
 	changesChatSession,
 	changesSessionIndex,
+	chatSendIssueKey,
 	createAppState,
 	createDraftSessionId,
 	createTemporarySessionId,
@@ -427,7 +428,35 @@ export class AppStore {
 		if (!sessionPath) this.apply({ type: "draft_sent", sessionKey, text });
 	}
 
-	/** Keeps unsent new chats reachable via their project, not the sidebar list. */
+	/** Acknowledging the sidebar badge does not dismiss the error in the composer. */
+	updateSendIssue(
+		target: ChatTranscriptTarget,
+		change: "view" | "dismiss" | { message: string },
+	) {
+		const key = chatSendIssueKey(target);
+		this.current.update((state) => {
+			const previous = state.sendIssues?.get(key);
+			if (
+				typeof change === "string" &&
+				(!previous || (change === "view" && previous.seen))
+			)
+				return state;
+			const sendIssues = new Map(state.sendIssues);
+			if (change === "dismiss") sendIssues.delete(key);
+			else if (change === "view" && previous)
+				sendIssues.set(key, { ...previous, seen: true });
+			else if (typeof change === "object")
+				sendIssues.set(key, {
+					projectId: target.projectId,
+					message: change.message,
+					createdAt: Date.now(),
+					seen: false,
+				});
+			return { ...state, sendIssues };
+		});
+	}
+
+	/** Keeps unsent new chats reachable via their project even without a sidebar row. */
 	setUnsentDraft(
 		{ sessionKey, projectId, sessionPath }: ChatTranscriptTarget,
 		text: string | null,

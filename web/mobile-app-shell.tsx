@@ -307,6 +307,20 @@ export function MobileAppShell(props: MobileAppShellProps) {
 		untracked(() => composer.setTarget(target));
 	});
 
+	composer.followVisibleSendIssue(
+		() =>
+			status().type === "ready" &&
+			!drawerOpen() &&
+			!workspaceShowing() &&
+			!previewImage() &&
+			!searchOpen() &&
+			!renamingSession() &&
+			!confirmingHeaderDelete() &&
+			!addProjectOpen() &&
+			!removeProjectTarget() &&
+			!props.extensionUi?.dialog(chatSessionKey() ?? undefined).length,
+	);
+
 	// After a refresh, reopen an unsent draft in the restored project, not a saved session.
 	let restoring = true;
 	effect(() => {
@@ -1389,6 +1403,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 								onSignOut={props.onSignOut}
 								onRenameSession={openRenameDialog}
 								onOpenSearch={openSearch}
+								onSelectChat={showChat}
 								onNewChat={newChat}
 								onDefaultWorkspaceShown={props.onDefaultWorkspaceShown}
 							/>
