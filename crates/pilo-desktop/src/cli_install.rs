@@ -418,6 +418,15 @@ pub(crate) fn cli_version(path: &Path) -> Option<String> {
 
 /// Runs a command with null stdin and returns its stdout if it exits 0 in time.
 pub(crate) fn run_with_timeout(command: &mut Command, timeout: Duration) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        // The desktop app has no console; don't allocate one for the CLI probe.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
