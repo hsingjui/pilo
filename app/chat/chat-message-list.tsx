@@ -3,6 +3,7 @@ import {
 	effect,
 	type JSX,
 	type ListSlot,
+	platform,
 	signal,
 	Text,
 	untracked,
@@ -103,8 +104,9 @@ function ChatWaitingDuration(props: { startedAtMs: () => number | undefined }) {
 export function ChatMessageList(props: ChatMessageListProps) {
 	const { transcript } = props;
 	const sessionKey = computed(() => transcript().sessionKey);
-	// Where each chat was read to, so one opened again comes back there.
-	const positions = new Map<string, ChatScrollPosition>();
+	// Reading anchors only: without one, the list opens at the latest end.
+	const positions = new Map<string, { position: ChatScrollPosition | null }>();
+	const web = platform.os === "web";
 	const historyPrefix = computed(() => transcript().historyPrefix);
 	const liveMessages = computed(
 		() => transcript().conversation?.messages ?? noMessages,
@@ -163,8 +165,14 @@ export function ChatMessageList(props: ChatMessageListProps) {
 							</View>
 						);
 					case "messages": {
-						// Bind both the list and its asynchronous measurements to this chat.
 						const key = sessionKey();
+						const previous = key === null ? undefined : positions.get(key);
+						// A late desktop measurement can save after a switch, but not
+						// once this chat has reopened with a new reading position.
+						const reading = (web && previous) || {
+							position: previous?.position ?? null,
+						};
+						if (key !== null) positions.set(key, reading);
 						return (
 							<ChatMessages
 								messages={props.messages}
@@ -206,11 +214,9 @@ export function ChatMessageList(props: ChatMessageListProps) {
 								onVisibleRangeChange={props.onVisibleRangeChange}
 								isPlaceholderFailed={props.isPlaceholderFailed}
 								onRetryPlaceholder={props.onRetryPlaceholder}
-								restorePosition={
-									key === null ? null : (positions.get(key) ?? null)
-								}
+								restorePosition={reading.position}
 								onScrollPositionChange={(position) => {
-									if (key !== null) positions.set(key, position);
+									reading.position = position;
 								}}
 							/>
 						);

@@ -67,8 +67,10 @@ row the viewport starts on and how far past it, which the list's
 `measureScrollPosition` reports as it scrolls (`onScrollPositionChange`).
 Opened again, the list gets that place back as `restorePosition`: it starts
 on the row (`initialScrollIndex`) and the first viewable report settles the
-offset (`scrollToIndex`), so a reopened chat shows exactly where it was left.
-A chat never opened starts on the last message (`initialScrollAtEnd`).
+offset (`scrollToIndex`). On desktop, a chat following the end clears its
+reading position, so it reopens at the current end (`initialScrollAtEnd`),
+just like a new chat. When the app loses focus, the mounted list remembers
+whether it was following and only scrolls to the end on return if it was.
 
 ## The outline rail
 

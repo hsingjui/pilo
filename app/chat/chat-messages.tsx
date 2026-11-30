@@ -4,6 +4,7 @@ import {
 	computed,
 	createMotion,
 	effect,
+	lifecycle,
 	List,
 	type ListRef,
 	type ListSlot,
@@ -429,8 +430,8 @@ export interface ChatMessagesProps {
 	onVisibleRangeChange?: (startIndex: number, endIndex: number) => void;
 	/** Where the chat was read to when it was open before; at its end without it. */
 	restorePosition?: ChatScrollPosition | null;
-	/** Where the chat is read to, kept as it scrolls. */
-	onScrollPositionChange?: (position: ChatScrollPosition) => void;
+	/** Where the chat is read to, or null to reopen at the latest end. */
+	onScrollPositionChange?: (position: ChatScrollPosition | null) => void;
 	isPlaceholderFailed?: (index: number) => boolean;
 	onRetryPlaceholder?: (index: number) => void;
 }
@@ -470,6 +471,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const atEnd = signal(restore === null);
 	const followPaused = signal(false);
 	const web = platform.os === "web";
+	const followsEnd = () => !restoring && atEnd() && !followPaused();
+	let suspendedFollowing: boolean | undefined;
 	// Stable positional indices keep `List.each` identical while a reply streams
 	// (avoiding both full-prefix array copies and per-delta list diffs on desktop
 	// and preserving measured cells on web).
@@ -491,11 +494,13 @@ export function ChatMessages(props: ChatMessagesProps) {
 			else followPaused.set(true);
 			update();
 		});
+		if (!web) keepPosition();
 	};
 	const activeOutline = computed(() =>
 		getOutlineIndexForVisibleRange(outline(), firstVisibleIndex(), atEnd()),
 	);
 	const follow = ({ offset, contentSize, size }: ScrollEvent) => {
+		if (suspendedFollowing !== undefined) return;
 		const isAtEnd =
 			contentSize.height - (offset.y + size.height) <= followThreshold;
 		atEnd.set(isAtEnd);
@@ -515,22 +520,35 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	let measuring = false;
 	let measureAgain = false;
+	// Following the end invalidates measurements of earlier reading positions.
+	let readingEpoch = 0;
 	let stopped = false;
 	const savePosition = props.onScrollPositionChange;
 	// Measure while the list is still mounted; a session switch can remove it at any time.
 	const keepPosition = () => {
 		if (stopped || !savePosition || !list) return;
+		if (!web) {
+			if (suspendedFollowing !== undefined || restoring) return;
+			if (followsEnd()) {
+				readingEpoch++;
+				savePosition(null);
+				return;
+			}
+		}
 		if (measuring) {
 			measureAgain = true;
 			return;
 		}
 		measuring = true;
 		measureAgain = false;
+		const epoch = readingEpoch;
 		void list
 			.measureScrollPosition()
 			.then(
 				(position) => {
-					if (position) savePosition(position);
+					if (position && (web || (epoch === readingEpoch && !followsEnd()))) {
+						savePosition(position);
+					}
 				},
 				() => {},
 			)
@@ -599,6 +617,24 @@ export function ChatMessages(props: ChatMessagesProps) {
 		webEnd?.startScrollToEnd();
 		list?.scrollToEnd({ animated });
 	};
+	if (!web) {
+		let hasBeenActive = false;
+		effect(() => {
+			if (lifecycle() !== "active") {
+				if (hasBeenActive) suspendedFollowing ??= untracked(followsEnd);
+				return;
+			}
+			hasBeenActive = true;
+			if (suspendedFollowing === undefined) return;
+			// Keep background layout events from replacing the saved intent.
+			const frame = requestAnimationFrame(() => {
+				const followOnResume = suspendedFollowing;
+				suspendedFollowing = undefined;
+				if (followOnResume) jumpToLatest(false);
+			});
+			return () => cancelAnimationFrame(frame);
+		});
+	}
 	// Only react to new submissions, not the last one when reopening the chat.
 	let lastSubmission = untracked(() => props.lastSubmission?.());
 	effect(() => {
