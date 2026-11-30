@@ -434,6 +434,74 @@ test("a bootstrap replaces the chat states that were read before it", () => {
 	expect(state.chatSessions).toEqual([chat("k2")]);
 });
 
+test("compaction events move the chat's compaction flag before the state read", () => {
+	const started = ready(
+		{ type: "chat_session_loaded", sessionKey: "k1", chat: chat("k1") },
+		{ type: "chat_session_loaded", sessionKey: "k2", chat: chat("k2") },
+	);
+	const compacting = reduce(started, {
+		type: "event",
+		event: event(11, {
+			type: "compaction_start",
+			sessionKey: "k1",
+			generation: 1,
+			reason: "manual",
+		}),
+	});
+	expect(compacting.chatSessions[0]?.compacting).toBe(true);
+	expect(compacting.chatSessions[1]).toBe(started.chatSessions[1]);
+
+	const ended = reduce(compacting, {
+		type: "event",
+		event: event(12, {
+			type: "compaction_end",
+			sessionKey: "k1",
+			generation: 1,
+			reason: "manual",
+			result: null,
+			aborted: false,
+			willRetry: false,
+			errorMessage: null,
+		}),
+	});
+	expect(ended.chatSessions[0]?.compacting).toBe(false);
+
+	const reattached = reduce(ended, {
+		type: "event",
+		event: event(13, {
+			type: "pi_reattached",
+			sessionKey: "k1",
+			generation: 1,
+			active: false,
+			compacting: true,
+		}),
+	});
+	expect(reattached.chatSessions[0]?.compacting).toBe(true);
+
+	// A replayed event, one of another Pi process, or one of a chat the app
+	// does not hold waits for the read.
+	const replayed = reduce(started, {
+		type: "event",
+		event: event(10, {
+			type: "compaction_start",
+			sessionKey: "k1",
+			generation: 1,
+			reason: "manual",
+		}),
+	});
+	expect(replayed).toBe(started);
+	for (const body of [
+		{ sessionKey: "k1", generation: 2 },
+		{ sessionKey: "k3", generation: 1 },
+	]) {
+		const stale = reduce(started, {
+			type: "event",
+			event: event(14, { type: "compaction_start", reason: "manual", ...body }),
+		});
+		expect(stale).toBe(started);
+	}
+});
+
 test("the events that can change a chat's runtime state are told from the rest", () => {
 	const response = (command: string) => ({
 		type: "rpc_message",

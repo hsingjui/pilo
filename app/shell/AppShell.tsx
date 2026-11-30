@@ -475,7 +475,7 @@ export function AppShell(props: AppShellProps) {
 			!runConfig ||
 			!config?.ready ||
 			config.sessionKey !== chatSessionKey() ||
-			config.compacting ||
+			composer.compacting() ||
 			composer.running() ||
 			composer.readOnly() ||
 			draft.sending ||
@@ -957,7 +957,7 @@ export function AppShell(props: AppShellProps) {
 											footer={() => (
 												<View>
 													{() =>
-														props.runConfig?.state()?.compacting ? (
+														composer.compacting() ? (
 															<ConversationColumn class="py-3">
 																<ChatAgentActivityIndicator
 																	testID="chat-compacting"

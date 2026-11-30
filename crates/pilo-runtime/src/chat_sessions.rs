@@ -95,13 +95,19 @@ struct ChatRegistry {
     processes: HashMap<String, Arc<ChatProcess>>,
     snapshots: HashMap<String, SessionSnapshotReader>,
     events: Option<RuntimeEventBus>,
-    // true while stopping, false once closed; re-adding may only reopen a closed project.
-    unavailable_projects: HashMap<String, bool>,
+    unavailable_projects: HashMap<String, ProjectAvailability>,
     shutting_down: bool,
     usage_sequence: u64,
     idle_since: HashMap<String, (u64, std::time::Instant)>,
     session_file_gates: HashMap<String, Weak<RwLock<()>>>,
     cli_create_gates: HashMap<String, Weak<Mutex<()>>>,
+}
+
+/// A project that takes no new chats. Re-adding may only reopen a `Closed` one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProjectAvailability {
+    Stopping,
+    Closed,
 }
 
 #[derive(Clone, Default)]

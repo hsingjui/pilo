@@ -24,15 +24,49 @@ export function chatRpcRenamesSession(message: unknown) {
 	);
 }
 
+/*
+ * A Host chat runtime is three independent machines; read them only through the
+ * selectors below:
+ * - process (`snapshot.state`): stopped → starting → running → stopping → stopped,
+ *   or failed;
+ * - readiness (`initialized`): Pi has loaded the chat's session and takes RPCs;
+ * - work (`activeTurn`, `compacting`): an agent turn and a compaction, tracked
+ *   apart because a compaction can end while a turn is still open.
+ */
+
+/** The Pi process is up or coming up; a starting one may already own a prompt. */
+export function chatRuntimeProcessLive(
+	state: ChatSessionRuntimeState | null | undefined,
+) {
+	return (
+		state?.snapshot.state === "running" || state?.snapshot.state === "starting"
+	);
+}
+
+/**
+ * Pi is running with the chat's session loaded, so a passive RPC (commands,
+ * a scheduled compaction) can be sent without starting a stopped process.
+ */
+export function chatRuntimeAcceptsCommands(
+	state: ChatSessionRuntimeState | null | undefined,
+) {
+	return Boolean(
+		state?.initialized &&
+		(!state.snapshot || state.snapshot.state === "running"),
+	);
+}
+
+/** The Host reports a turn or a compaction in flight; sends must wait or queue. */
+export function chatRuntimeBusy(
+	state: ChatSessionRuntimeState | null | undefined,
+) {
+	return Boolean(state?.activeTurn || state?.compacting);
+}
+
 export function chatRuntimeHasOpenTurn(
 	state: ChatSessionRuntimeState | null | undefined,
 ) {
-	// A process that is still starting can already own an accepted prompt, so it
-	// must not be mistaken for a runtime without a turn.
-	return (
-		state?.activeTurn === true &&
-		(state.snapshot.state === "running" || state.snapshot.state === "starting")
-	);
+	return state?.activeTurn === true && chatRuntimeProcessLive(state);
 }
 
 /** Whether the sidebar shows the chat as running: an open turn, or a compaction. */
@@ -74,8 +108,7 @@ export function findReusableChatRuntime(
 				state.projectId === projectId &&
 				typeof state.sessionPath === "string" &&
 				runtimeSessionPathKey(state.sessionPath) === pathKey &&
-				(state.snapshot.state === "running" ||
-					state.snapshot.state === "starting"),
+				chatRuntimeProcessLive(state),
 		) ?? null
 	);
 }

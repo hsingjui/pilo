@@ -526,6 +526,35 @@ function reconcileDrafts(
 	};
 }
 
+/**
+ * Moves the chat's compaction flag on the event itself, as the Host did, so the
+ * UI does not wait for the chat state read the event also triggers.
+ */
+function withChatCompacting(
+	state: AppState,
+	event: { sessionKey?: string; sequence: number; generation: number },
+	compacting: boolean,
+): AppState {
+	// A replayed event at or below the bootstrap cut is already in its chat state.
+	if (event.sequence <= state.latestSequence) return state;
+	const chat = state.chatSessions.find(
+		(held) => held.sessionKey === event.sessionKey,
+	);
+	if (
+		!chat ||
+		chat.snapshot.generation !== event.generation ||
+		Boolean(chat.compacting) === compacting
+	)
+		return state;
+	return {
+		...state,
+		chatSessions: withChatSession(state.chatSessions, chat.sessionKey, {
+			...chat,
+			compacting,
+		}),
+	};
+}
+
 function reduceEvent(state: AppState, event: PiloClientEvent): AppState {
 	if (isStaleEvent(state, event)) return state;
 	switch (event.type) {
@@ -563,6 +592,12 @@ function reduceEvent(state: AppState, event: PiloClientEvent): AppState {
 				return state;
 			return withSentDraft(state, sessionKey, text, timestampMs);
 		}
+		case "compaction_start":
+			return withChatCompacting(state, event, true);
+		case "compaction_end":
+			return withChatCompacting(state, event, false);
+		case "pi_reattached":
+			return withChatCompacting(state, event, event.compacting);
 		case "session_read_state_changed": {
 			const key = readStateKey(event.state.projectId, event.state.sessionPath);
 			return {

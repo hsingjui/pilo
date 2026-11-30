@@ -1196,7 +1196,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 														footer={() => (
 															<View>
 																{() =>
-																	props.runConfig?.state()?.compacting ? (
+																	composer.compacting() ? (
 																		<ConversationColumn class="py-3">
 																			<ChatAgentActivityIndicator
 																				testID="chat-compacting"

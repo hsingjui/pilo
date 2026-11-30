@@ -259,6 +259,7 @@ async function run() {
 	}
 
 	const queueScenario = scenario === "queue" || scenario === "queue-offline";
+	const compactingScenario = scenario === "compacting";
 	const externalReadOnlyScenario =
 		scenario === "external-readonly" || scenario === "external-readonly-draft";
 	const s1Key = chatSessionKey("p1", "s1");
@@ -271,23 +272,35 @@ async function run() {
 		theme: "light",
 		themeFamily: "lody",
 	} as ThemeSettings;
+	const compactingChat = {
+		sessionKey: s1Key,
+		projectId: "p1",
+		sessionPath: "/sessions/s1.jsonl",
+		prepared: true,
+		initialized: true,
+		snapshot: { state: "running", generation: 1 },
+		activeTurn: false,
+		compacting: true,
+	} as ChatSessionRuntimeState;
 	const runtime = scriptedClient({
 		projects:
 			scenario === "multi-project" ? [project, secondProject] : [project],
 		sessions: async (projectId) => (projectId === "p1" ? sessions : []),
-		chatSessions: queueScenario
-			? ([
-					{
-						sessionKey: s1Key,
-						projectId: "p1",
-						sessionPath: "/sessions/s1.jsonl",
-						prepared: true,
-						initialized: true,
-						snapshot: { state: "running", generation: 1 },
-						activeTurn: { id: "t1" },
-					},
-				] as unknown as ChatSessionRuntimeState[])
-			: undefined,
+		chatSessions: compactingScenario
+			? [compactingChat]
+			: queueScenario
+				? ([
+						{
+							sessionKey: s1Key,
+							projectId: "p1",
+							sessionPath: "/sessions/s1.jsonl",
+							prepared: true,
+							initialized: true,
+							snapshot: { state: "running", generation: 1 },
+							activeTurn: { id: "t1" },
+						},
+					] as unknown as ChatSessionRuntimeState[])
+				: undefined,
 		onCommand: queueScenario
 			? (sessionKey, command) => {
 					const type = String(command.type ?? "");
@@ -337,6 +350,32 @@ async function run() {
 			return { method: "trash" };
 		},
 		themeSettings,
+		onSnapshot: (sessionKey) =>
+			compactingScenario && sessionKey === s1Key
+				? {
+						eventSequence: 0,
+						sessionKey,
+						generation: 1,
+						history: {
+							history: {
+								events: [
+									{
+										type: "user_message_start",
+										text: "Compact this session",
+										timestampMs: 1000,
+										sourceEntryId: "u1",
+									},
+								],
+								model: null,
+								thinkingLevel: null,
+								name: null,
+								sourceMessageCount: 1,
+							},
+							fingerprint: null,
+						},
+						live: { type: "idle" },
+					}
+				: undefined,
 		history: async (sessionPath) =>
 			sessionPath === "/sessions/s1.jsonl"
 				? [
@@ -443,7 +482,6 @@ async function run() {
 		thinkingLevel: "medium",
 		thinkingLevels: ["off", "low", "medium", "high"],
 		ready: true,
-		compacting: false,
 		modelDirty: false,
 		thinkingDirty: false,
 		headerMissing: false,
@@ -573,11 +611,36 @@ async function run() {
 				</Text>
 			</View>
 		));
+	} else if (compactingScenario) {
+		mount(() => (
+			<View class="flex-1 bg-background">
+				<MobileAppShell {...shellProps} />
+				<Button
+					testID="probe-end-compaction"
+					class="absolute bottom-24 left-3 z-40"
+					onPress={() => {
+						compactingChat.compacting = false;
+						runtime.emit({
+							type: "compaction_end",
+							sessionKey: s1Key,
+							generation: 1,
+							reason: "manual",
+							result: null,
+							aborted: false,
+							willRetry: false,
+							errorMessage: null,
+						});
+					}}
+				>
+					<Text>End compaction</Text>
+				</Button>
+			</View>
+		));
 	} else {
 		mount(MobileAppShell, shellProps);
 	}
 	await store.start();
-	if (queueScenario || externalReadOnlyScenario) {
+	if (queueScenario || externalReadOnlyScenario || compactingScenario) {
 		store.selectSession("p1", "/sessions/s1.jsonl");
 	}
 	if (externalReadOnlyScenario) {

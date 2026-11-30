@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use tokio::task::JoinSet;
 
-use super::ChatSessions;
+use super::{ChatSessions, ProjectAvailability};
 
 impl ChatSessions {
     pub async fn open_project(&self, project_id: &str) -> Result<(), String> {
         let mut registry = self.registry.lock().await;
-        if registry.shutting_down || registry.unavailable_projects.get(project_id) == Some(&true) {
+        if registry.shutting_down
+            || registry.unavailable_projects.get(project_id) == Some(&ProjectAvailability::Stopping)
+        {
             return Err("project is still closing".to_owned());
         }
         registry.unavailable_projects.remove(project_id);
@@ -19,7 +21,7 @@ impl ChatSessions {
             let mut registry = self.registry.lock().await;
             registry
                 .unavailable_projects
-                .insert(project_id.to_owned(), true);
+                .insert(project_id.to_owned(), ProjectAvailability::Stopping);
             registry
                 .processes
                 .values()
@@ -56,7 +58,7 @@ impl ChatSessions {
         registry.idle_since.retain(|key, _| retained.contains(key));
         registry
             .unavailable_projects
-            .insert(project_id.to_owned(), false);
+            .insert(project_id.to_owned(), ProjectAvailability::Closed);
         Ok(())
     }
 

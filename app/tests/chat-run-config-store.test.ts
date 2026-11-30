@@ -109,7 +109,6 @@ test("a running chat adopts Pi's config and shows session usage", async () => {
 	expect(state.session?.contextTokens).toBe(9000);
 	expect(state.session?.contextPercent).toBe(4.5);
 	expect(state.session?.name).toBe("Session");
-	expect(state.compacting).toBe(false);
 });
 
 test("history metadata seeds a saved session's config", async () => {
@@ -220,7 +219,7 @@ test("a live chat's picks reach Pi immediately", async () => {
 	expect(store.state()!.thinkingDirty).toBe(true);
 });
 
-test("compaction events mark the chat and refresh usage", async () => {
+test("a compaction end refreshes usage", async () => {
 	const { store, emit, script } = setup();
 	script.chatSessions = [runningChat()];
 	await store.open({
@@ -234,7 +233,6 @@ test("compaction events mark the chat and refresh usage", async () => {
 		generation: 1,
 		reason: "auto",
 	});
-	expect(store.state()!.compacting).toBe(true);
 	emit({
 		type: "compaction_end",
 		sessionKey: "k1",
@@ -245,7 +243,6 @@ test("compaction events mark the chat and refresh usage", async () => {
 		willRetry: false,
 		errorMessage: null,
 	});
-	expect(store.state()!.compacting).toBe(false);
 	// refreshStats ran; a later compaction without usage keeps the last one.
 	expect(store.state()!.session?.contextPercent).toBe(4.5);
 });
