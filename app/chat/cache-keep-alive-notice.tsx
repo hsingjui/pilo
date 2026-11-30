@@ -128,8 +128,9 @@ export function CacheKeepAliveNotice(props: {
 					variant="ghost"
 					size="icon"
 					class={
-						props.touch ? "-my-1 size-10 shrink-0" : "-my-1 size-7 shrink-0"
+						props.touch ? "-my-1.5 h-8 w-10 shrink-0" : "-my-1 size-7 shrink-0"
 					}
+					hitSlop={props.touch ? { top: 4, bottom: 4 } : undefined}
 					accessibilityLabel={
 						activeKeepAlive()
 							? t("settings.cacheKeepAliveHideHint")

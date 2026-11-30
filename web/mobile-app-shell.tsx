@@ -653,7 +653,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 					<Spinner size={14} color={token("muted-foreground")} />
 				)}
 				<View class="min-w-0 flex-1">
-					<Text class="truncate font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug font-medium text-foreground/85">
+					<Text class="font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug font-medium text-foreground/85">
 						{recovered
 							? t("settings.remoteConnected")
 							: incompatible
@@ -704,7 +704,7 @@ export function MobileAppShell(props: MobileAppShellProps) {
 				class="mb-1.5 min-w-0 flex-row items-center gap-2 rounded-xl border border-border/60 bg-muted py-1 pl-3 pr-1.5"
 			>
 				<Icon name="Bell" size={14} color={token("status-warning")} />
-				<Text class="min-w-0 flex-1 truncate font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug font-medium text-foreground/85">
+				<Text class="min-w-0 flex-1 font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug font-medium text-foreground/85">
 					{() => t("chat.extensionPendingInOtherSession")}
 				</Text>
 				<Button

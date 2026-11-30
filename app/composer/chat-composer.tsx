@@ -709,9 +709,9 @@ export function ChatComposer(props: ChatComposerProps) {
 					<View
 						testID="chat-composer-status"
 						role="alert"
-						class="mb-2 min-w-0 flex-row items-start gap-2 rounded-xl border border-border/60 bg-muted px-3 py-2"
+						class="mb-2 min-w-0 flex-row items-center gap-2 rounded-xl border border-border/60 bg-muted py-0.5 pl-3 pr-1.5"
 					>
-						<View selectable class="min-w-0 flex-1">
+						<View selectable class="min-w-0 flex-1 py-1">
 							<Text class="font-sans text-xs leading-5 text-destructive">
 								{() => state().status ?? ""}
 							</Text>
@@ -776,15 +776,15 @@ export function ChatComposer(props: ChatComposerProps) {
 					<View
 						testID="chat-composer-suggestion-unavailable"
 						role="alert"
-						class="mb-2 min-w-0 flex-row items-start gap-2.5 rounded-xl border border-border/60 bg-muted px-3 py-2"
+						class="mb-2 min-w-0 flex-row items-center gap-2.5 rounded-xl border border-border/60 bg-muted py-0.5 pl-3 pr-1.5"
 					>
 						<Icon
 							name="TriangleAlert"
-							class="mt-0.5"
+							class="shrink-0"
 							size={14}
 							color={token("status-warning")}
 						/>
-						<Text class="min-w-0 flex-1 font-sans text-xs leading-5 text-muted-foreground">
+						<Text class="min-w-0 flex-1 py-1 font-sans text-xs leading-5 text-muted-foreground">
 							{t("settings.nextPromptUnavailable")}
 						</Text>
 						<Button

@@ -66,13 +66,13 @@ export function Toast(props: ToastProps) {
 			swipeThreshold={local.swipeThreshold ?? (local.touch ? 28 : undefined)}
 			onDismissRequest={local.onDismissRequest}
 			class={classNames(
-				"group flex-row items-center gap-2.5 border border-border/80 bg-popover text-popover-foreground py-2.5 font-sans text-sm text-(length:--pilo-ui-text-sm) leading-snug",
+				"group flex-row items-center gap-2.5 border border-border/80 bg-popover text-popover-foreground font-sans text-sm text-(length:--pilo-ui-text-sm) leading-snug",
 				local.touch && local.closeButton !== false && local.onDismissRequest
 					? "pl-3.5 pr-2"
 					: "px-3.5",
 				local.touch
-					? "rounded-(--pilo-mobile-radius-xl)"
-					: "rounded-(--pilo-radius-xl)",
+					? "rounded-(--pilo-mobile-radius-xl) py-1.5"
+					: "rounded-(--pilo-radius-xl) py-2.5",
 				local.class,
 			)}
 			style={[
@@ -109,6 +109,7 @@ export function Toast(props: ToastProps) {
 				local.closeButton !== false && local.onDismissRequest ? (
 					<ToastCloseButton
 						touch={local.touch}
+						class={local.touch ? "-my-2" : "-my-1"}
 						accessibilityLabel={local.closeLabel ?? "Dismiss notification"}
 						onPress={local.onDismissRequest}
 					/>
