@@ -36,6 +36,16 @@ export function blurOnPointerPress(props?: PointerBlurProps) {
 	};
 }
 
+/** Keeps the keyboard focus indicator inside tightly spaced navigation items. */
+export function insetFocusOutline(color: string): ViewStyle {
+	return {
+		outlineColor: color,
+		outlineStyle: "solid",
+		outlineWidth: 2,
+		outlineOffset: -2,
+	};
+}
+
 export function focusRingStyle(
 	color: string,
 	shadow?: string,

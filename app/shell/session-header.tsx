@@ -33,7 +33,7 @@ import { DialogDescription } from "../ui/dialog-description";
 import { DialogFooter } from "../ui/dialog-footer";
 import { DialogHeader } from "../ui/dialog-header";
 import { DialogTitle } from "../ui/dialog-title";
-import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
+import { blurOnPointerPress, insetFocusOutline } from "../ui/focus-ring-style";
 import { createHover } from "../ui/hover";
 import { HoverCard } from "../ui/hover-card";
 import { Icon, type IconName } from "../ui/icon";
@@ -279,7 +279,7 @@ export function SessionHeader(props: SessionHeaderProps) {
 								onMouseUp={pointerBlur.onMouseUp}
 								class={tabClass(
 									classNames(
-										"min-w-20 max-w-48 focus-visible:outline-hidden",
+										"min-w-20 max-w-48",
 										props.temporary()
 											? chatSelected()
 												? "border-dashed border-border bg-secondary"
@@ -289,7 +289,7 @@ export function SessionHeader(props: SessionHeaderProps) {
 												: "border-transparent hover:bg-hover/70",
 									),
 								)}
-								focusVisibleStyle={focusRingStyle(token("ring"))}
+								focusVisibleStyle={insetFocusOutline(token("muted-foreground"))}
 								style={tabTransition()}
 								role="tab"
 								selected={chatSelected()}
@@ -439,8 +439,8 @@ function WorkspaceHeaderTab(props: {
 			<BaseButton
 				ref={pointerBlur.ref}
 				onMouseUp={pointerBlur.onMouseUp}
-				class="h-full min-w-0 flex-1 flex-row items-center gap-1.5 rounded-(--pilo-radius-md) pl-2 pr-0.5 focus-visible:outline-hidden"
-				focusVisibleStyle={focusRingStyle(token("ring"))}
+				class="h-full min-w-0 flex-1 flex-row items-center gap-1.5 rounded-(--pilo-radius-md) pl-2 pr-0.5"
+				focusVisibleStyle={insetFocusOutline(token("muted-foreground"))}
 				role="tab"
 				selected={active()}
 				accessibilityLabel={props.tab.label()}

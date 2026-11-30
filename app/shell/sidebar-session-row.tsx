@@ -19,6 +19,7 @@ import { Button, ContextMenu } from "nsh/base";
 import { userErrorMessage } from "@shared/app-error";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
 import type { AppStore } from "../state/app-store";
+import { insetFocusOutline } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Menu, menuPopupClass, menuPopupStyle } from "../ui/menu";
@@ -569,7 +570,7 @@ export function SessionRow(props: {
 				testID={`session:${session().id}`}
 				class={rowClass()}
 				style={rowStyle()}
-				focusVisibleStyle={sidebarFocusRing()}
+				focusVisibleStyle={insetFocusOutline(token("sidebar-foreground-muted"))}
 				selected={selected()}
 				accessibilityLabel={
 					age() ? `${session().title}, ${age()}` : session().title
