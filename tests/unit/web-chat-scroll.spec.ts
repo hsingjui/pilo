@@ -138,12 +138,12 @@ test("resumes following when user scrolls back to bottom while streaming changes
 	// Momentum scroll reaches bottom AT THE SAME TIME streaming grew scrollHeight
 	// before ResizeObserver had a chance to update `end`.
 	now += 32;
-	follower.onScroll(metrics(1560, 2180), now);
+	follower.onScroll(metrics(1580, 2180), now);
 	assert.equal(follower.isFollowing(), true);
 
 	// Subsequent streaming resize keeps clamping to the new end.
 	now += 50;
-	assert.equal(follower.onResize(metrics(1560, 2240), now).scrollTop, 1640);
+	assert.equal(follower.onResize(metrics(1580, 2240), now).scrollTop, 1640);
 });
 
 test("resumes following on scrollEnd after mobile momentum lands at bottom", () => {
@@ -430,5 +430,33 @@ test("does not repin on keyboard open after an upward drag away from the bottom"
 		null,
 	);
 	follower.onScrollEnd(metrics(1394, 2000, 320));
+	assert.equal(follower.isFollowing(), false);
+});
+
+test("stays put when settled just short of the bottom during streaming, resume, and keyboard open", () => {
+	const follower = createWebChatScrollFollower(metrics(1400, 2000), true);
+	const reading = metrics(1394, 2000);
+	follower.onWheel(
+		{ deltaX: 0, deltaY: -6, ctrlKey: false, shiftKey: false },
+		reading,
+	);
+	follower.onScroll(reading, 100);
+	follower.onScrollEnd(reading);
+	assert.equal(follower.isFollowing(), false);
+	assert.equal(follower.onViewportShrinkIntent(reading, 200).scrollTop, null);
+	assert.equal(
+		follower.onResize(metrics(1394, 2000, 320), 230).scrollTop,
+		null,
+	);
+	assert.equal(
+		follower.onResize(metrics(1394, 2100, 320), 500).scrollTop,
+		null,
+	);
+
+	follower.onSuspend();
+	assert.equal(
+		follower.onResume(metrics(1394, 2400, 320), 1000).scrollTop,
+		null,
+	);
 	assert.equal(follower.isFollowing(), false);
 });

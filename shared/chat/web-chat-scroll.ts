@@ -1,8 +1,9 @@
 import {
-	CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
 	type ChatScrollElementLike,
 	getChatScrollMaxOffset,
 } from "./chat-scroll-to-latest";
+
+export const WEB_CHAT_BOTTOM_TOLERANCE_PX = 1;
 
 // Keep following across late scroll adjustments during keyboard open or resume.
 const WEB_CHAT_BOTTOM_PIN_MS = 450;
@@ -90,7 +91,6 @@ export interface WebChatScrollFollower {
 export function createWebChatScrollFollower(
 	initialMetrics: WebChatScrollMetrics,
 	initiallyFollowing: boolean,
-	threshold = CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
 ): WebChatScrollFollower {
 	let following = initiallyFollowing;
 	let followingBeforeSuspend: boolean | undefined;
@@ -109,18 +109,13 @@ export function createWebChatScrollFollower(
 	let contentHeight = initialMetrics.contentHeight;
 	let lastOffset = initialMetrics.scrollTop;
 
-	const isNearEnd = (metrics: ChatScrollElementLike, tolerance = threshold) =>
-		getChatScrollMaxOffset(metrics) - metrics.scrollTop <= tolerance;
-
 	const isInteracting = () => dragging || touchActive;
 
-	const wasNearEndBeforeShrink = (
-		metrics: WebChatScrollMetrics,
-		tolerance = threshold,
-	) =>
+	const wasNearEndBeforeShrink = (metrics: WebChatScrollMetrics) =>
 		metrics.clientHeight < viewportHeight - 1 &&
 		metrics.contentHeight <= contentHeight &&
-		end - Math.max(metrics.scrollTop, lastOffset) <= tolerance;
+		end - Math.max(metrics.scrollTop, lastOffset) <=
+			WEB_CHAT_BOTTOM_TOLERANCE_PX;
 
 	const syncMetrics = (metrics: WebChatScrollMetrics) => {
 		end = getChatScrollMaxOffset(metrics);
@@ -229,7 +224,7 @@ export function createWebChatScrollFollower(
 			lastTouchY = null;
 			if (
 				(!wasDragging && metrics.scrollTop === lastOffset) ||
-				isNearEnd(metrics, 1)
+				isNearEnd(metrics)
 			) {
 				scrollingUp = false;
 			}
@@ -263,7 +258,7 @@ export function createWebChatScrollFollower(
 		): WebChatScrollCommand {
 			const maxOffset = getChatScrollMaxOffset(metrics);
 			const offset = metrics.scrollTop;
-			const nearEnd = maxOffset - offset <= threshold;
+			const nearEnd = maxOffset - offset <= WEB_CHAT_BOTTOM_TOLERANCE_PX;
 
 			if (programmaticScrollToEnd) {
 				lastOffset = offset;
@@ -295,7 +290,7 @@ export function createWebChatScrollFollower(
 
 			// Momentum can reach the bottom after a small reverse movement at release.
 			// Restore following before focus or a keyboard resize can precede scrollEnd.
-			if (scrolledDown && !isInteracting() && isNearEnd(metrics, 1)) {
+			if (scrolledDown && !isInteracting() && nearEnd) {
 				scrollingUp = false;
 			}
 
@@ -377,11 +372,12 @@ export function createWebChatScrollFollower(
 			if (
 				viewportShrank &&
 				!isInteracting() &&
-				(!scrollingUp || wasNearEndBeforeShrink(metrics, 1)) &&
+				(!scrollingUp || wasNearEndBeforeShrink(metrics)) &&
 				!pausedForDisclosure
 			) {
 				const wasNearPrevEnd =
-					prevEnd - Math.max(metrics.scrollTop, prevOffset) <= threshold;
+					prevEnd - Math.max(metrics.scrollTop, prevOffset) <=
+					WEB_CHAT_BOTTOM_TOLERANCE_PX;
 				if (following || wasNearPrevEnd) {
 					scrollingUp = false;
 					updateFollowing(true);
@@ -416,23 +412,21 @@ export function createWebChatScrollFollower(
 			const maxOffset = getChatScrollMaxOffset(metrics);
 			// Focus or keyboard resize can arrive before the final momentum event.
 			// Only a confirmed end overrides a lingering upward direction.
-			if (
-				scrollingUp &&
-				!isNearEnd(metrics, 1) &&
-				!wasNearEndBeforeShrink(metrics, 1)
-			) {
+			const nearEnd = isNearEnd(metrics);
+			const wasNearPreviousEnd = wasNearEndBeforeShrink(metrics);
+			if (scrollingUp && !nearEnd && !wasNearPreviousEnd) {
 				return { scrollTop: null };
 			}
-			const wasNearPreviousEnd = wasNearEndBeforeShrink(metrics);
 			// Focus alone does not override an explicit disclosure pause.
 			if (pausedForDisclosure && !visualViewportShrank && !wasNearPreviousEnd) {
 				return { scrollTop: null };
 			}
 			const wasAtEnd =
-				maxOffset - metrics.scrollTop <= threshold ||
+				nearEnd ||
 				wasNearPreviousEnd ||
 				(!pausedForDisclosure &&
-					(following || end - metrics.scrollTop <= threshold));
+					(following ||
+						end - metrics.scrollTop <= WEB_CHAT_BOTTOM_TOLERANCE_PX));
 			if (!wasAtEnd) return { scrollTop: null };
 
 			scrollingUp = false;
@@ -508,4 +502,11 @@ export function createWebChatScrollFollower(
 			lastOffset = metrics.scrollTop;
 		},
 	};
+}
+
+function isNearEnd(metrics: ChatScrollElementLike): boolean {
+	return (
+		getChatScrollMaxOffset(metrics) - metrics.scrollTop <=
+		WEB_CHAT_BOTTOM_TOLERANCE_PX
+	);
 }

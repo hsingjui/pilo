@@ -26,6 +26,7 @@ import {
 import {
 	createWebChatScrollFollower,
 	retryWebChatScrollAttachment,
+	WEB_CHAT_BOTTOM_TOLERANCE_PX,
 	type WebChatScrollCommand,
 	type WebChatScrollMetrics,
 	type WebChatWheelInput,
@@ -57,6 +58,9 @@ import { ConversationColumn } from "./conversation-column";
 // How close to its end the list still counts as at the end, in points.
 const followThreshold = CHAT_FOLLOW_BOTTOM_THRESHOLD_PX;
 const followEnd = { autoscrollToBottomThreshold: followThreshold };
+const webFollowEnd = {
+	autoscrollToBottomThreshold: WEB_CHAT_BOTTOM_TOLERANCE_PX,
+};
 // How far the list is scrolled before its top edge fades, in points.
 const fadeAfter = 16;
 
@@ -181,7 +185,6 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 	const follower = createWebChatScrollFollower(
 		readMetrics(),
 		initiallyFollowing,
-		followThreshold,
 	);
 
 	const document = host.document;
@@ -676,7 +679,11 @@ export function ChatMessages(props: ChatMessagesProps) {
 					initialScrollIndex={restore?.index}
 					initialScrollAtEnd={restore === null}
 					maintainVisibleContentPosition={
-						webEndAttached() || followPaused() ? undefined : followEnd
+						webEndAttached() || followPaused()
+							? undefined
+							: web
+								? webFollowEnd
+								: followEnd
 					}
 					bounces={false}
 					smoothWheel
