@@ -1,4 +1,5 @@
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
+import type { HostBootstrap } from "@shared/api/host-methods";
 import {
 	chatSessionKey,
 	parseChatSessionKey,
@@ -130,12 +131,14 @@ export type AppState = {
 	navigation: Navigation;
 };
 
-export type AppSnapshot = {
-	projects: Project[];
-	chatSessions: ChatSessionRuntimeState[];
-	latestSequence: number;
-	preferences: PreferencesSnapshot;
-};
+export type AppSnapshot = Pick<
+	HostBootstrap,
+	| "projects"
+	| "chatSessions"
+	| "latestSequence"
+	| "preferences"
+	| "startedDrafts"
+>;
 
 export type AppAction =
 	| { type: "bootstrapped"; snapshot: AppSnapshot }
@@ -621,7 +624,7 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 	switch (action.type) {
 		case "bootstrapped": {
 			const { snapshot } = action;
-			const next: AppState = {
+			let next: AppState = {
 				...withRunningSince(state, snapshot.chatSessions),
 				status: { type: "ready" },
 				latestSequence: snapshot.latestSequence,
@@ -637,6 +640,10 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 				),
 				navigation: withKnownSelection(state.navigation, snapshot.projects),
 			};
+			// A fresh page may resume after the first user event without replaying it.
+			for (const [key, draft] of Object.entries(snapshot.startedDrafts ?? {})) {
+				next = withSentDraft(next, key, draft.title, draft.startedAt);
+			}
 			return reconcileDrafts(
 				next,
 				(key) => !snapshot.chatSessions.some((chat) => chat.sessionKey === key),

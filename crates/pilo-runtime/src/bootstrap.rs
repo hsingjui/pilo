@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::{
-    Runtime, chat_sessions::ChatSessionState, preferences::PreferencesSnapshot, project, storage,
+    Runtime,
+    chat_sessions::{ChatSessionState, StartedDraft},
+    preferences::PreferencesSnapshot,
+    project, storage,
 };
 
 /// State read after the event cut, not an atomic cross-service snapshot.
@@ -36,6 +39,8 @@ pub(crate) struct HostBootstrap {
     event_sequence: u64,
     projects: Vec<pilo_domain::Project>,
     chat_sessions: Vec<ChatSessionState>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    started_drafts: HashMap<String, StartedDraft>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preferences: Option<PreferencesSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,10 +86,13 @@ pub(crate) async fn load(
         })
         .await
         .map_err(|error| format!("bootstrap task failed: {error}"))??;
+    let chat_sessions = runtime.chat_sessions.states().await;
+    let started_drafts = runtime.chat_sessions.started_drafts(&chat_sessions).await;
     Ok(HostBootstrap {
         event_sequence,
         projects,
-        chat_sessions: runtime.chat_sessions.states().await,
+        chat_sessions,
+        started_drafts,
         preferences,
         local_pi_resources,
         ui_state,

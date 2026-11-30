@@ -121,6 +121,21 @@ bootstrap or per-chat lookup that confirms the runtime is missing drops the
 placeholder, unless the local first send is still pending. A matching indexed
 file replaces the placeholder without changing the underlying chat.
 
+`host.bootstrap` optionally returns `startedDrafts`, a map from session key to
+`{ title: string, startedAt?: number }`. The Host keeps a bounded preview of the
+first `user_message_start` for a new persistent runtime in memory, tied to its
+Pi generation. It does not record blank or temporary chats, a merely dispatched
+prompt, or an extension command that produces no user message. An older Host may
+omit the field; the client then falls back to the existing live/replay path.
+
+A cold page load must restore an unindexed, started chat even when its first
+user event is already behind the saved replay cursor. Use the same reducer path
+as live confirmation: a matching indexed file wins, and a missing runtime must
+not bring a placeholder back. When verifying this behavior, reload while the
+first reply is pending without replaying its user event, then let the index catch
+up and check that there is one row throughout. Do not persist user messages in
+the client or reset its event cursor to keep the sidebar populated.
+
 ## Session Refresh and Opened-Chat Cache
 
 - **Scope:** Desktop workspace refresh must remove stale persisted entries from

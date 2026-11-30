@@ -138,6 +138,9 @@ export class HostClient implements PiloClient {
 		return {
 			projects: snapshot.projects,
 			chatSessions: snapshot.chatSessions,
+			...(snapshot.startedDrafts
+				? { startedDrafts: snapshot.startedDrafts }
+				: {}),
 			latestSequence: snapshot.latestSequence ?? snapshot.eventSequence,
 			preferences: snapshot.preferences,
 			localPiResources: snapshot.localPiResources,

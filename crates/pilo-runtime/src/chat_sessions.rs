@@ -7,6 +7,7 @@ mod transcript;
 mod turn_projection;
 
 pub(crate) use session_control::{PiCommandError, same_session_file};
+pub(crate) use turn_projection::StartedDraft;
 
 use std::{
     collections::HashMap,
@@ -168,6 +169,22 @@ impl ChatSessions {
 
     pub async fn states(&self) -> Vec<ChatSessionState> {
         self.states_inner(|_| true).await
+    }
+
+    pub(crate) async fn started_drafts(
+        &self,
+        states: &[ChatSessionState],
+    ) -> HashMap<String, StartedDraft> {
+        let registry = self.registry.lock().await;
+        states
+            .iter()
+            .filter(|chat| chat.snapshot.state == super::events::PiProcessState::Running)
+            .filter_map(|chat| {
+                let process = registry.processes.get(&chat.session_key)?;
+                let draft = process.turn.started_draft(chat.snapshot.generation)?;
+                Some((chat.session_key.clone(), draft))
+            })
+            .collect()
     }
 
     pub(crate) async fn persistent_states(&self) -> Vec<ChatSessionState> {

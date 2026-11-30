@@ -37,9 +37,18 @@ pub(super) struct PromptStart {
 pub(super) struct SessionTurn {
     enabled: bool,
     in_memory: bool,
+    track_started_draft: bool,
     may_be_unwritten: AtomicBool,
     remote: Option<SessionSnapshotReader>,
     state: Mutex<TurnState>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StartedDraft {
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at: Option<i64>,
 }
 
 enum TurnBase {
@@ -86,6 +95,7 @@ struct TurnState {
     last_text_snapshot: String,
     expected_users: VecDeque<Option<String>>,
     prompt_id: Option<String>,
+    started_draft: Option<StartedDraft>,
 }
 
 impl TurnState {
@@ -116,6 +126,7 @@ impl TurnState {
         }
         if generation > self.generation {
             self.reset();
+            self.started_draft = None;
             self.generation = generation;
         }
         true
@@ -357,6 +368,7 @@ impl SessionTurn {
         Self {
             enabled,
             in_memory: false,
+            track_started_draft: false,
             may_be_unwritten: AtomicBool::new(false),
             remote: None,
             state: Mutex::new(TurnState {
@@ -372,6 +384,7 @@ impl SessionTurn {
                 last_text_snapshot: String::new(),
                 expected_users: VecDeque::new(),
                 prompt_id: None,
+                started_draft: None,
             }),
         }
     }
@@ -390,9 +403,24 @@ impl SessionTurn {
         }
     }
 
-    pub(super) fn allow_unwritten(self) -> Self {
+    pub(super) fn allow_unwritten(mut self) -> Self {
+        self.track_started_draft = true;
         self.may_be_unwritten.store(true, Ordering::Release);
         self
+    }
+
+    pub(super) fn started_draft(&self, generation: u64) -> Option<StartedDraft> {
+        if !self.track_started_draft {
+            return None;
+        }
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if generation != state.generation {
+            return None;
+        }
+        state.started_draft.clone()
     }
 
     pub(super) fn mark_persisted(&self) {
@@ -590,7 +618,14 @@ impl SessionTurn {
                 state.reset();
                 return;
             }
-            RuntimeEvent::UserMessageStart { .. } => {
+            RuntimeEvent::UserMessageStart { text, .. } => {
+                if self.track_started_draft && state.started_draft.is_none() {
+                    // Keep a bounded sidebar title even after this turn settles.
+                    state.started_draft = Some(StartedDraft {
+                        title: text.trim_start().chars().take(160).collect(),
+                        started_at: sequenced.event.timestamp_ms,
+                    });
+                }
                 state.running = true;
                 state.step_has_output = false;
                 state.last_text_snapshot.clear();

@@ -132,13 +132,13 @@ export type HostBootstrapWire = {
 	latestSequence?: number;
 	projects: Project[];
 	chatSessions: ChatSessionRuntimeState[];
+	startedDrafts?: Record<string, { title: string; startedAt?: number }>;
 	preferences: PreferencesSnapshot;
 	localPiResources?: Record<string, boolean>;
 };
 
-export type HostBootstrap = PiloClientBootstrap & {
-	preferences: PreferencesSnapshot;
-};
+export type HostBootstrap = PiloClientBootstrap &
+	Pick<HostBootstrapWire, "preferences" | "startedDrafts">;
 
 /** The messages of a session's saved history a transcript snapshot reads. */
 export type ChatTranscriptWindow = Omit<
