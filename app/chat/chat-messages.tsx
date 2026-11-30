@@ -229,6 +229,7 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 	let lastTouchClientY: number | null = null;
 
 	const readWheel = (event: WebChatWheelEvent) => {
+		if (suspended()) return;
 		const direction = event.deltaY < 0 ? -1 : event.deltaY > 0 ? 1 : 0;
 		if (
 			direction !== 0 &&
@@ -241,6 +242,7 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 		follower.onWheel(event, readMetrics());
 	};
 	const readTouchStart = (event: WebChatTouchEvent) => {
+		if (suspended()) return;
 		const touch = event.touches?.[0];
 		if (!touch) return;
 		touchTarget = event.target ?? null;
@@ -249,9 +251,10 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 		follower.onTouchStart(touch.clientY, touch.clientX);
 	};
 	const readTouchMove = (event: WebChatTouchEvent) => {
+		if (suspended() || lastTouchClientY === null) return;
 		const touch = event.touches?.[0];
 		if (!touch) return;
-		const dy = lastTouchClientY === null ? 0 : touch.clientY - lastTouchClientY;
+		const dy = touch.clientY - lastTouchClientY;
 		lastTouchClientY = touch.clientY;
 		if (dy !== 0) {
 			// Finger moving down scrolls content up (-1); moving up scrolls down (+1).
@@ -263,7 +266,13 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 		follower.onTouchMove(touch.clientY, readMetrics(), touch.clientX);
 	};
 	const readTouchEnd = (event: WebChatTouchEvent) => {
-		if (suspended() || (event.touches?.length ?? 0) > 0) return;
+		if (
+			suspended() ||
+			lastTouchClientY === null ||
+			(event.touches?.length ?? 0) > 0
+		) {
+			return;
+		}
 		touchTarget = null;
 		lastTouchClientY = null;
 		follower.onTouchEnd(readMetrics());
@@ -280,14 +289,17 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 	let lastVisualViewportHeight = visualViewport?.height ?? 0;
 	const readVisibilityChange = () => {
 		cancelResumeSync();
-		if (document?.hidden) return;
+		if (document?.hidden) {
+			follower.onSuspend();
+			return;
+		}
 		// Scroll/resize events queued while hidden must not change follow intent.
 		resumeFrame = host.requestAnimationFrame(() => {
 			resumeFrame = undefined;
 			lastVisualViewportHeight = visualViewport?.height ?? 0;
 			touchTarget = null;
 			lastTouchClientY = null;
-			applyCommand(follower.onResume(readMetrics()));
+			applyCommand(follower.onResume(readMetrics(), nowMs()));
 		});
 	};
 	const readVisualViewportResize = () => {
@@ -351,9 +363,7 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 			if (!suspended()) applyCommand(follower.onScrollEnd(readMetrics()));
 		},
 		setDragging(value: boolean) {
-			if (suspended()) return;
-			cancelRestoreSync();
-			follower.onDragChange(value, readMetrics());
+			if (!suspended()) follower.onDragChange(value, readMetrics());
 		},
 		disconnect() {
 			cancelResumeSync();

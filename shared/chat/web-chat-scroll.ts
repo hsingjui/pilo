@@ -4,11 +4,8 @@ import {
 	getChatScrollMaxOffset,
 } from "./chat-scroll-to-latest";
 
-/**
- * Duration to keep bottom-follow pinned across multi-frame soft-keyboard
- * open transitions and browser focus-scroll adjustments.
- */
-export const WEB_CHAT_VIEWPORT_SHRINK_PIN_MS = 450;
+// Keep following across late scroll adjustments during keyboard open or resume.
+const WEB_CHAT_BOTTOM_PIN_MS = 450;
 
 /**
  * Vertical touch delta (in CSS px) needed to infer upward vs downward scroll
@@ -52,7 +49,8 @@ export interface WebChatScrollFollower {
 		nowMs: number,
 		visualViewportShrank?: boolean,
 	): WebChatScrollCommand;
-	onResume(metrics: WebChatScrollMetrics): WebChatScrollCommand;
+	onSuspend(): void;
+	onResume(metrics: WebChatScrollMetrics, nowMs: number): WebChatScrollCommand;
 	syncRestoredPosition(metrics: WebChatScrollMetrics): void;
 	pauseForDisclosure(metrics: WebChatScrollMetrics): void;
 	startScrollToEnd(metrics: WebChatScrollMetrics): void;
@@ -74,6 +72,7 @@ export function createWebChatScrollFollower(
 	threshold = CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
 ): WebChatScrollFollower {
 	let following = initiallyFollowing;
+	let followingBeforeSuspend: boolean | undefined;
 	let pausedForDisclosure = false;
 	let dragging = false;
 	let touchActive = false;
@@ -82,7 +81,7 @@ export function createWebChatScrollFollower(
 	let lastTouchY: number | null = null;
 	let scrollingUp = false;
 	let programmaticScrollToEnd = false;
-	let viewportShrinkPinUntilMs = 0;
+	let bottomPinUntilMs = 0;
 
 	let end = getChatScrollMaxOffset(initialMetrics);
 	let viewportHeight = initialMetrics.clientHeight;
@@ -116,7 +115,7 @@ export function createWebChatScrollFollower(
 
 	const clearUserPinOverrides = () => {
 		programmaticScrollToEnd = false;
-		viewportShrinkPinUntilMs = 0;
+		bottomPinUntilMs = 0;
 	};
 
 	return {
@@ -186,12 +185,12 @@ export function createWebChatScrollFollower(
 				return;
 			}
 			touchMoved = true;
+			clearUserPinOverrides();
 			if (clientX !== undefined) lastTouchX = clientX;
 			lastTouchY = clientY;
 			// Finger moving down drags older messages into view (scrolling up).
 			if (dy > 0 && metrics.scrollTop > 0) {
 				scrollingUp = true;
-				clearUserPinOverrides();
 				updateFollowing(false);
 			} else if (dy < 0) {
 				scrollingUp = false;
@@ -200,13 +199,16 @@ export function createWebChatScrollFollower(
 
 		onTouchEnd(metrics: WebChatScrollMetrics) {
 			const didMove = touchMoved;
+			const wasDragging = dragging;
+			// The native release ends the gesture even if nsh never reports drag-end.
+			dragging = false;
 			touchActive = false;
 			touchMoved = false;
 			lastTouchX = null;
 			lastTouchY = null;
 			if (
-				!dragging &&
-				(metrics.scrollTop === lastOffset || isNearEnd(metrics, 1))
+				(!wasDragging && metrics.scrollTop === lastOffset) ||
+				isNearEnd(metrics, 1)
 			) {
 				scrollingUp = false;
 			}
@@ -214,7 +216,6 @@ export function createWebChatScrollFollower(
 			// before `touchend`; only a real scroll gesture may resume following.
 			if (
 				didMove &&
-				!dragging &&
 				!scrollingUp &&
 				!pausedForDisclosure &&
 				isNearEnd(metrics)
@@ -225,22 +226,11 @@ export function createWebChatScrollFollower(
 		},
 
 		onDragChange(value: boolean, metrics: WebChatScrollMetrics) {
+			// A late host drag event cannot restart an ended or suspended touch.
+			if (!touchActive) return;
 			dragging = value;
 			if (value) {
 				clearUserPinOverrides();
-				updateFollowing(false);
-				lastOffset = metrics.scrollTop;
-				return;
-			}
-			if (!touchActive && isNearEnd(metrics, 1)) {
-				scrollingUp = false;
-			}
-			// Do not permanently lock out momentum scrolling; only mark following
-			// now if already at the bottom, and let subsequent scroll/scrollEnd
-			// restore following once a downward flick lands at the end.
-			if (!touchActive && !scrollingUp && isNearEnd(metrics)) {
-				updateFollowing(true);
-			} else if (!touchActive && !isNearEnd(metrics)) {
 				updateFollowing(false);
 			}
 			lastOffset = metrics.scrollTop;
@@ -263,14 +253,8 @@ export function createWebChatScrollFollower(
 				return { scrollTop: null };
 			}
 
-			// Protect against stale/browser-focus scroll events while a mobile
-			// keyboard is animating the viewport height down.
-			if (
-				nowMs <= viewportShrinkPinUntilMs &&
-				following &&
-				!isInteracting() &&
-				!scrollingUp
-			) {
+			// A tap does not cancel the pin; a vertical move or drag already did.
+			if (nowMs < bottomPinUntilMs && following && !scrollingUp) {
 				if (Math.abs(maxOffset - offset) > 1) {
 					lastOffset = maxOffset;
 					return { scrollTop: maxOffset };
@@ -377,13 +361,10 @@ export function createWebChatScrollFollower(
 			) {
 				const wasNearPrevEnd =
 					prevEnd - Math.max(metrics.scrollTop, prevOffset) <= threshold;
-				if (following || wasNearPrevEnd || nowMs <= viewportShrinkPinUntilMs) {
+				if (following || wasNearPrevEnd) {
 					scrollingUp = false;
 					updateFollowing(true);
-					viewportShrinkPinUntilMs = Math.max(
-						viewportShrinkPinUntilMs,
-						nowMs + 300,
-					);
+					bottomPinUntilMs = Math.max(bottomPinUntilMs, nowMs + 300);
 				}
 			}
 
@@ -435,9 +416,9 @@ export function createWebChatScrollFollower(
 
 			scrollingUp = false;
 			updateFollowing(true);
-			viewportShrinkPinUntilMs = Math.max(
-				viewportShrinkPinUntilMs,
-				nowMs + WEB_CHAT_VIEWPORT_SHRINK_PIN_MS,
+			bottomPinUntilMs = Math.max(
+				bottomPinUntilMs,
+				nowMs + WEB_CHAT_BOTTOM_PIN_MS,
 			);
 			if (Math.abs(maxOffset - metrics.scrollTop) > 1) {
 				lastOffset = maxOffset;
@@ -447,7 +428,14 @@ export function createWebChatScrollFollower(
 			return { scrollTop: null };
 		},
 
-		onResume(metrics: WebChatScrollMetrics): WebChatScrollCommand {
+		onSuspend() {
+			followingBeforeSuspend ??= following;
+		},
+
+		onResume(
+			metrics: WebChatScrollMetrics,
+			nowMs: number,
+		): WebChatScrollCommand {
 			// A suspended page need not deliver drag-end or smooth-scroll-end.
 			dragging = false;
 			touchActive = false;
@@ -456,9 +444,14 @@ export function createWebChatScrollFollower(
 			lastTouchY = null;
 			clearUserPinOverrides();
 			syncMetrics(metrics);
-			if (!following || Math.abs(end - lastOffset) <= 1) {
-				return { scrollTop: null };
-			}
+			following = followingBeforeSuspend ?? following;
+			followingBeforeSuspend = undefined;
+			if (!following) return { scrollTop: null };
+			// The host may apply another scroll adjustment after the first frame.
+			updateFollowing(true);
+			scrollingUp = false;
+			bottomPinUntilMs = nowMs + WEB_CHAT_BOTTOM_PIN_MS;
+			if (Math.abs(end - lastOffset) <= 1) return { scrollTop: null };
 			lastOffset = end;
 			return { scrollTop: end };
 		},
@@ -478,8 +471,10 @@ export function createWebChatScrollFollower(
 		},
 
 		startScrollToEnd(metrics: WebChatScrollMetrics) {
+			// A submission's scheduled jump may run before the foreground sync.
+			if (followingBeforeSuspend !== undefined) followingBeforeSuspend = true;
 			scrollingUp = false;
-			viewportShrinkPinUntilMs = 0;
+			bottomPinUntilMs = 0;
 			updateFollowing(true);
 			programmaticScrollToEnd = !isNearEnd(metrics);
 			lastOffset = metrics.scrollTop;
