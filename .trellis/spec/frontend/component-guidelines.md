@@ -337,6 +337,11 @@ spacing, type sizes, or control heights.
   is authorized, check an existing diagram after Lody/Claude switches, custom-CSS
   updates and system-mode changes on desktop and wide/mobile WebUI.
 
+- On normal mobile workspace refresh, show only the connecting indicator
+  until the Host `hello` arrives. If the connection fails or the initial
+  `HELLO_TIMEOUT_MS` expires, show recovery actions instead of a stuck spinner
+  (Retry is not offered for an incompatible Host).
+
 ## Shared Chat Interaction Contracts
 
 - The nsh WebUI chat list's resize correction only runs while following the

@@ -1,8 +1,18 @@
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import {
+	cleanup,
+	computed,
+	effect,
+	signal,
+	Text,
+	token,
+	untracked,
+	View,
+} from "nsh";
 
 import { HostClient } from "@shared/api/host-client";
 import type { HostApiMethodName } from "@shared/api/host-methods";
 import type { HostHelloMessage } from "@shared/api/host-transport";
+import { HELLO_TIMEOUT_MS } from "@shared/api/host-transport-support";
 import { userErrorMessage } from "@shared/app-error";
 import { AppToasts, showToast } from "../app/shell/app-toasts";
 import { t } from "../app/shell/i18n";
@@ -20,6 +30,8 @@ import { ChatRunConfigStore } from "../app/state/chat-run-config";
 import { ChatTranscriptStore } from "../app/state/chat-transcript-store";
 import { createWorkspaceComposer } from "../app/state/chat-workspace";
 import { ModelCatalogStore } from "../app/state/model-catalog";
+import { Button } from "../app/ui/button";
+import { Spinner } from "../app/ui/spinner";
 import { MobileAppShell } from "./mobile-app-shell";
 import { RemoteChatQueue } from "./remote-chat-queue";
 import { RemoteExtensionUi } from "./remote-extension-ui";
@@ -32,7 +44,6 @@ import {
 	type WebRemoteRecoveryState,
 } from "./web-host-transport";
 import { createWebWorkspaceStorage } from "./web-workspace-storage";
-import { Button } from "../app/ui/button";
 
 export interface MobileRemoteWorkspaceProps {
 	token: string;
@@ -64,24 +75,49 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 			recoveryState.set("reconnecting");
 		}
 	});
-	const disconnectHello = stream.onHello?.((message) => hello.set(message));
+	const hostId = computed(() => hello()?.hostId ?? null);
+	const helloTimedOut = signal(false);
+	let helloTimer: ReturnType<typeof setTimeout> | undefined;
+	const waitForHello = () => {
+		clearTimeout(helloTimer);
+		helloTimedOut.set(false);
+		helloTimer = setTimeout(() => helloTimedOut.set(true), HELLO_TIMEOUT_MS);
+	};
+	waitForHello();
+	const disconnectHello = stream.onHello?.((message) => {
+		if (message.hostId) clearTimeout(helloTimer);
+		hello.set(message);
+	});
 	const disconnect = stream.subscribeEvents({
 		onStatus: () => {},
 		onMessage: () => {},
 	});
-	const hostId = computed(() => hello()?.hostId ?? null);
 	cleanup(() => {
 		clearTimeout(recoveredTimer);
+		clearTimeout(helloTimer);
 		disconnectHello?.();
 		disconnectState?.();
 		disconnect();
 		client.dispose();
 	});
-	const reconnect = () => transport.reconnectNow();
+	const reconnect = () => {
+		if (!hostId()) waitForHello();
+		transport.reconnectNow();
+	};
 	return (
 		<View class="min-h-0 flex-1">
 			{() => {
 				const id = hostId();
+				if (!id && connectionState() === "connecting" && !helloTimedOut()) {
+					return (
+						<View class="flex-1 flex-row items-center justify-center gap-2 p-6">
+							<Spinner size={16} color={token("muted-foreground")} />
+							<Text class="font-sans text-sm text-(length:--pilo-ui-text-sm) text-muted-foreground">
+								{() => t("settings.remoteConnecting")}
+							</Text>
+						</View>
+					);
+				}
 				return id ? (
 					<ConnectedWorkspace
 						client={client}
@@ -97,15 +133,18 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 				) : (
 					<View class="flex-1 items-center justify-center gap-3 p-6">
 						<Text class="text-center font-sans text-foreground">
-							{() =>
-								t(
-									connectionState() === "incompatible"
-										? "settings.remoteProtocolIncompatible"
-										: connectionState() === "offline"
-											? "settings.remoteOffline"
-											: "settings.remoteReconnecting",
-								)
-							}
+							{() => {
+								switch (connectionState()) {
+									case "incompatible":
+										return t("settings.remoteProtocolIncompatible");
+									case "offline":
+										return t("settings.remoteOffline");
+									case "connecting":
+										return t("errors.timeout");
+									default:
+										return t("settings.remoteReconnecting");
+								}
+							}}
 						</Text>
 						{() =>
 							connectionState() === "incompatible" ? null : (
