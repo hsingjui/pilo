@@ -191,7 +191,12 @@ export function MobileDrawer(props: MobileDrawerProps) {
 	const confirmingDeleteKey = signal<string | null>(null);
 	const confirmingSignOut = signal(false);
 	const mounted = signal(false);
-	const sessionAgeNow = createSessionAgeClock(mounted);
+	const showSessionTime = computed(
+		() => store.state().preferences?.values.showSessionTime === true,
+	);
+	const sessionAgeNow = createSessionAgeClock(
+		() => mounted() && showSessionTime(),
+	);
 	const segmentWidth = signal(0);
 	const segmentThumbWidth = computed(() => {
 		const width = segmentWidth();
@@ -415,7 +420,9 @@ export function MobileDrawer(props: MobileDrawerProps) {
 		const saved = session.sessionPath !== "";
 		const archived = session.archivedAt != null;
 		const age = computed(() =>
-			sessionAgeText(session.latestMessageAt, sessionAgeNow()),
+			showSessionTime()
+				? sessionAgeText(session.latestMessageAt, sessionAgeNow())
+				: "",
 		);
 		const projectName = showProjectName
 			? projectNameById().get(session.projectId)

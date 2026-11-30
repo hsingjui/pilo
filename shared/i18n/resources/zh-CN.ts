@@ -289,6 +289,7 @@ const zhCN = {
 		collapseLongMessages: "长文收起",
 		collapseWork: "收起过程",
 		compactOutput: "简略输出",
+		showSessionTime: "在侧栏显示会话时间",
 		pluginNotifications: "插件通知",
 		language: "界面语言",
 		languageChinese: "简体中文",

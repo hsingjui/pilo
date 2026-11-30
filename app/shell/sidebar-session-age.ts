@@ -6,7 +6,7 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-export const SidebarSessionClock = context<Accessor<number>>(Date.now);
+export const SidebarSessionClock = context<Accessor<number | null>>(() => null);
 
 /** Share one clock across the rows, updating only while the list is mounted. */
 export function createSessionAgeClock(visible: Accessor<boolean> = () => true) {

@@ -26,7 +26,7 @@ pub(crate) fn defaults() -> Map<String, Value> {
             "cycle-scoped-model": "ctrl+p", "focus-composer": "mod+l", "queue-message": "alt+enter"
         },
         "collapseCompletedActivity": true, "collapseLongMessages": true, "compactOutput": false,
-        "showWorkDuration": true,
+        "showWorkDuration": true, "showSessionTime": false,
         "showPluginNotifications": false, "desktopNotifications": false, "developerMode": false,
         "pageFontFamily": "system-sans", "uiFontSize": 15, "readingFontFamily": "system-sans", "readingFontSize": 16,
         "codeFontFamily": "system-mono", "codeFontSize": 14,

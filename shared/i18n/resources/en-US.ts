@@ -299,6 +299,7 @@ const enUS = {
 		collapseLongMessages: "Collapse long messages",
 		collapseWork: "Collapse work activity",
 		compactOutput: "Compact output",
+		showSessionTime: "Show session time in sidebar",
 		pluginNotifications: "Plugin notifications",
 		language: "Language",
 		languageChinese: "简体中文",

@@ -19,6 +19,8 @@ export type PiloPreferences = {
 	collapseLongMessages: boolean;
 	compactOutput: boolean;
 	showWorkDuration: boolean;
+	/** Older Hosts omit this preference. */
+	showSessionTime?: boolean;
 	showPluginNotifications: boolean;
 	desktopNotifications: boolean;
 	developerMode: boolean;

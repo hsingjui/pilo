@@ -160,7 +160,12 @@ export function SessionRow(props: {
 	const { store } = props;
 	const session = props.session;
 	const now = SidebarSessionClock();
-	const age = computed(() => sessionAgeText(session().latestMessageAt, now()));
+	const age = computed(() => {
+		const current = now();
+		return current === null
+			? ""
+			: sessionAgeText(session().latestMessageAt, current);
+	});
 	const toasts = AppToaster();
 	const glide = SessionGlideContext();
 	const trackViewportRow = glide?.trackViewportRow;

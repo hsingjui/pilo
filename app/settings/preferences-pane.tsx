@@ -1,4 +1,4 @@
-import { type Accessor, View } from "nsh";
+import { type Accessor, computed, View } from "nsh";
 
 import { userErrorMessage } from "@shared/app-error";
 import { isAppLocale } from "@shared/i18n/locale-types";
@@ -20,6 +20,9 @@ export function PreferencesPane(props: {
 }) {
 	const toasts = AppToaster();
 	const values = () => props.state().preferences?.values;
+	const supportsSessionTime = computed(
+		() => typeof values()?.showSessionTime === "boolean",
+	);
 	const save = (patch: PreferencePatch) => {
 		void props.client.savePreferences(patch).catch((error: unknown) => {
 			console.error(t("settings.preferencesSaveFailed"), error);
@@ -76,6 +79,18 @@ export function PreferencesPane(props: {
 						onChange={(event) => save({ compactOutput: event.checked })}
 					/>
 				</SettingsRow>
+				{() =>
+					supportsSessionTime() ? (
+						<SettingsRow label={t("settings.showSessionTime")}>
+							<Switch
+								testID="settings-show-session-time"
+								accessibilityLabel={t("settings.showSessionTime")}
+								checked={values()?.showSessionTime ?? false}
+								onChange={(event) => save({ showSessionTime: event.checked })}
+							/>
+						</SettingsRow>
+					) : null
+				}
 				<SettingsRow label={t("settings.language")}>
 					<Select
 						testID="settings-language"

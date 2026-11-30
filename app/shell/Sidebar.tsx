@@ -81,9 +81,13 @@ export interface SidebarProps {
 const SECTION = "mb-3 w-full min-w-0 overflow-hidden last:mb-0";
 
 export function Sidebar(props: SidebarProps) {
-	const now = createSessionAgeClock();
+	const showSessionTime = computed(
+		() => props.store.state().preferences?.values.showSessionTime === true,
+	);
+	const now = createSessionAgeClock(showSessionTime);
+	const visibleTime = () => (showSessionTime() ? now() : null);
 	return (
-		<SidebarSessionClock.Provider value={now}>
+		<SidebarSessionClock.Provider value={visibleTime}>
 			<SidebarContents {...props} />
 		</SidebarSessionClock.Provider>
 	);
