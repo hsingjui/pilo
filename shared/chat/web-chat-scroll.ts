@@ -12,6 +12,27 @@ const WEB_CHAT_BOTTOM_PIN_MS = 450;
  * intent from raw touch movement.
  */
 const TOUCH_DIRECTION_SLOP_PX = 2;
+const WEB_CHAT_ATTACH_MAX_FRAMES = 60;
+
+export function retryWebChatScrollAttachment(
+	tryAttach: () => boolean,
+	requestFrame: (callback: () => void) => number,
+	cancelFrame: (frame: number) => void,
+): () => void {
+	let frame: number | undefined;
+	let remaining = WEB_CHAT_ATTACH_MAX_FRAMES;
+	const attempt = () => {
+		frame = undefined;
+		if (!tryAttach() && --remaining > 0) {
+			frame = requestFrame(attempt);
+		}
+	};
+	frame = requestFrame(attempt);
+	return () => {
+		if (frame !== undefined) cancelFrame(frame);
+		frame = undefined;
+	};
+}
 
 export interface WebChatScrollMetrics extends ChatScrollElementLike {
 	/** Rendered extent of the list's content spacer (`.nsh-spacer`). */

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
 	createWebChatScrollFollower,
+	retryWebChatScrollAttachment,
 	type WebChatScrollMetrics,
 } from "@shared/chat/web-chat-scroll";
 
@@ -14,6 +15,98 @@ function metrics(
 ): WebChatScrollMetrics {
 	return { scrollTop, scrollHeight, clientHeight, contentHeight };
 }
+
+function frameQueue() {
+	const pending = new Map<number, () => void>();
+	let id = -1;
+	return {
+		pending,
+		request(callback: () => void) {
+			pending.set(++id, callback);
+			return id;
+		},
+		cancel(frame: number) {
+			pending.delete(frame);
+		},
+		runNext() {
+			const entry = pending.entries().next().value;
+			assert.ok(entry);
+			const [frame, callback] = entry;
+			pending.delete(frame);
+			callback();
+		},
+	};
+}
+
+test("attaches after the web list commits so a finished background reply is followed on resume", () => {
+	const frames = frameQueue();
+	let viewportReady = false;
+	let spacerReady = false;
+	const rendered: {
+		follower?: ReturnType<typeof createWebChatScrollFollower>;
+	} = {};
+	retryWebChatScrollAttachment(
+		() => {
+			if (!viewportReady || !spacerReady) return false;
+			rendered.follower = createWebChatScrollFollower(
+				metrics(1400, 2000),
+				true,
+			);
+			return true;
+		},
+		frames.request,
+		frames.cancel,
+	);
+	frames.runNext();
+	assert.equal(Boolean(rendered.follower), false);
+	viewportReady = true;
+	frames.runNext();
+	assert.equal(Boolean(rendered.follower), false);
+	spacerReady = true;
+	frames.runNext();
+	const attached = rendered.follower;
+	assert.ok(attached);
+	assert.equal(frames.pending.size, 0);
+
+	attached.onSuspend();
+	const resumed = attached.onResume(metrics(1400, 2400), 1000);
+	assert.equal(resumed.scrollTop, 1800);
+
+	// After the user swipes away and back, the observer still has the pre-IME height.
+	attached.onWheel(
+		{ deltaX: 0, deltaY: -64, ctrlKey: false, shiftKey: false },
+		metrics(1600, 2400),
+	);
+	attached.onScroll(metrics(1600, 2400), 1500);
+	attached.onScrollEnd(metrics(1800, 2400));
+	attached.onViewportShrinkIntent(metrics(1800, 2400), 1800);
+	assert.equal(
+		attached.onResize(metrics(1800, 2400, 320), 1850).scrollTop,
+		2080,
+	);
+});
+
+test("stops retrying an unavailable DOM and cancels pending work on unmount", () => {
+	const frames = frameQueue();
+	let attempts = 0;
+	const unavailable = () => {
+		attempts++;
+		return false;
+	};
+	const cancel = retryWebChatScrollAttachment(
+		unavailable,
+		frames.request,
+		frames.cancel,
+	);
+	cancel();
+	assert.equal(frames.pending.size, 0);
+	assert.equal(attempts, 0);
+
+	retryWebChatScrollAttachment(unavailable, frames.request, frames.cancel);
+	for (let frame = 0; frame < 60; frame++) frames.runNext();
+	assert.equal(attempts, 60);
+	assert.equal(frames.pending.size, 0);
+});
 
 test("resumes following when user scrolls back to bottom while streaming changes scrollHeight", () => {
 	let now = 0;

@@ -25,6 +25,7 @@ import {
 } from "@shared/chat/chat-scroll-to-latest";
 import {
 	createWebChatScrollFollower,
+	retryWebChatScrollAttachment,
 	type WebChatScrollCommand,
 	type WebChatScrollMetrics,
 	type WebChatWheelInput,
@@ -557,19 +558,23 @@ export function ChatMessages(props: ChatMessagesProps) {
 				if (measureAgain) keepPosition();
 			});
 	};
+	let cancelWebEndAttachment: (() => void) | undefined;
 	const attachWebEnd = () => {
-		if (stopped || webEnd) return;
+		if (stopped || webEnd) return true;
 		const paused = untracked(followPaused);
 		webEnd = observeWebChatEnd(
 			restore === null && !paused && !userScrolledBeforeAttach,
 		);
-		if (!webEnd) return;
+		if (!webEnd) return false;
+		cancelWebEndAttachment?.();
 		if (restore !== null && !restoring && !paused) webEnd.syncAfterRestore();
 		// Don't apply the list's relative end correction on top of the DOM's.
 		webEndAttached.set(true);
+		return true;
 	};
 	cleanup(() => {
 		stopped = true;
+		cancelWebEndAttachment?.();
 		webEnd?.disconnect();
 	});
 	let visible: { start: number; end: number } | undefined;
@@ -651,7 +656,18 @@ export function ChatMessages(props: ChatMessagesProps) {
 			<View class="min-h-0 flex-1">
 				<List
 					testID="chat-messages"
-					ref={(node) => (list = node)}
+					ref={(node) => {
+						list = node;
+						if (!web || !node || stopped || webEnd || cancelWebEndAttachment) {
+							return;
+						}
+						// Layout can be reported before the host commits the list DOM.
+						cancelWebEndAttachment = retryWebChatScrollAttachment(
+							attachWebEnd,
+							(callback) => requestAnimationFrame(callback),
+							(frame) => cancelAnimationFrame(frame),
+						);
+					}}
 					class="min-h-0 flex-1"
 					contentClass="pt-6 pb-10"
 					each={rows()}
@@ -667,7 +683,13 @@ export function ChatMessages(props: ChatMessagesProps) {
 					wheelLineHeight={platform.os === "windows" ? 20 : undefined}
 					scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 					footer={props.footer}
-					onLayout={web ? attachWebEnd : undefined}
+					onLayout={
+						web
+							? () => {
+									attachWebEnd();
+								}
+							: undefined
+					}
 					onScroll={follow}
 					onScrollDragStart={
 						web
