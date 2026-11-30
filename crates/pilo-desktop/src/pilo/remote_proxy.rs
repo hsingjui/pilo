@@ -104,6 +104,7 @@ pub(crate) struct RemoteProxy;
 
 #[module]
 impl RemoteProxy {
+    /// Loads the Host's custom proxy URL from the system credential store, if present.
     pub async fn saved_url(host_id: String) -> Result<Option<String>, String> {
         executor()?
             .spawn_blocking(move || match proxy_entry(&host_id)?.get_password() {
@@ -115,6 +116,7 @@ impl RemoteProxy {
             .map_err(|_| "REMOTE_PROXY_CREDENTIALS_FAILED")?
     }
 
+    /// Validates and stores the Host's custom proxy URL in the system credential store.
     pub async fn save_url(host_id: String, url: String) -> Result<(), String> {
         executor()?
             .spawn_blocking(move || {
@@ -127,6 +129,7 @@ impl RemoteProxy {
             .map_err(|_| "REMOTE_PROXY_CREDENTIALS_FAILED")?
     }
 
+    /// Removes the Host's saved proxy URL, succeeding even if it was already absent.
     pub async fn delete_url(host_id: String) -> Result<(), String> {
         executor()?
             .spawn_blocking(move || match proxy_entry(&host_id)?.delete_credential() {
@@ -153,6 +156,7 @@ pub(crate) struct RemoteProxyRequest {
 
 #[class]
 impl RemoteProxyRequest {
+    /// Starts an HTTP request using the supplied proxy URL or the system proxy if omitted.
     pub fn new(
         proxy_url: Option<String>,
         url: String,
@@ -198,6 +202,7 @@ impl RemoteProxyRequest {
         })
     }
 
+    /// Waits for the status and buffered body. May be called only once per request.
     pub async fn response(this: Instance<Self>) -> Result<RemoteProxyResponse, String> {
         let task = this
             .with_mut(|request| request.task.take())
@@ -205,6 +210,7 @@ impl RemoteProxyRequest {
         task.await.map_err(|_| REQUEST_FAILED)?
     }
 
+    /// Cancels the request if it is still running.
     pub fn abort(&self) {
         self.abort.abort();
     }
@@ -232,6 +238,7 @@ pub(crate) struct RemoteProxySocket {
 
 #[class]
 impl RemoteProxySocket {
+    /// Starts a WebSocket connection using the supplied proxy URL or the system proxy if omitted.
     pub fn new(
         proxy_url: Option<String>,
         url: String,
@@ -287,17 +294,20 @@ impl RemoteProxySocket {
         })
     }
 
+    /// Waits for an open event (no text) or a text frame, returning no event when the stream ends.
     pub async fn next_event(this: Instance<Self>) -> Option<RemoteProxySocketEvent> {
         let events = this.with(|socket| Arc::clone(&socket.events));
         events.lock().await.recv().await
     }
 
+    /// Queues a text frame without waiting; fails if the send queue is full or closed.
     pub fn send(&self, text: String) -> Result<(), String> {
         self.commands
             .try_send(text)
             .map_err(|_| REQUEST_FAILED.into())
     }
 
+    /// Stops the connection task without waiting for a WebSocket close handshake.
     pub fn close(&self) {
         self.task.abort();
     }
