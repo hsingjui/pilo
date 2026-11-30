@@ -65,7 +65,12 @@ jobs:
           nsh_manifest["id"] = "app.hsingjui.pilo"
           check("web/nsh.json", json.loads(Path("web/nsh.json").read_text(encoding="utf-8"))["version"])
           members = [toml(f"{path}/Cargo.toml")["package"]["name"] for path in workspace["members"]]
-          for path, names in [("Cargo.lock", members), ("crates/pilo-desktop/Cargo.lock", [*members, desktop["name"]])]:
+          # The bundled CLI is built separately with the root lockfile.
+          desktop_members = [name for name in members if name != "pilo-cli"]
+          for path, names in [
+              ("Cargo.lock", members),
+              ("crates/pilo-desktop/Cargo.lock", [*desktop_members, desktop["name"]]),
+          ]:
               local_packages = {pkg["name"]: pkg["version"] for pkg in toml(path)["package"] if "source" not in pkg}
               for name in names:
                   check(f"{path} ({name})", local_packages.get(name))
