@@ -1,4 +1,5 @@
 import type { HostClient } from "@shared/api/host-client";
+import { userErrorMessage } from "@shared/app-error";
 import { ComposerStore } from "../composer/composer-store";
 import type { ComposerQueue } from "../composer/composer-store";
 import type { ComposerDraftTextStorage } from "../composer/composer-drafts";
@@ -34,12 +35,11 @@ export function createWorkspaceComposer(deps: {
 }): ComposerStore {
 	const { client, store, chat, catalog, runConfig } = deps;
 	const nameSession = createSessionAutoTitle(client, (target, error) => {
-		composer.setStatus(
-			`${t("settings.automaticNamingFailed")}: ${
-				error instanceof Error ? error.message : String(error)
-			}`,
-			target.sessionKey,
-		);
+		if (composer.target()?.sessionKey !== target.sessionKey) return;
+		deps.toasts.show({
+			variant: "error",
+			title: `${t("settings.automaticNamingFailed")}: ${userErrorMessage(error)}`,
+		});
 	});
 	const composer = new ComposerStore({
 		client,
