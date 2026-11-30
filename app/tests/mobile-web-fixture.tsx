@@ -272,23 +272,22 @@ async function run() {
 		theme: "light",
 		themeFamily: "lody",
 	} as ThemeSettings;
+	const compactingChat = {
+		sessionKey: s1Key,
+		projectId: "p1",
+		sessionPath: "/sessions/s1.jsonl",
+		prepared: true,
+		initialized: true,
+		snapshot: { state: "running", generation: 1 },
+		activeTurn: false,
+		compacting: true,
+	} as ChatSessionRuntimeState;
 	const runtime = scriptedClient({
 		projects:
 			scenario === "multi-project" ? [project, secondProject] : [project],
 		sessions: async (projectId) => (projectId === "p1" ? sessions : []),
 		chatSessions: compactingScenario
-			? ([
-					{
-						sessionKey: s1Key,
-						projectId: "p1",
-						sessionPath: "/sessions/s1.jsonl",
-						prepared: true,
-						initialized: true,
-						snapshot: { state: "running", generation: 1 },
-						activeTurn: null,
-						compacting: true,
-					},
-				] as unknown as ChatSessionRuntimeState[])
+			? [compactingChat]
 			: queueScenario
 				? ([
 						{
@@ -610,6 +609,31 @@ async function run() {
 						`fontScale uiSm=${Math.round(token("pilo-ui-text-sm"))} code=${Math.round(token("pilo-code-font-size"))}`
 					}
 				</Text>
+			</View>
+		));
+	} else if (compactingScenario) {
+		mount(() => (
+			<View class="flex-1 bg-background">
+				<MobileAppShell {...shellProps} />
+				<Button
+					testID="probe-end-compaction"
+					class="absolute bottom-24 left-3 z-40"
+					onPress={() => {
+						compactingChat.compacting = false;
+						runtime.emit({
+							type: "compaction_end",
+							sessionKey: s1Key,
+							generation: 1,
+							reason: "manual",
+							result: null,
+							aborted: false,
+							willRetry: false,
+							errorMessage: null,
+						});
+					}}
+				>
+					<Text>End compaction</Text>
+				</Button>
 			</View>
 		));
 	} else {
