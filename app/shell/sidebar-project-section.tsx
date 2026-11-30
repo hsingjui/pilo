@@ -82,14 +82,11 @@ export function ProjectSection(props: {
 	const selected = computed(() => {
 		const open = store.openSession();
 		if (open === null) return activeProject(store.state())?.id === id();
+		if (open.projectId !== id() || open.sessionId === undefined) return false;
 		// Once the draft has its own sidebar row, only that row is selected.
-		return (
-			open.projectId === id() &&
-			open.sessionId !== undefined &&
-			!store
-				.state()
-				.sentDrafts?.has(chatSessionKey(open.projectId, open.sessionId))
-		);
+		const key = chatSessionKey(open.projectId, open.sessionId);
+		const { pendingDrafts, sentDrafts } = store.state();
+		return !pendingDrafts.has(key) && !sentDrafts?.has(key);
 	});
 	// Reading the sessions again, as the WebUI row's `refreshing`.
 	const refreshing = computed(

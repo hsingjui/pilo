@@ -8,7 +8,12 @@ import {
 	runtimeSessionIdFromKey,
 	runtimeSessionPathKey,
 } from "@shared/chat/chat-session-runtime-model";
-import { type AppState, isSessionUnread } from "../state/app-state";
+import {
+	type AppState,
+	indexedDraftSession,
+	isDraftSessionId,
+	isSessionUnread,
+} from "../state/app-state";
 
 /** A connection and its projects, as the sidebar groups them. */
 export type SidebarGroup = { connection: Connection; projects: Project[] };
@@ -69,8 +74,8 @@ export function projectSection(projectId: string) {
 }
 
 /**
- * The sessions of a project: new chats with a confirmed prompt, then saved
- * sessions, marked running or with a finished turn the user has not seen.
+ * The sessions of a project: submitted new chats, then saved sessions,
+ * marked running or with a finished turn the user has not seen.
  */
 export function sidebarSessions(
 	state: AppState,
@@ -213,25 +218,33 @@ function savedSession(
 	return row;
 }
 
-/** Confirmed chats whose files have not reached the index yet. */
+/** Sent or sending chats whose files have not reached the index yet. */
 function unsavedSessions(
 	state: AppState,
 	projectId: string,
 	untitled: string,
 ): SidebarSession[] {
 	const rows: SidebarSession[] = [];
-	for (const [key, draft] of state.sentDrafts ?? []) {
-		if (draft.projectId !== projectId) continue;
+	const keys = new Set([
+		...state.pendingDrafts.keys(),
+		...(state.sentDrafts?.keys() ?? []),
+	]);
+	for (const key of keys) {
+		const pending = state.pendingDrafts.get(key);
+		const sent = state.sentDrafts?.get(key);
+		const draft = sent ?? pending;
+		if (draft?.projectId !== projectId) continue;
 		const sessionId = runtimeSessionIdFromKey(key, projectId);
-		if (!sessionId) continue;
+		if (!sessionId || !isDraftSessionId(sessionId)) continue;
+		// The file can be indexed before the send finishes clearing its pending state.
+		if (pending && indexedDraftSession(state, projectId, key)) continue;
 		const chat = state.chatSessions.find((held) => held.sessionKey === key);
-		const active =
-			state.pendingDrafts.has(key) || chatRuntimeShowsActivity(chat);
+		const active = Boolean(pending) || chatRuntimeShowsActivity(chat);
 		rows.push(
 			reuseUnsavedRow(
 				key,
 				sessionId,
-				draft.title || untitled,
+				sent?.title || untitled,
 				projectId,
 				draft.startedAt,
 				active,

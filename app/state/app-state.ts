@@ -460,7 +460,11 @@ function withRunningSince(
 }
 
 /** Pi allocates a path before writing it. Only an indexed file promotes a draft. */
-function indexedDraftSession(state: AppState, projectId: string, key: string) {
+export function indexedDraftSession(
+	state: AppState,
+	projectId: string,
+	key: string,
+) {
 	const path = state.chatSessions.find(
 		(chat) => chat.sessionKey === key,
 	)?.sessionPath;
@@ -491,7 +495,7 @@ function withSentDraft(
 	sentDrafts.set(sessionKey, {
 		projectId,
 		title: text.replace(/\s+/g, " ").trim(),
-		startedAt,
+		startedAt: state.pendingDrafts.get(sessionKey)?.startedAt ?? startedAt,
 	});
 	return { ...state, sentDrafts };
 }

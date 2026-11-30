@@ -103,6 +103,15 @@ and WebUI; do not hide empty rows only in one viewport or alter Pi's queue order
 
 ## Sidebar Draft Rows
 
+Show a normal new chat as soon as its first prompt starts sending locally.
+`pendingDrafts` gives it the localized “New session” label until a title is
+available; it must not show unconfirmed prompt text as the title. Use one row
+per session key across pending and confirmed drafts, and prefer the indexed
+file over both. If a leading slash requires a live extension lookup, register
+its pending row after classifying it as a normal prompt and before dispatch.
+Clearing a failed send removes the pending row and leaves the restored text in
+the composer. Unsent drafts and temporary chats stay out of the sidebar.
+
 `app/state/app-state.ts` keeps an accepted new chat in `sentDrafts` until its
 session file is indexed. The session key can outlive Pi's runtime, so a replayed
 `user_message_start` at or below the bootstrap event cut must not create a

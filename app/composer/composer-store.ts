@@ -1228,10 +1228,9 @@ export class ComposerStore {
 			!knownExtensionCommand &&
 			!needsExtensionCheck &&
 			this.queue !== undefined;
-		const inBackground =
-			nonBlockingStart &&
-			!target.sessionPath &&
-			!isTemporarySessionKey(target.sessionKey);
+		const persistentDraft =
+			!target.sessionPath && !isTemporarySessionKey(target.sessionKey);
+		const inBackground = nonBlockingStart && persistentDraft;
 		let resolveSettled: ((ok: boolean) => void) | undefined;
 		const submit = new ChatSubmitAttempt();
 		if (nonBlockingStart) {
@@ -1271,8 +1270,9 @@ export class ComposerStore {
 		let sent = false;
 		let isExtensionCommand = knownExtensionCommand;
 		let failure: string | undefined;
+		let pendingDraft = inBackground;
 		try {
-			if (inBackground) this.onPendingDraft?.(target, message);
+			if (pendingDraft) this.onPendingDraft?.(target, message);
 			const pendingStart = running
 				? this.startingPrompts.get(target.sessionKey)
 				: undefined;
@@ -1335,6 +1335,10 @@ export class ComposerStore {
 					liveCommands !== null &&
 					createPiExtensionCommandNames(liveCommands).has(slash.name);
 				if (!isExtensionCommand) {
+					if (persistentDraft) {
+						pendingDraft = true;
+						this.onPendingDraft?.(target, message);
+					}
 					this.lastSubmissionSignal.set({ sessionKey: target.sessionKey });
 					local =
 						this.transcript?.submitLocal(
@@ -1449,7 +1453,7 @@ export class ComposerStore {
 					isExtensionCommand && this.onNotice ? undefined : failure,
 				);
 			}
-			if (inBackground) this.onPendingDraft?.(target, null);
+			if (pendingDraft) this.onPendingDraft?.(target, null);
 			if (nonBlockingStart) {
 				this.setStartingPrompt(target.sessionKey, null);
 				resolveSettled?.(sent && !submit.stopped);
