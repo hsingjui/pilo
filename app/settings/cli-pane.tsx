@@ -1,3 +1,4 @@
+import { displayProjectPath } from "@shared/project-path";
 import { signal, Text, View } from "nsh";
 
 import type {
@@ -81,14 +82,16 @@ function stateLabel(state: DesktopCliState) {
 
 function stateHelper(status: DesktopCliStatus) {
 	const command = status.command;
-	const dir = status.pathDir ?? "";
+	const dir = displayProjectPath(status.pathDir ?? "");
 	switch (status.state) {
 		case "not_installed":
 			return t("cli.notInstalledHelp", { command });
 		case "not_in_path":
 			return t("cli.notInPathHelp", { command, dir });
 		case "conflict":
-			return t("cli.conflictHelp", { path: status.conflictPath ?? "" });
+			return t("cli.conflictHelp", {
+				path: displayProjectPath(status.conflictPath ?? ""),
+			});
 		case "unavailable":
 			return t("cli.unavailableHelp");
 		case "stale":
@@ -112,7 +115,9 @@ function stateHelper(status: DesktopCliStatus) {
 function outcomeNotice(status: DesktopCliStatus) {
 	switch (status.outcome) {
 		case "fallback":
-			return t("cli.fallback", { dir: status.pathDir ?? "" });
+			return t("cli.fallback", {
+				dir: displayProjectPath(status.pathDir ?? ""),
+			});
 		case "canceled":
 			return t("cli.canceled");
 		default:
@@ -280,7 +285,7 @@ export function CliPane(props: { cli: DesktopCliApi }) {
 										testID="settings-cli-location"
 										class="font-mono text-xs text-muted-foreground"
 									>
-										{current.entryPath}
+										{displayProjectPath(current.entryPath)}
 									</Text>
 								</SettingsRow>
 							) : null}
@@ -288,7 +293,7 @@ export function CliPane(props: { cli: DesktopCliApi }) {
 								<SettingsRow
 									label={t("cli.shadowedTitle")}
 									helper={t("cli.shadowed", {
-										path: current.shadowedBy,
+										path: displayProjectPath(current.shadowedBy),
 										command: current.command,
 									})}
 								>
