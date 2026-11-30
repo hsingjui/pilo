@@ -19,7 +19,7 @@ import { Button, ContextMenu } from "nsh/base";
 import { userErrorMessage } from "@shared/app-error";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
 import type { AppStore } from "../state/app-store";
-import { insetFocusOutline } from "../ui/focus-ring-style";
+import { blurOnPointerPress, insetFocusOutline } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Menu, menuPopupClass, menuPopupStyle } from "../ui/menu";
@@ -47,13 +47,17 @@ import { SessionGlideContext } from "./sidebar-session-glide";
  */
 function ConfirmDeleteButton(props: {
 	testID: string;
-	class: string;
 	resetOn: Accessor<string>;
 	running?: Accessor<boolean>;
 	onConfirm: () => void;
 }) {
 	const confirming = signal(false);
 	let buttonRef: ViewRef | null = null;
+	const pointerBlur = blurOnPointerPress({
+		ref: (node) => {
+			buttonRef = node;
+		},
+	});
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const setConfirmingAnimated = (next: boolean) => {
 		if (confirming() === next) return;
@@ -89,17 +93,16 @@ function ConfirmDeleteButton(props: {
 			: t("sidebar.confirmDelete");
 	return (
 		<Button
-			ref={(node) => {
-				buttonRef = node;
-			}}
+			ref={pointerBlur.ref}
+			onMouseUp={pointerBlur.onMouseUp}
 			testID={props.testID}
-			class={`${props.class} ${
+			class={
 				confirming()
 					? "z-10 h-6 min-w-10 flex-row items-center justify-center overflow-hidden rounded-full border border-destructive/20 bg-sidebar-background px-2"
 					: "size-6 items-center justify-center rounded-sm"
-			}`}
+			}
 			style={[
-				tactileTransition("opacity, background-color, border-color"),
+				tactileTransition("background-color, border-color"),
 				confirming() ? { width: "max-content" } : undefined,
 			]}
 			focusVisibleStyle={sidebarFocusRing()}
@@ -179,6 +182,7 @@ export function SessionRow(props: {
 	const renameInput = signal<InputRef | null>(null);
 	let renamePending = false;
 	const menuHover = createHover();
+	const unarchivePointerBlur = blurOnPointerPress();
 	// A new chat Pi has not saved yet has no file to rename, refresh or delete.
 	// A list cell is reused for other sessions, so this follows the session.
 	const saved = computed(() => session().sessionPath !== "");
@@ -502,26 +506,29 @@ export function SessionRow(props: {
 			<View class="shrink-0 flex-row items-center gap-1">
 				{unreadMarker}
 				{() => (age() ? ageLabel() : null)}
-				<Button
-					testID={`session:${session().id}:unarchive-button`}
-					class={`size-6 items-center justify-center rounded-sm hover:bg-sidebar-foreground/15 ${HOVER_ACTION}`}
-					focusVisibleStyle={sidebarFocusRing()}
-					accessibilityLabel={t("sidebar.unarchive")}
-					onPress={toggleArchive}
-				>
-					<Icon
-						name="ArchiveRestore"
-						size={14}
-						color={token("sidebar-foreground-muted")}
+				<View class="flex-row items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+					<Button
+						ref={unarchivePointerBlur.ref}
+						onMouseUp={unarchivePointerBlur.onMouseUp}
+						testID={`session:${session().id}:unarchive-button`}
+						class="size-6 items-center justify-center rounded-sm hover:bg-sidebar-foreground/15"
+						focusVisibleStyle={sidebarFocusRing()}
+						accessibilityLabel={t("sidebar.unarchive")}
+						onPress={toggleArchive}
+					>
+						<Icon
+							name="ArchiveRestore"
+							size={14}
+							color={token("sidebar-foreground-muted")}
+						/>
+					</Button>
+					<ConfirmDeleteButton
+						testID={`session:${session().id}:delete-button`}
+						resetOn={rowKey}
+						running={() => Boolean(session().active)}
+						onConfirm={deleteSession}
 					/>
-				</Button>
-				<ConfirmDeleteButton
-					testID={`session:${session().id}:delete-button`}
-					class={HOVER_ACTION}
-					resetOn={rowKey}
-					running={() => Boolean(session().active)}
-					onConfirm={deleteSession}
-				/>
+				</View>
 			</View>
 		) : (
 			<View
