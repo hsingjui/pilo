@@ -169,7 +169,9 @@ export class ChatTranscriptStore {
 	private readonly visibleTemporary = signal<ChatTranscriptStore | null>(null);
 	// Keep the original conversation for late events up to the idle proof.
 	private readonly idleThrough = signal<number | null>(null);
-	private readonly displayed = computed(() => {
+	// Temporary readers are created inside the navigation effect. Read their
+	// signals from the owning store's memo, not a memo disposed on navigation.
+	private displayed(): ChatTranscriptState {
 		const state = this.current();
 		if (this.idleThrough() === null || !state.conversation?.active)
 			return state;
@@ -181,7 +183,7 @@ export class ChatTranscriptStore {
 				this.context,
 			),
 		};
-	});
+	}
 	private readonly liveTurnSignal = signal(false);
 	readonly state: Accessor<ChatTranscriptState> = computed(() => {
 		const temporary = this.visibleTemporary();
