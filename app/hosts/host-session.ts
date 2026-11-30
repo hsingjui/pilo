@@ -6,7 +6,6 @@ import type { RemoteScopes } from "@shared/api/remote-types";
 import { LOCAL_HOST_ID } from "@shared/host-id";
 import { hasRemoteScope } from "@shared/remote-hosts";
 import type { ComposerStore } from "../composer/composer-store";
-import { isSessionUnread } from "../state/app-state";
 import { AppStore } from "../state/app-store";
 import { ChatQueueStore } from "../state/chat-queue-store";
 import { createWorkspaceComposer } from "../state/chat-workspace";
@@ -220,22 +219,6 @@ export class HostSession {
 			this.notify?.dispose();
 			this.notify = undefined;
 		});
-	}
-
-	/** Finished turns not yet seen, for the Dock badge. */
-	unreadCount(): number {
-		const state = this.store.state();
-		let count = 0;
-		for (const key of Object.keys(state.readStates)) {
-			const [projectId, sessionPath] = key.split("\n");
-			if (
-				projectId &&
-				sessionPath &&
-				isSessionUnread(state, projectId, sessionPath)
-			)
-				count += 1;
-		}
-		return count;
 	}
 
 	/** The shell's props for this Host, with the entries its access allows. */

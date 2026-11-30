@@ -32,6 +32,5 @@ void launch(
 		credentials: pilo,
 		proxy: desktopRemoteProxy,
 		machineName: () => pilo.machineName(),
-		badge: DesktopDock,
 	},
 );

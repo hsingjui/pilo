@@ -73,9 +73,6 @@ function fitMainWindow(main: WindowRef, state: WindowState, display: Display) {
 	}
 }
 
-/** The Dock badge, when the platform shows one. */
-export type DesktopBadge = { setBadge(count: number): void };
-
 /**
  * Starts the app on `pilo`: the embedded Host's session, then every paired
  * remote Host's, each with its own stores; the window shows one at a time.
@@ -87,7 +84,6 @@ export async function launch(
 		credentials: RemoteHostCredentials;
 		proxy?: RemoteHostProxyTransport;
 		machineName: () => string | null;
-		badge?: DesktopBadge;
 	},
 ) {
 	let desktop: DesktopWindowShell | undefined;
@@ -182,10 +178,6 @@ export async function launch(
 				}
 			});
 		}
-		effect(() => {
-			const count = registry.unreadCount();
-			remote?.badge?.setBadge(count);
-		});
 		effect(() => {
 			const session = registry.activeSession();
 			if (session.kind === "local") {

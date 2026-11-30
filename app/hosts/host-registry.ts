@@ -297,10 +297,6 @@ export class HostRegistry {
 		...[...this.connections().values()].map(({ session }) => session),
 	];
 
-	/** The Dock badge: unread finished turns on every connected Host. */
-	readonly unreadCount: Accessor<number> = () =>
-		this.sessions().reduce((sum, session) => sum + session.unreadCount(), 0);
-
 	record(hostId: string): RemoteHostRecord | null {
 		return this.records().find((record) => record.hostId === hostId) ?? null;
 	}
