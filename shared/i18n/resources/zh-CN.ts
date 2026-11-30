@@ -1005,6 +1005,7 @@ const zhCN = {
 		noArchivedSessions: "暂无已归档会话",
 		loadArchivedFailed: "无法加载已归档会话",
 		moveDown: "下移",
+		saveProjectOrderFailed: "无法保存项目顺序",
 		newSession: "新建会话",
 		moreActions: "更多操作",
 		removeProject: "移除项目",

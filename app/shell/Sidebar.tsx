@@ -5,14 +5,17 @@ import {
 	List,
 	reduceMotion,
 	Scroll,
+	type ScrollRef,
 	signal,
 	Text,
 	token,
 	untracked,
 	View,
+	type ViewRef,
 } from "nsh";
 import { Collapsible } from "nsh/base";
 
+import { userErrorMessage } from "@shared/app-error";
 import { sortSidebarSessionsByRecency } from "@shared/sidebar/session-list";
 import type { Connection } from "@shared/api/pi-runtime-types";
 import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
@@ -27,6 +30,7 @@ import { MenuSeparator } from "../ui/menu-separator";
 import { collapsibleRevealProps } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
+import { AppToaster, showToast } from "./app-toasts";
 import { type ArchiveView, useArchivedSessions } from "./archived-sessions";
 import { connectionLabel } from "./connection-label";
 import { t } from "./i18n";
@@ -39,6 +43,10 @@ import {
 	sidebarText,
 } from "./sidebar-parts";
 import { ProjectSection } from "./sidebar-project-section";
+import {
+	createSidebarProjectSort,
+	type SidebarProjectViewport,
+} from "./sidebar-project-sort";
 import {
 	connectionSection,
 	isLocal,
@@ -106,20 +114,9 @@ function SidebarContents(props: SidebarProps) {
 	);
 	// The groups change only with the projects, not with every state change.
 	const projects = computed(() => props.store.state().projects);
-	const groups = computed(() => {
-		const shown = props.defaultWorkspaceShown();
-		return sidebarGroups(
-			projects(),
-			props.settings.settings().projectOrder,
-		).map((group) => ({
-			...group,
-			// A connection's default workspace shows once its menu asks for it.
-			projects: group.projects.filter(
-				(project) =>
-					!isDefaultWorkspace(project) || shown[group.connection.id] === true,
-			),
-		}));
-	});
+	const groups = computed(() =>
+		sidebarGroups(projects(), props.settings.settings().projectOrder),
+	);
 	const hostGroups = computed(() =>
 		groups().filter((group) => isLocal(group.connection)),
 	);
@@ -158,14 +155,33 @@ function SidebarContents(props: SidebarProps) {
 						/>
 					);
 				}
+				let scroll: ScrollRef | null = null;
+				let content: ViewRef | null = null;
+				const scrollOffset = signal(0);
+				const viewport: SidebarProjectViewport = {
+					scroll: () => scroll,
+					content: () => content,
+					offset: scrollOffset,
+				};
 				return (
 					<Scroll
+						ref={(node) => {
+							scroll = node;
+						}}
 						testID="sidebar-projects"
 						class="min-h-0 min-w-0 flex-1"
 						bounces={false}
+						onScroll={
+							recent ? undefined : ({ offset }) => scrollOffset.set(offset.y)
+						}
 						scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 					>
-						<View class="min-w-0 pt-1 pr-2.5 pb-3 pl-1.5">
+						<View
+							ref={(node) => {
+								content = node;
+							}}
+							class="min-w-0 pt-1 pr-2.5 pb-3 pl-1.5"
+						>
 							{hosts ? (
 								<HostList
 									registry={hosts}
@@ -181,6 +197,7 @@ function SidebarContents(props: SidebarProps) {
 													<ConnectionSection
 														{...props}
 														group={group}
+														viewport={viewport}
 														hostId={hostId}
 														awaitingHostLayout={awaitingHostLayout}
 													/>
@@ -194,7 +211,13 @@ function SidebarContents(props: SidebarProps) {
 								<RecentSection {...props} projects={projects} />
 							) : (
 								<Each of={otherGroups()} key={(group) => group.connection.id}>
-									{(group) => <ConnectionSection {...props} group={group} />}
+									{(group) => (
+										<ConnectionSection
+											{...props}
+											group={group}
+											viewport={viewport}
+										/>
+									)}
 								</Each>
 							)}
 						</View>
@@ -476,19 +499,59 @@ function NoSessions(props: { testID: string }) {
 function ConnectionSection(
 	props: SidebarProps & {
 		group: Accessor<SidebarGroup>;
+		viewport: SidebarProjectViewport;
 		hostId?: string;
 		awaitingHostLayout?: Accessor<boolean>;
 	},
 ) {
 	const connection = () => props.group().connection;
-	const { hosts, hostId } = props;
+	const { hosts, hostId, settings } = props;
+	const toasts = AppToaster();
 	const name = () =>
 		(hostId && hosts?.displayName(hostId)) || connectionLabel(connection());
 	const section = () => connectionSection(connection().id);
 	const collapsed = () =>
 		hostId && hosts?.revealedHostId() === hostId
 			? (props.awaitingHostLayout?.() ?? false)
-			: (props.settings.settings().collapsedSections[section()] ?? false);
+			: (settings.settings().collapsedSections[section()] ?? false);
+	const projects = computed(() => {
+		const group = props.group();
+		return props.defaultWorkspaceShown()[group.connection.id] === true
+			? group.projects
+			: group.projects.filter((project) => !isDefaultWorkspace(project));
+	});
+	const projectIds = computed(() => projects().map((project) => project.id));
+	const sort = createSidebarProjectSort(
+		projectIds,
+		() => settings.loaded() && !collapsed() && projects().length > 1,
+		props.viewport,
+		(ids) => {
+			const group = props.group();
+			// Keep the hidden default workspace in its existing slot.
+			const visible = new Set(ids);
+			let index = 0;
+			const order = group.projects.map(({ id }) =>
+				visible.has(id) ? ids[index++] : id,
+			);
+			void settings
+				.setProjectOrder(group.connection.id, order)
+				.catch((error: unknown) => {
+					showToast(toasts, {
+						variant: "error",
+						title: t("sidebar.saveProjectOrderFailed"),
+						description: userErrorMessage(error),
+					});
+				});
+		},
+	);
+	const sortPreview = computed(() => {
+		const preview = sort.preview();
+		if (!preview) return null;
+		const project = projects().find(({ id }) => id === preview.id);
+		return project
+			? { name: sidebarProjectName(project), height: preview.height }
+			: null;
+	});
 	const confirmingRemove = signal(false);
 	const menuOpen = signal(false);
 	const removable = () =>
@@ -584,7 +647,7 @@ function ConnectionSection(
 										if (!confirmingRemove()) {
 											return t("sidebar.removeConnection");
 										}
-										const count = props.group().projects.length;
+										const count = projects().length;
 										return count > 0
 											? t("sidebar.confirmRemoveWithProjects", { count })
 											: t("sidebar.confirmRemove");
@@ -600,14 +663,13 @@ function ConnectionSection(
 				{...collapsibleRevealProps()}
 				content={
 					<View
-						class="w-full min-w-0 gap-(--pilo-sidebar-row-gap)"
+						ref={sort.bindGroup}
+						class="relative w-full min-w-0 gap-(--pilo-sidebar-row-gap)"
 						style={{
-							paddingTop: props.group().projects.length
-								? token("pilo-sidebar-row-gap")
-								: 0,
+							paddingTop: projects().length ? token("pilo-sidebar-row-gap") : 0,
 						}}
 					>
-						<Each of={props.group().projects} key={(project) => project.id}>
+						<Each of={projects()} key={(project) => project.id}>
 							{(project) => (
 								<ProjectSection
 									store={props.store}
@@ -617,9 +679,33 @@ function ConnectionSection(
 									onViewArchived={props.onViewArchived}
 									canRemove={props.canRemoveProjects !== false}
 									project={project}
+									sort={sort}
 								/>
 							)}
 						</Each>
+						{() => {
+							const preview = sortPreview();
+							return preview ? (
+								<View
+									class="pointer-events-none absolute inset-x-0 top-0 z-10 flex-row items-center gap-1.5 rounded-md border border-sidebar-ring bg-sidebar-background px-2 shadow-sm"
+									importantForAccessibility="no-hide-descendants"
+									style={{
+										height: preview.height,
+										transform: [{ translateY: sort.previewY }],
+									}}
+								>
+									<View class="-mx-1 size-6 shrink-0 items-center justify-center">
+										<Icon name="Folder" size={14} />
+									</View>
+									<Text
+										class="min-w-0 flex-1 truncate font-sans font-semibold"
+										style={sidebarText("xs")}
+									>
+										{preview.name}
+									</Text>
+								</View>
+							) : null;
+						}}
 					</View>
 				}
 			/>

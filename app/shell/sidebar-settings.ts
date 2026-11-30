@@ -17,7 +17,7 @@ export type SidebarSettings = {
 	 */
 	collapsedSections: Record<string, boolean>;
 	/**
-	 * A connection's previously saved project order, by connection id.
+	 * Each connection's saved project order, by connection id.
 	 * Projects a saved list does not name keep their catalog places after the
 	 * ordered ones.
 	 */
@@ -115,6 +115,21 @@ export class SidebarSettingsStore {
 		return Storage.setItem(
 			hostStorageKey(this.hostId, COLLAPSED_SECTIONS_KEY),
 			JSON.stringify(collapsedSections),
+		);
+	}
+
+	setProjectOrder(
+		connectionId: string,
+		order: readonly string[],
+	): Promise<void> {
+		const projectOrder = {
+			...this.current().projectOrder,
+			[connectionId]: order,
+		};
+		this.current.set({ ...this.current(), projectOrder });
+		return Storage.setItem(
+			hostStorageKey(this.hostId, PROJECT_ORDER_KEY),
+			JSON.stringify(projectOrder),
 		);
 	}
 

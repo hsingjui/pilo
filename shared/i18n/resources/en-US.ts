@@ -1051,6 +1051,7 @@ const enUS = {
 		noArchivedSessions: "No archived sessions",
 		loadArchivedFailed: "Couldn't load archived sessions",
 		moveDown: "Move down",
+		saveProjectOrderFailed: "Couldn't save project order",
 		newSession: "New session",
 		moreActions: "More actions",
 		removeProject: "Remove project",

@@ -34,6 +34,7 @@ import {
 	collapsibleRevealProps,
 	MOTION,
 	tactileTransition,
+	viewTransition,
 } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
 import { tooltipStyle } from "../ui/tooltip";
@@ -54,6 +55,7 @@ import {
 	sessionRowKey,
 	sidebarSessions,
 } from "./sidebar-projects";
+import type { SidebarProjectSort } from "./sidebar-project-sort";
 import { SessionGlide, SessionGlideContext } from "./sidebar-session-glide";
 import { SessionRow } from "./sidebar-session-row";
 import type { SidebarSettingsStore } from "./sidebar-settings";
@@ -67,10 +69,13 @@ export function ProjectSection(props: {
 	/** `false` leaves removing the project out of its menu. */
 	canRemove?: boolean;
 	project: Accessor<Project>;
+	sort: SidebarProjectSort;
 }) {
-	const { store, settings } = props;
+	const { store, settings, sort } = props;
 	const toasts = AppToaster();
 	const id = () => props.project().id;
+	const dragging = () => sort.draggedId() === id();
+	cleanup(() => sort.removeRow(id()));
 	const name = () => sidebarProjectName(props.project());
 	const selectProject = () => {
 		props.onSelectChat?.(id());
@@ -79,6 +84,7 @@ export function ProjectSection(props: {
 	const section = () => projectSection(id());
 	const collapsed = () =>
 		settings.settings().collapsedSections[section()] ?? true;
+	const canDrag = () => collapsed() && sort.enabled();
 	const selected = computed(() => {
 		const open = store.openSession();
 		if (open === null) return activeProject(store.state())?.id === id();
@@ -150,6 +156,12 @@ export function ProjectSection(props: {
 		<View
 			testID={section()}
 			class="w-full min-w-0 gap-(--pilo-sidebar-row-gap)"
+			style={{
+				...viewTransition(sort.draggedId() === null ? "none" : "transform"),
+				transform: [{ translateY: sort.offset(id()) }],
+				opacity: sort.preview()?.id === id() ? 0 : 1,
+			}}
+			onLayout={({ bounds }) => sort.recordRow(id(), bounds)}
 		>
 			<Foreground.Provider value={foreground}>
 				<View ref={row.set} testID={`${section()}:row`}>
@@ -158,7 +170,7 @@ export function ProjectSection(props: {
 						onMouseEnter={() => {
 							hover.props.onMouseEnter();
 							cancelDetailsTimer();
-							if (!detailsOpen() && !menuOpen()) {
+							if (!detailsOpen() && !menuOpen() && sort.draggedId() === null) {
 								detailsTimer = setTimeout(
 									() => detailsOpen.set(!menuOpen()),
 									600,
@@ -183,7 +195,7 @@ export function ProjectSection(props: {
 						}
 						onPressDown={closeDetails}
 						onPress={() => {
-							if (!refreshing()) selectProject();
+							if (!refreshing() && !dragging()) selectProject();
 						}}
 					>
 						<Button
@@ -214,12 +226,36 @@ export function ProjectSection(props: {
 								<Icon name="ChevronDown" size={14} />
 							</View>
 						</Button>
-						<Text
-							class="min-w-0 flex-1 truncate font-sans font-semibold"
-							style={{ ...sidebarText("xs"), color: foreground() }}
+						<View
+							class="min-w-0 flex-1 self-stretch justify-center"
+							style={{
+								cursor: dragging()
+									? "grabbing"
+									: canDrag()
+										? "grab"
+										: undefined,
+							}}
+							onMoveShouldSetResponder={(event, gesture) =>
+								canDrag() &&
+								event.pointerType === "mouse" &&
+								Math.abs(gesture.dy) >= 5
+							}
+							onResponderGrant={(event) => {
+								if (!canDrag()) return;
+								closeDetails();
+								return sort.start(id(), event, row());
+							}}
+							onResponderMove={sort.track}
+							onResponderRelease={sort.release}
+							onResponderTerminate={sort.cancel}
 						>
-							{name}
-						</Text>
+							<Text
+								class="truncate font-sans font-semibold"
+								style={{ ...sidebarText("xs"), color: foreground() }}
+							>
+								{name}
+							</Text>
+						</View>
 						<View class="shrink-0 flex-row items-center gap-0.5">
 							{() =>
 								refreshing() ? (
