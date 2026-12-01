@@ -42,17 +42,35 @@ impl Default for StateCell {
 
 impl StateCell {
     fn get(&self) -> PiProcessState {
-        match self.process.load(Ordering::Acquire) {
-            1 => PiProcessState::Starting,
-            2 => PiProcessState::Running,
-            3 => PiProcessState::Stopping,
-            4 => PiProcessState::Failed,
-            _ => PiProcessState::Stopped,
-        }
+        state_from_u8(self.process.load(Ordering::Acquire))
     }
 
     fn set(&self, state: PiProcessState) {
         self.process.store(state_to_u8(state), Ordering::Release);
+        self.clear_unless_running(state);
+    }
+
+    /// Atomically moves to `to` only from a state accepted by `from`.
+    fn transition(&self, from: impl Fn(PiProcessState) -> bool, to: PiProcessState) -> bool {
+        let mut current = self.process.load(Ordering::Acquire);
+        while from(state_from_u8(current)) {
+            match self.process.compare_exchange_weak(
+                current,
+                state_to_u8(to),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    self.clear_unless_running(to);
+                    return true;
+                }
+                Err(actual) => current = actual,
+            }
+        }
+        false
+    }
+
+    fn clear_unless_running(&self, state: PiProcessState) {
         if state != PiProcessState::Running {
             self.next_prompt_ready.store(false, Ordering::Release);
             *self
@@ -60,6 +78,20 @@ impl StateCell {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
+    }
+}
+
+const fn is_live(state: PiProcessState) -> bool {
+    matches!(state, PiProcessState::Starting | PiProcessState::Running)
+}
+
+const fn state_from_u8(value: u8) -> PiProcessState {
+    match value {
+        1 => PiProcessState::Starting,
+        2 => PiProcessState::Running,
+        3 => PiProcessState::Stopping,
+        4 => PiProcessState::Failed,
+        _ => PiProcessState::Stopped,
     }
 }
 
@@ -549,16 +581,23 @@ impl ServerPiSession {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        // Failed and Stopped are terminal for a generation; stopping only cleans up.
         let Some(client) = client else {
-            self.state.set(PiProcessState::Stopped);
+            self.state.transition(
+                |state| state != PiProcessState::Failed,
+                PiProcessState::Stopped,
+            );
             return Ok(self.snapshot());
         };
         let Some(stream_id) = self.stream_id.as_ref() else {
-            self.state.set(PiProcessState::Stopped);
+            self.state.transition(
+                |state| state != PiProcessState::Failed,
+                PiProcessState::Stopped,
+            );
             return Ok(self.snapshot());
         };
         if !only_if_idle {
-            self.state.set(PiProcessState::Stopping);
+            self.state.transition(is_live, PiProcessState::Stopping);
         }
         let result = if only_if_idle {
             // Resource changes only use this path for Host-side SSH workspace processes.
@@ -592,11 +631,14 @@ impl ServerPiSession {
             }
             result
         };
-        self.state.set(if result.is_ok() {
-            PiProcessState::Stopped
-        } else {
-            PiProcessState::Failed
-        });
+        self.state.transition(
+            |state| is_live(state) || state == PiProcessState::Stopping,
+            if result.is_ok() {
+                PiProcessState::Stopped
+            } else {
+                PiProcessState::Failed
+            },
+        );
         result?;
         self.state
             .client
@@ -614,7 +656,31 @@ mod tests {
     use serde_json::json;
 
     use super::super::server_pi_events::push_coalesced_runtime_event;
-    use super::RuntimeEvent;
+    use super::{PiProcessState, RuntimeEvent, ServerPiSession, StateCell, is_live};
+
+    #[test]
+    fn state_transitions_only_leave_accepted_states() {
+        let state = StateCell::default();
+        state.set(PiProcessState::Failed);
+        assert!(!state.transition(is_live, PiProcessState::Stopping));
+        assert_eq!(state.get(), PiProcessState::Failed);
+
+        state.set(PiProcessState::Running);
+        assert!(state.transition(is_live, PiProcessState::Stopping));
+        // stdout_closed racing a stop must not overwrite Stopping.
+        assert!(!state.transition(is_live, PiProcessState::Failed));
+        assert_eq!(state.get(), PiProcessState::Stopping);
+    }
+
+    #[tokio::test]
+    async fn stopping_a_failed_generation_keeps_it_failed() {
+        let mut session = ServerPiSession::default();
+        session.state.set(PiProcessState::Failed);
+        assert_eq!(session.stop().await.unwrap().state, PiProcessState::Failed);
+
+        session.state.set(PiProcessState::Running);
+        assert_eq!(session.stop().await.unwrap().state, PiProcessState::Stopped);
+    }
 
     #[test]
     fn coalesces_adjacent_text_and_thinking_deltas() {

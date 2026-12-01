@@ -6,7 +6,7 @@ use tokio::{
     time::{Duration, MissedTickBehavior},
 };
 
-use super::StateCell;
+use super::{StateCell, is_live};
 use crate::{
     events::{PiProcessState, RuntimeErrorCode, RuntimeEvent, RuntimeEventSink, RuntimeLogStream},
     pi_events::PiEventAdapter,
@@ -155,11 +155,7 @@ pub(super) fn spawn_event_task<S: RuntimeEventSink>(
                             delay = (delay * 2).min(Duration::from_secs(10));
                         }
                     }
-                    if matches!(
-                        state.get(),
-                        PiProcessState::Running | PiProcessState::Starting
-                    ) {
-                        state.set(PiProcessState::Failed);
+                    if state.transition(is_live, PiProcessState::Failed) {
                         sink.send(RuntimeEvent::RuntimeError {
                             generation,
                             code: RuntimeErrorCode::ProcessIo,
@@ -263,15 +259,19 @@ pub(super) fn spawn_event_task<S: RuntimeEventSink>(
                 }
                 "pi.stdout_closed" => {
                     flush_runtime_events(&sink, &mut buffered_runtime_events);
-                    if state.get() != PiProcessState::Stopping {
-                        let success = event
-                            .data
-                            .get("success")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let next_state = if success {
-                            PiProcessState::Stopped
-                        } else {
+                    let success = event
+                        .data
+                        .get("success")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let next_state = if success {
+                        PiProcessState::Stopped
+                    } else {
+                        PiProcessState::Failed
+                    };
+                    // A concurrent stop owns the Stopping transition and its final state.
+                    if state.transition(is_live, next_state) {
+                        if !success {
                             let code = event.data.get("code").and_then(Value::as_i64);
                             sink.send(RuntimeEvent::RuntimeError {
                                 generation,
@@ -281,9 +281,7 @@ pub(super) fn spawn_event_task<S: RuntimeEventSink>(
                                     |code| format!("Pi RPC exited with code {code}"),
                                 ),
                             });
-                            PiProcessState::Failed
-                        };
-                        state.set(next_state);
+                        }
                         sink.send(RuntimeEvent::ProcessState {
                             generation,
                             state: next_state,
