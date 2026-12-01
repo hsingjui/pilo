@@ -549,15 +549,18 @@ pub(crate) async fn pi_send(
         )
     };
     let guarded_clear = params.command["type"] == "pilo_clear_owned_queue";
-    let queued_follow_up = params.command["type"] == "pilo_follow_up_prompt";
+    let queued_prompt = matches!(
+        params.command["type"].as_str(),
+        Some("pilo_follow_up_prompt" | "pilo_steer_prompt")
+    );
     if guarded_clear {
         params.command["type"] = json!("clear_queue");
-    } else if queued_follow_up {
+    } else if queued_prompt {
         params.command["type"] = json!("prompt");
     }
     let command = params.command["type"].as_str().unwrap_or_default();
     let queues_input = queues_chat_input(command);
-    let starts_after_stall = command == "prompt" && !queued_follow_up;
+    let starts_after_stall = command == "prompt" && !queued_prompt;
     let tracked = track_work && (queues_input || matches!(command, "compact" | "bash"));
     if track_work && queues_input && params.command["id"].as_str().is_none_or(str::is_empty) {
         params.command["id"] = json!(format!(

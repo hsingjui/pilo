@@ -65,7 +65,7 @@ import {
 import { ChatSubmitAttempt } from "@shared/chat/chat-submit-attempt";
 import { appLocale, t } from "../shell/i18n";
 import { rememberLocalChatImages } from "../chat/chat-user-image-cache";
-import { requestPiRpcOutcome } from "../client/chat-rpc";
+import { requestPiRpcOutcome, requestPiRpcReply } from "../client/chat-rpc";
 import type { HostClient } from "@shared/api/host-client";
 import type { DesktopShell } from "../shell/desktop-shell";
 import {
@@ -260,6 +260,7 @@ export class ComposerStore {
 	private readonly startingPromptSessions = signal<ReadonlySet<string>>(
 		new Set(),
 	);
+	private readonly stoppingTurns = new Map<string, Promise<boolean>>();
 	private fileQueryRequest = 0;
 
 	readonly state: Accessor<ComposerViewState>;
@@ -1173,6 +1174,7 @@ export class ComposerStore {
 		}
 		if (this.readOnly()) return;
 		const running = this.running();
+		const stopping = this.stoppingTurns.get(target.sessionKey);
 		if (slash?.name === "compact") {
 			if (running) {
 				this.historyCursor = null;
@@ -1242,7 +1244,11 @@ export class ComposerStore {
 					submission,
 					undefined,
 					async () => {
-						if (pendingStart && !(await pendingStart.settled)) return false;
+						if (stopping) {
+							if (!(await stopping)) throw new Error(t("chat.promptNotSent"));
+						} else if (pendingStart && !(await pendingStart.settled)) {
+							return false;
+						}
 						if (
 							this.beforeSend &&
 							!(await this.beforeSend(target.sessionKey))
@@ -1326,9 +1332,14 @@ export class ComposerStore {
 		let pendingDraft = inBackground;
 		try {
 			if (pendingDraft) this.onPendingDraft?.(target, message);
-			const pendingStart = running
-				? this.startingPrompts.get(target.sessionKey)
-				: undefined;
+			if (stopping && !(await stopping)) {
+				failure = t("chat.promptNotSent");
+				return;
+			}
+			const pendingStart =
+				running && !stopping
+					? this.startingPrompts.get(target.sessionKey)
+					: undefined;
 			let pendingStartDispatched = true;
 			if (pendingStart) {
 				if (delivery === "send_now" && !pendingStart.attempt.dispatched) {
@@ -1345,6 +1356,7 @@ export class ComposerStore {
 				}
 			}
 			const stillRunning =
+				!stopping &&
 				running &&
 				(pendingStartDispatched ||
 					Boolean(
@@ -1457,14 +1469,7 @@ export class ComposerStore {
 				disposition = outcome.reply.data?.disposition;
 				// Stop may have reached Pi before the turn began; end it now.
 				if (submit.stopped && disposition !== "handled") {
-					void this.client
-						.sendChatCommand(target.sessionKey, { type: "abort" })
-						.catch((error) =>
-							this.setStatus(
-								`${t("chat.stopPiFailed")}: ${errorMessage(error)}`,
-								target.sessionKey,
-							),
-						);
+					await this.abortTurn(target.sessionKey);
 				}
 			}
 			sent = true;
@@ -1560,9 +1565,14 @@ export class ComposerStore {
 		this.resetTransientSendMode();
 		const target = this.targetSignal();
 		if (!target) return;
+		const stopping = this.stoppingTurns.get(target.sessionKey);
+		if (stopping) {
+			await stopping;
+			return;
+		}
+		const pendingStart = this.startingPrompts.get(target.sessionKey);
 		const submit =
-			this.activeSubmits().get(target.sessionKey) ??
-			this.startingPrompts.get(target.sessionKey)?.attempt;
+			this.activeSubmits().get(target.sessionKey) ?? pendingStart?.attempt;
 		if (submit) {
 			// Nothing has reached Pi yet: cancel any locally queued follow-ups and exit.
 			if (!submit.stop() && !chatRuntimeBusy(this.chatState())) {
@@ -1570,18 +1580,40 @@ export class ComposerStore {
 				return;
 			}
 		}
-		if (this.queue?.clearForStop) {
-			await this.queue.clearForStop(target, this);
-		}
+		const stop = (async () => {
+			await this.queue?.clearForStop?.(target, this);
+			const stopped = await this.abortTurn(target.sessionKey);
+			// A prompt still starting may need its own abort after Pi accepts it.
+			if (stopped) await pendingStart?.settled;
+			return stopped;
+		})();
+		this.stoppingTurns.set(target.sessionKey, stop);
 		try {
-			await this.client.sendChatCommand(target.sessionKey, {
-				type: "abort",
-			});
+			await stop;
+		} finally {
+			this.stoppingTurns.delete(target.sessionKey);
+		}
+	}
+
+	private async abortTurn(sessionKey: string): Promise<boolean> {
+		const command = { type: "abort" };
+		try {
+			if (this.queue) {
+				// Writing `abort` is not enough: Pi can still accept input into the old queue.
+				if (!(await requestPiRpcReply(this.client, sessionKey, command))) {
+					this.setStatus(t("chat.stopPiFailed"), sessionKey);
+					return false;
+				}
+			} else {
+				await this.client.sendChatCommand(sessionKey, command);
+			}
+			return true;
 		} catch (error) {
 			this.setStatus(
 				`${t("chat.stopPiFailed")}: ${errorMessage(error)}`,
-				target.sessionKey,
+				sessionKey,
 			);
+			return false;
 		}
 	}
 }

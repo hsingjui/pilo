@@ -320,30 +320,32 @@ Frontend controller eviction alone is not backend process cleanup.
   The desktop bounds this final server cleanup to 8 seconds, independently of
   the preceding 5-second resource teardown, and proceeds to exit on timeout.
 
-### Composer Follow-up at Settlement
+### Composer Queue at Settlement
 
-- **Scope:** A desktop/WebUI composer follow-up submitted while Pi is working
-  may reach Pi after the turn settles.
-- **Signature:** `follow_up` with `piloStartIfIdle: true` is a composer
-  submission. For non-slash text (including image-only input), Host sends the
-  private `pilo_follow_up_prompt` command to Server, which forwards a Pi
-  `prompt` with `streamingBehavior: "followUp"`. Preserve the RPC id, queue
-  owner, text, and attachments.
+- **Scope:** A desktop/WebUI composer submission may reach Pi after the turn
+  settles, even if the composer still shows it as running.
+- **Signatures:** For non-slash text (including image-only input), Host maps
+  `steer` with a valid `piloQueueOwner` to `pilo_steer_prompt` and `follow_up`
+  with `piloStartIfIdle: true` to `pilo_follow_up_prompt`. Server forwards either
+  as a Pi `prompt` with `streamingBehavior` set to `steer` or `followUp`,
+  respectively. Preserve the RPC id, queue owner, text, and attachments.
 - **Contract:** Pi decides during prompt preflight whether to queue or start.
-  Keep the local queue entry only for the queued disposition. Raw `follow_up`
-  and slash input keep their existing behavior, so a queued slash command
-  cannot execute immediately as an extension command.
-- **Errors:** Server treats the private command as queued input for stall
-  rejection, not as a fresh prompt that reopens input after a stall. The
+  Keep the local queue entry only for the queued disposition. Raw queue commands
+  without opt-in and slash input keep their existing behavior, so a queued slash
+  command cannot execute immediately as an extension command.
+- **Errors:** Server treats the private commands as queued input for stall
+  rejection, not as fresh prompts that reopen input after a stall. The
   [stream guard](./next-prompt-and-extensions.md#model-stream-idle-guard)
   holds the old Pi run until already delivered input finishes and its queue is
-  cleared. The composer still cancels undispatched input on explicit stop and
-  restores a rejected draft.
-- **Cases:** A busy Pi queues the input; a naturally settled Pi starts it
-  once; a stalled Pi does not start it.
-- **Verification when authorized:** Cross settlement while send preparation
-  is pending and while the RPC is in flight. Assert one user message, no stale
-  queue item, attachment preservation, and no auto-send after a stall.
+  cleared. Manual stop still cancels pre-stop undispatched input. A new
+  submission waits for Pi's `abort` response (not the Host write acknowledgement)
+  before dispatching; restore its draft if Pi does not confirm the abort.
+- **Cases:** A busy Pi queues the input; a naturally settled or manually stopped
+  Pi starts new input once; a stalled Pi does not auto-start queued input.
+- **Verification when authorized:** Cross settlement before and after dispatch
+  for both modes. Hold the `abort` response while submitting a new message.
+  Assert one send, no stale queue item, attachment preservation, draft recovery
+  when abort is unconfirmed, and no auto-send after a stall.
 - **Wrong / correct:** Do not gate dispatch on a second UI activity check,
   resend an acknowledged queue RPC, or wait until Pi is idle to drain input on
   a stall. Submit once and let Pi decide while the old run is still active.

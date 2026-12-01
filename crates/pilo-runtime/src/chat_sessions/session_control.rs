@@ -213,22 +213,29 @@ impl ChatSessions {
             .and_then(|fields| fields.remove("piloStartIfIdle"))
             .and_then(|value| value.as_bool())
             .unwrap_or(false);
+        let command_type = command["type"].as_str().unwrap_or("unknown");
+        // A queue owner marks steering submissions from the shared composer.
+        let owned = command["piloQueueOwner"]
+            .as_str()
+            .is_some_and(|owner| !owner.is_empty() && owner.len() <= 64);
+        let queued_prompt = match command_type {
+            "follow_up" if start_if_idle => Some(("pilo_follow_up_prompt", "followUp")),
+            "steer" if owned => Some(("pilo_steer_prompt", "steer")),
+            _ => None,
+        };
         // Keep slash input queue-only: `prompt` executes extension commands immediately.
-        let queued_follow_up = start_if_idle
-            && command["type"] == "follow_up"
-            && command["message"]
-                .as_str()
-                .is_some_and(|message| !message.starts_with('/'));
-        let command_type = if queued_follow_up {
+        let command_type = if let Some((server_command, streaming_behavior)) =
+            queued_prompt.filter(|_| {
+                command["message"]
+                    .as_str()
+                    .is_some_and(|message| !message.starts_with('/'))
+            }) {
             // The Server must still apply the stalled-turn guard for queued input.
-            command["type"] = json!("pilo_follow_up_prompt");
-            command["streamingBehavior"] = json!("followUp");
+            command["type"] = json!(server_command);
+            command["streamingBehavior"] = json!(streaming_behavior);
             "prompt"
         } else {
-            command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
+            command_type
         }
         .to_owned();
         // UI prompts can queue on autonomous continuation. CLI prompts never opt in.
