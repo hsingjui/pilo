@@ -728,13 +728,15 @@ Historical Tauri window, in-conversation find, and updater contracts are in
   existing sessions retain the ordinary empty state and cannot switch projects
   here. Starting a conversation replaces the hero with messages. With no visible
   projects, omit only the picker; the original welcome heading remains.
-  WebUI persists the selected project id through `remote-app-model.ts` and
-  initializes `useRemoteChat` from it, so reloads do not silently switch WSL/SSH
-  back to the first (often Local) project. Validate the id against bootstrap
-  projects whose Connection has `shownInHome: true`; if absent, removed or
-  hidden, fall back only to the first homepage-visible project, never a hidden
-  Local project from the full bootstrap list. When none are visible, keep the
-  draft project empty and do not overwrite the saved id during bootstrap.
+  WebUI restores the tab's selected project through `web-workspace-storage.ts`.
+  `MobileAppShell` restores a remembered project on a homepage-visible
+  Connection, or selects the first non-default workspace in sidebar order. A
+  hidden built-in workspace remembered by an earlier launch does not take
+  precedence over a regular project; built-in workspaces remain usable when
+  there are no regular projects. With no visible Connection, leave the draft
+  project empty and do not overwrite the saved id. The landing, composer and
+  drawer use the same navigation selection: by default the drawer expands
+  only the active project if it is listed, rather than picking its own fallback.
   Explicitly opened sessions still resolve their own project independently.
   Persist project identity only, not a session or runtime.
 - Composer action-group gaps shrink from `gap-1.5` to `gap-0.5` below a

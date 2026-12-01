@@ -48,6 +48,7 @@ import {
 } from "../app/shell/open-file-link";
 import { TerminalLayer } from "../app/shell/terminal-view";
 import type { SessionForker } from "../app/shell/session-fork";
+import { sidebarGroups } from "../app/shell/sidebar-projects";
 import { CacheKeepAliveNotice } from "../app/chat/cache-keep-alive-notice";
 import { ChatAgentActivityIndicator } from "../app/chat/chat-agent-activity";
 import { ChatImageLightbox } from "../app/chat/chat-image-lightbox";
@@ -78,7 +79,7 @@ import type {
 	WebRemoteRecoveryState,
 } from "./web-host-transport";
 import type { ComposerStore } from "../app/composer/composer-store";
-import { activeProject, isTemporarySessionId } from "../app/state/app-state";
+import { isTemporarySessionId } from "../app/state/app-state";
 import type { AppStore } from "../app/state/app-store";
 import type { ChatRunConfigStore } from "../app/state/chat-run-config";
 import type { ChatTranscriptStore } from "../app/state/chat-transcript-store";
@@ -224,7 +225,10 @@ export function MobileAppShell(props: MobileAppShellProps) {
 		const startup = store.state().status;
 		return startup.type === "failed" ? startup.message : "";
 	};
-	const project = computed(() => activeProject(store.state()));
+	const project = computed(() => {
+		const { projects, navigation } = store.state();
+		return projects.find(({ id }) => id === navigation.projectId) ?? null;
+	});
 	const workspace = new WorkspaceStore();
 	const terminals =
 		props.workspaceClient && new TerminalStore(props.workspaceClient);
@@ -331,23 +335,39 @@ export function MobileAppShell(props: MobileAppShellProps) {
 	effect(() => {
 		const state = store.state();
 		if (state.status.type !== "ready") return;
-		const restored =
-			restoring &&
-			state.projects.find(({ id }) => id === props.initialProjectId);
 		const restoreDraft = restoring;
 		restoring = false;
 		if (state.navigation.session) return;
-		const current = restored || activeProject(state);
-		if (!current) return;
+		const projects = sidebarGroups(state.projects).flatMap(
+			(group) => group.projects,
+		);
+		const firstProject = projects.find(
+			(project) => !isDefaultWorkspace(project),
+		);
+		const defaultWorkspaceVisibility =
+			state.preferences?.values.defaultWorkspaceVisibility;
+		const restored =
+			restoreDraft &&
+			projects.find(
+				(project) =>
+					project.id === props.initialProjectId &&
+					(!firstProject ||
+						!isDefaultWorkspace(project) ||
+						defaultWorkspaceVisibility?.[project.connection.id] === true),
+			);
+		const projectId =
+			state.navigation.projectId ??
+			(restored || firstProject || projects[0])?.id;
+		if (!projectId) return;
 		const draft =
 			restoreDraft &&
 			[...(state.unsentDrafts ?? [])].find(
-				([, draft]) => draft.projectId === current.id,
+				([, draft]) => draft.projectId === projectId,
 			);
 		const sessionId = draft && parseChatSessionKey(draft[0])?.[1];
 		untracked(() => {
-			if (sessionId) store.selectDraft(current.id, sessionId);
-			else store.selectProject(current.id);
+			if (sessionId) store.selectDraft(projectId, sessionId);
+			else store.selectProject(projectId);
 		});
 	});
 
@@ -468,13 +488,13 @@ export function MobileAppShell(props: MobileAppShellProps) {
 
 	const newChat = (projectId?: string) => {
 		showChat();
-		const targetId = projectId ?? activeProject(store.state())?.id;
+		const targetId = projectId ?? project()?.id;
 		if (targetId) store.selectProject(targetId);
 	};
 
 	const toggleTemporaryChat = () => {
 		showChat();
-		const targetId = activeProject(store.state())?.id;
+		const targetId = project()?.id;
 		if (!targetId) return;
 		if (temporaryOpen()) {
 			store.selectProject(targetId);
