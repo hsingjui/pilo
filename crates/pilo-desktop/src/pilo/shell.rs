@@ -8,6 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use bytes::Bytes;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use nsh_core::JsonValue;
 use pilo_runtime::{
@@ -22,7 +23,7 @@ use tokio::{io::AsyncReadExt, runtime::Runtime as Executor};
 pub(super) struct ShellWebAssets {
     root: PathBuf,
     canonical_root: OnceLock<Option<PathBuf>>,
-    cache: Mutex<std::collections::HashMap<String, Option<WebAsset>>>,
+    cache: Mutex<std::collections::HashMap<String, Option<Bytes>>>,
 }
 
 impl ShellWebAssets {
@@ -462,6 +463,15 @@ impl ShellWebAssets {
     }
 
     fn read_asset(&self, path: &str, mime_path: &str) -> Option<WebAsset> {
+        Some(WebAsset {
+            bytes: self.read_asset_bytes(path)?,
+            mime_type: mime_guess::from_path(mime_path)
+                .first_or_octet_stream()
+                .to_string(),
+        })
+    }
+
+    fn read_asset_bytes(&self, path: &str) -> Option<Bytes> {
         let rel = Path::new(path);
         if !rel
             .components()
@@ -478,24 +488,19 @@ impl ShellWebAssets {
         }
         let root = self.canonical_root()?;
         let file = root.join(rel).canonicalize().ok()?;
-        let asset = if !file.starts_with(root) || !file.is_file() {
+        let bytes = if !file.starts_with(root) || !file.is_file() {
             None
         } else {
-            Some(WebAsset {
-                bytes: bytes::Bytes::from(std::fs::read(file).ok()?),
-                mime_type: mime_guess::from_path(mime_path)
-                    .first_or_octet_stream()
-                    .to_string(),
-            })
+            Some(Bytes::from(std::fs::read(file).ok()?))
         };
         if cacheable {
             let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
             if cache.len() >= 128 {
                 cache.clear();
             }
-            cache.insert(path.to_owned(), asset.clone());
+            cache.insert(path.to_owned(), bytes.clone());
         }
-        asset
+        bytes
     }
 }
 
@@ -680,6 +685,32 @@ mod tests {
         assert!(assets.get("nsh.wasm").is_some());
         std::fs::remove_file(&plain).unwrap();
         assert!(assets.get("nsh.wasm").is_none());
+    }
+
+    #[test]
+    fn web_assets_keeps_sidecar_mime_type_independent_of_cache_order() {
+        let wasm = "nsh.0123456789abcdef.wasm";
+        let gzip = "nsh.0123456789abcdef.wasm.gz";
+        for order in [[false, true], [true, false]] {
+            let data = tempfile::tempdir().unwrap();
+            let sidecar = data.path().join(gzip);
+            std::fs::write(&sidecar, b"compressed wasm").unwrap();
+            let assets = ShellWebAssets::new(data.path().to_path_buf());
+
+            for (index, precompressed) in order.into_iter().enumerate() {
+                let (asset, mime_type) = if precompressed {
+                    (assets.get_precompressed(wasm, "gz"), "application/wasm")
+                } else {
+                    (assets.get(gzip), "application/gzip")
+                };
+                let asset = asset.unwrap();
+                assert_eq!(asset.mime_type, mime_type);
+                assert_eq!(asset.bytes.as_ref(), b"compressed wasm");
+                if index == 0 {
+                    std::fs::remove_file(&sidecar).unwrap();
+                }
+            }
+        }
     }
 
     // Windows creates symlinks only with Developer Mode or admin rights.
