@@ -2093,6 +2093,7 @@ name = "pilo-desktop"
 version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "dispatch2",
  "futures-util",
  "http-body-util",
@@ -2159,6 +2160,7 @@ version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "bytes",
  "core-text",
  "getrandom 0.3.4",
  "keyring",

@@ -14,7 +14,7 @@ use pilo_runtime::{
     handle::{HostSettingFuture, HostShell},
     host_paths::HostPaths,
     storage, tasks,
-    web_assets::{WebAsset, WebAssets},
+    web_assets::{WebAsset, WebAssets, path_has_content_hash},
 };
 use serde_json::json;
 use tokio::{io::AsyncReadExt, runtime::Runtime as Executor};
@@ -469,7 +469,7 @@ impl ShellWebAssets {
         {
             return None;
         }
-        let cacheable = path.starts_with("assets/");
+        let cacheable = path.starts_with("assets/") || path_has_content_hash(path);
         if cacheable {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(cached) = cache.get(path) {
@@ -482,7 +482,7 @@ impl ShellWebAssets {
             None
         } else {
             Some(WebAsset {
-                bytes: std::fs::read(file).ok()?,
+                bytes: bytes::Bytes::from(std::fs::read(file).ok()?),
                 mime_type: mime_guess::from_path(mime_path)
                     .first_or_octet_stream()
                     .to_string(),
@@ -648,6 +648,40 @@ mod tests {
         });
     }
 
+    #[test]
+    fn web_assets_caches_fingerprinted_root_files() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("webui");
+        std::fs::create_dir(&root).unwrap();
+        let hashed = root.join("nsh.0123456789abcdef.wasm");
+        std::fs::write(&hashed, b"cached wasm").unwrap();
+        let plain = root.join("nsh.wasm");
+        std::fs::write(&plain, b"plain wasm").unwrap();
+        let assets = ShellWebAssets::new(root);
+
+        assert_eq!(
+            assets
+                .get("nsh.0123456789abcdef.wasm")
+                .unwrap()
+                .bytes
+                .as_ref(),
+            b"cached wasm"
+        );
+        std::fs::remove_file(&hashed).unwrap();
+        assert_eq!(
+            assets
+                .get("nsh.0123456789abcdef.wasm")
+                .unwrap()
+                .bytes
+                .as_ref(),
+            b"cached wasm"
+        );
+
+        assert!(assets.get("nsh.wasm").is_some());
+        std::fs::remove_file(&plain).unwrap();
+        assert!(assets.get("nsh.wasm").is_none());
+    }
+
     // Windows creates symlinks only with Developer Mode or admin rights.
     #[cfg(unix)]
     #[test]
@@ -662,7 +696,7 @@ mod tests {
         let assets = ShellWebAssets::new(root);
         let index = assets.get("index.html").unwrap();
         assert_eq!(index.mime_type, "text/html");
-        assert_eq!(index.bytes, b"<p>Pilo</p>");
+        assert_eq!(index.bytes.as_ref(), b"<p>Pilo</p>");
         for path in ["", "../outside", "/index.html", "missing", "link"] {
             assert!(assets.get(path).is_none(), "{path}");
         }
