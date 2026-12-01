@@ -19,6 +19,7 @@ import {
 
 import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 import { ConversationColumnLayout } from "../chat/conversation-column";
+import { hostPerspective } from "../hosts/host-perspective";
 import type { AppStore } from "../state/app-store";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
@@ -41,6 +42,15 @@ function projectLabel(project: Project) {
 	return isDefaultWorkspace(project)
 		? t("sidebar.defaultWorkspace")
 		: project.name;
+}
+
+function projectConnectionLabel({ connection }: Project) {
+	const { remoteName } = hostPerspective();
+	return remoteName &&
+		connection.kind.type === "local" &&
+		connection.name === "Local"
+		? remoteName
+		: connectionLabel(connection, remoteName);
 }
 
 /**
@@ -150,7 +160,7 @@ export function LandingProjectPicker(props: {
 	const accessibilityLabel = () => {
 		const project = props.project();
 		return project
-			? `${t("app.selectProject")}: ${projectLabel(project)} · ${connectionLabel(project.connection)}`
+			? `${t("app.selectProject")}: ${projectLabel(project)} · ${projectConnectionLabel(project)}`
 			: t("app.selectProject");
 	};
 	const open = signal(false);
@@ -201,7 +211,7 @@ export function LandingProjectPicker(props: {
 										touch && "text-(length:--pilo-ui-text-xs) leading-snug",
 									)}
 								>
-									{connectionLabel(project.connection)}
+									{projectConnectionLabel(project)}
 								</Text>
 							</>
 						) : null}
@@ -263,7 +273,7 @@ export function LandingProjectPicker(props: {
 						{props.projects().map((candidate) => {
 							const selected = () => props.project()?.id === candidate.id;
 							const label = projectLabel(candidate);
-							const connection = connectionLabel(candidate.connection);
+							const connection = projectConnectionLabel(candidate);
 							return (
 								<BaseMenuItem
 									testID={`landing-project:${candidate.id}`}
@@ -345,7 +355,7 @@ export function LandingProjectPicker(props: {
 							{projectLabel(candidate)}
 						</Text>
 						<Text class="min-w-0 max-w-[50%] shrink truncate font-sans text-xs text-muted-foreground">
-							{connectionLabel(candidate.connection)}
+							{projectConnectionLabel(candidate)}
 						</Text>
 					</MenuItem>
 				))}

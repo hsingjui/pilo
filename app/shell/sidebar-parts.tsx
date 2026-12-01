@@ -71,11 +71,51 @@ export const sidebarForeground = () =>
 export const sidebarFocusRing = () =>
 	focusRingStyle(token("sidebar-ring"), undefined, undefined, { width: 2 });
 
+export const SIDEBAR_PROJECT_LABEL = "truncate font-sans font-semibold";
+
+/** The same project row appearance for the shown Host and background Hosts. */
+export function createSidebarProjectRowAppearance(
+	state: {
+		selected?: Accessor<boolean>;
+		refreshing?: Accessor<boolean>;
+		menuOpen?: Accessor<boolean>;
+	} = {},
+) {
+	const hover = createHover();
+	const foreground = () => {
+		if (state.selected?.()) return token("pilo-project-selected-foreground");
+		if (state.refreshing?.()) return token("sidebar-foreground-muted");
+		return hover.hovered() || state.menuOpen?.()
+			? token("sidebar-hover-foreground")
+			: sidebarForeground();
+	};
+	const rowStateClass = () => {
+		if (state.selected?.())
+			return "border-(--pilo-sidebar-selected-border) bg-(--pilo-sidebar-selected-background)";
+		return state.menuOpen?.() ? "bg-sidebar-hover" : "hover:bg-sidebar-hover";
+	};
+	return {
+		hover: hover.props,
+		foreground,
+		rowClass: () =>
+			classNames(
+				"group relative w-full min-w-0 flex-row items-center gap-1.5 rounded-md border border-transparent px-2 py-0.5",
+				rowStateClass(),
+			),
+		rowStyle: () => ({
+			...tactileTransition("background-color, border-color"),
+			minHeight: sidebarRowHeight("pilo-sidebar-project-height"),
+		}),
+		labelStyle: () => ({ ...sidebarText("xs"), color: foreground() }),
+	};
+}
+
 /** A connection or recent view header and its actions. */
 export function SidebarSectionHeader(props: {
 	testID: string;
 	icon: IconName;
 	title: Accessor<string>;
+	prefix?: Accessor<string>;
 	collapsed: Accessor<boolean>;
 	label: Accessor<string>;
 	disabled?: boolean;
@@ -111,16 +151,28 @@ export function SidebarSectionHeader(props: {
 					testID={props.testID}
 					class="min-h-[26px] min-w-0 flex-1 flex-row items-center gap-2 rounded-md border border-transparent px-2"
 					focusVisibleStyle={sidebarFocusRing()}
-					accessibilityLabel={props.label()}
+					accessibilityLabel={
+						props.prefix
+							? `${props.label()} · ${props.prefix()} / ${props.title()}`
+							: props.label()
+					}
 					disabled={props.disabled}
 					onPress={props.onPress}
 				>
 					<Icon name={props.icon} size={14} class="shrink-0 opacity-80" />
+					{props.prefix ? (
+						<Text
+							class="min-w-0 max-w-[45%] shrink truncate font-sans text-sidebar-foreground-muted"
+							style={sidebarText("xs")}
+						>
+							{props.prefix}
+						</Text>
+					) : null}
 					<Text
 						class="min-w-0 shrink truncate font-sans font-medium"
 						style={{ ...sidebarText("sm"), color: foreground() }}
 					>
-						{props.title}
+						{() => (props.prefix ? `/ ${props.title()}` : props.title())}
 					</Text>
 					{chevron(props.collapsed)}
 				</Button>

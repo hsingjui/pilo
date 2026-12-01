@@ -40,14 +40,13 @@ import { Spinner } from "../ui/spinner";
 import { tooltipStyle } from "../ui/tooltip";
 import { connectionLabel } from "./connection-label";
 import { t } from "./i18n";
-import { createHover } from "../ui/hover";
 import {
+	createSidebarProjectRowAppearance,
 	HOVER_ACTION,
+	SIDEBAR_PROJECT_LABEL,
 	SidebarAction,
 	sidebarFocusRing,
-	sidebarForeground,
 	sidebarProjectName,
-	sidebarRowHeight,
 	sidebarText,
 } from "./sidebar-parts";
 import {
@@ -104,7 +103,11 @@ export function ProjectSection(props: {
 	);
 	const menuOpen = signal(false);
 	const confirmingRemove = signal(false);
-	const hover = createHover();
+	const appearance = createSidebarProjectRowAppearance({
+		selected,
+		refreshing,
+		menuOpen,
+	});
 	const row = signal<ViewRef | null>(null);
 	const detailsOpen = signal(false);
 	let detailsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -118,13 +121,6 @@ export function ProjectSection(props: {
 		cancelDetailsTimer();
 		// Give the pointer time to cross the gap between the row and the panel.
 		if (detailsOpen()) detailsTimer = setTimeout(closeDetails, 200);
-	};
-	const foreground = () => {
-		if (selected()) return token("pilo-project-selected-foreground");
-		if (refreshing()) return token("sidebar-foreground-muted");
-		return hover.hovered() || menuOpen()
-			? token("sidebar-hover-foreground")
-			: sidebarForeground();
 	};
 	// A project that starts expanded has not read its sessions yet.
 	effect(() => {
@@ -140,21 +136,6 @@ export function ProjectSection(props: {
 		// Expanding a project reads its sessions again, as in the WebUI.
 		if (expand) void store.loadSessions(id());
 	};
-	const rowClass = () => {
-		const classes = [
-			"group relative w-full min-w-0 flex-row items-center gap-1.5 rounded-md border border-transparent px-2 py-0.5",
-		];
-		if (selected()) {
-			classes.push(
-				"border-(--pilo-sidebar-selected-border) bg-(--pilo-sidebar-selected-background)",
-			);
-		} else if (refreshing()) {
-			classes.push("hover:bg-transparent");
-		} else {
-			classes.push(menuOpen() ? "bg-sidebar-hover" : "hover:bg-sidebar-hover");
-		}
-		return classes.join(" ");
-	};
 	const hoverAction = () => (menuOpen() ? "opacity-100" : HOVER_ACTION);
 	return (
 		<View
@@ -167,12 +148,12 @@ export function ProjectSection(props: {
 			}}
 			onLayout={({ bounds }) => sort.recordRow(id(), bounds)}
 		>
-			<Foreground.Provider value={foreground}>
+			<Foreground.Provider value={appearance.foreground}>
 				<View ref={row.set} testID={`${section()}:row`}>
 					<Button
 						testID={`${section()}:select`}
 						onMouseEnter={() => {
-							hover.props.onMouseEnter();
+							appearance.hover.onMouseEnter();
 							cancelDetailsTimer();
 							if (!detailsOpen() && !menuOpen() && sort.draggedId() === null) {
 								detailsTimer = setTimeout(
@@ -182,14 +163,11 @@ export function ProjectSection(props: {
 							}
 						}}
 						onMouseLeave={() => {
-							hover.props.onMouseLeave();
+							appearance.hover.onMouseLeave();
 							scheduleCloseDetails();
 						}}
-						class={rowClass()}
-						style={{
-							...tactileTransition("background-color, border-color"),
-							minHeight: sidebarRowHeight("pilo-sidebar-project-height"),
-						}}
+						class={appearance.rowClass()}
+						style={appearance.rowStyle()}
 						focusVisibleStyle={sidebarFocusRing()}
 						selected={selected()}
 						accessibilityLabel={
@@ -254,8 +232,8 @@ export function ProjectSection(props: {
 							onResponderTerminate={sort.cancel}
 						>
 							<Text
-								class="truncate font-sans font-semibold"
-								style={{ ...sidebarText("xs"), color: foreground() }}
+								class={SIDEBAR_PROJECT_LABEL}
+								style={appearance.labelStyle()}
 							>
 								{name}
 							</Text>

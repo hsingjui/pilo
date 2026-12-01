@@ -1,9 +1,8 @@
 import {
 	type Accessor,
-	batch,
 	computed,
+	type JSX,
 	List,
-	reduceMotion,
 	Scroll,
 	type ScrollRef,
 	signal,
@@ -13,7 +12,7 @@ import {
 	View,
 	type ViewRef,
 } from "nsh";
-import { Collapsible } from "nsh/base";
+import { Button, Collapsible } from "nsh/base";
 
 import { userErrorMessage } from "@shared/app-error";
 import { sortSidebarSessionsByRecency } from "@shared/sidebar/session-list";
@@ -22,7 +21,9 @@ import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 import type { AppStore } from "../state/app-store";
 import { chatPx } from "../chat/layout";
 import { HostList } from "../hosts/host-list";
-import type { HostRegistry } from "../hosts/host-registry";
+import type { HostEntry, HostRegistry } from "../hosts/host-registry";
+import type { HostSession } from "../hosts/host-session";
+import { Foreground } from "../ui/foreground";
 import { Icon } from "../ui/icon";
 import { Menu } from "../ui/menu";
 import { MenuItem } from "../ui/menu-item";
@@ -35,8 +36,11 @@ import { type ArchiveView, useArchivedSessions } from "./archived-sessions";
 import { connectionLabel } from "./connection-label";
 import { t } from "./i18n";
 import {
+	createSidebarProjectRowAppearance,
 	MiniSwitch,
+	SIDEBAR_PROJECT_LABEL,
 	SidebarAction,
+	sidebarFocusRing,
 	sidebarProjectName,
 	sidebarRowHeight,
 	SidebarSectionHeader,
@@ -82,7 +86,7 @@ export interface SidebarProps {
 	onRemoveConnection?: (connection: Connection) => void;
 	/** `false` hides removing projects (a Host paired without workspace access). */
 	canRemoveProjects?: boolean;
-	/** Paired desktop Hosts, shown as ordinary connection sections. */
+	/** Paired desktop Hosts, with their own connection groups. */
 	hosts?: HostRegistry;
 }
 
@@ -108,31 +112,19 @@ export function Sidebar(props: SidebarProps) {
  */
 function SidebarContents(props: SidebarProps) {
 	const { hosts } = props;
-	// A Host switch remounts the sidebar. The reveal needs a closed layout first.
-	const awaitingHostLayout = signal(
-		untracked(() => hosts?.revealedHostId() != null && !reduceMotion()),
+	const entries = computed(
+		() => hosts?.entries().filter((host) => host.shownInHome) ?? [],
 	);
 	// The groups change only with the projects, not with every state change.
 	const projects = computed(() => props.store.state().projects);
 	const groups = computed(() =>
 		sidebarGroups(projects(), props.settings.settings().projectOrder),
 	);
-	const hostGroups = computed(() =>
-		groups().filter((group) => isLocal(group.connection)),
-	);
-	const otherGroups = computed(() =>
-		hosts ? groups().filter((group) => !isLocal(group.connection)) : groups(),
-	);
 	const view = computed(() => props.settings.settings().view);
 	const viewedProjectId = computed(() => props.viewedProject()?.id ?? null);
 	// Only a change of view resets scroll; session rows update by path.
 	return (
-		<View
-			class="mt-2 min-h-0 min-w-0 flex-1"
-			onLayout={
-				awaitingHostLayout() ? () => awaitingHostLayout.set(false) : undefined
-			}
-		>
+		<View class="mt-2 min-h-0 min-w-0 flex-1">
 			{() => {
 				if (props.archiveView()) {
 					return (
@@ -185,32 +177,27 @@ function SidebarContents(props: SidebarProps) {
 							{hosts ? (
 								<HostList
 									registry={hosts}
+									entries={entries}
 									sectionClass={SECTION}
-									revealProjects={!recent}
-									renderActive={(hostId) =>
-										recent ? null : (
-											<Each
-												of={hostGroups()}
-												key={(group) => group.connection.id}
-											>
-												{(group) => (
-													<ConnectionSection
+									renderProjects={
+										recent
+											? undefined
+											: (host, fallback) => (
+													<HostConnectionGroups
 														{...props}
-														group={group}
+														hosts={hosts}
+														host={host}
 														viewport={viewport}
-														hostId={hostId}
-														awaitingHostLayout={awaitingHostLayout}
+														fallback={fallback}
 													/>
-												)}
-											</Each>
-										)
+												)
 									}
 								/>
 							) : null}
 							{recent ? (
 								<RecentSection {...props} projects={projects} />
-							) : (
-								<Each of={otherGroups()} key={(group) => group.connection.id}>
+							) : !hosts ? (
+								<Each of={groups()} key={(group) => group.connection.id}>
 									{(group) => (
 										<ConnectionSection
 											{...props}
@@ -219,7 +206,7 @@ function SidebarContents(props: SidebarProps) {
 										/>
 									)}
 								</Each>
-							)}
+							) : null}
 						</View>
 					</Scroll>
 				);
@@ -498,30 +485,250 @@ function NoSessions(props: { testID: string }) {
 	);
 }
 
+function visibleGroupProjects(
+	group: SidebarGroup,
+	defaultWorkspaceShown: Record<string, boolean>,
+) {
+	return defaultWorkspaceShown[group.connection.id] === true
+		? group.projects
+		: group.projects.filter((project) => !isDefaultWorkspace(project));
+}
+
+/** Render each Host and its SSH/WSL connections as separate top-level sections. */
+function HostConnectionGroups(
+	props: SidebarProps & {
+		hosts: HostRegistry;
+		host: Accessor<HostEntry>;
+		viewport: SidebarProjectViewport;
+		fallback: Accessor<JSX.Element>;
+	},
+) {
+	const owner = computed(() => {
+		const { session, status } = props.host();
+		return status === "connected" || session?.store === props.store
+			? session
+			: null;
+	});
+	const projects = computed(() => owner()?.store.state().projects ?? []);
+	const groups = computed(() =>
+		sidebarGroups(projects(), owner()?.sidebarSettings.settings().projectOrder),
+	);
+	const hasPrimaryGroup = computed(() =>
+		groups().some(({ connection }) => isLocal(connection)),
+	);
+	return () => {
+		const session = owner();
+		if (!session) return props.fallback();
+		const active = session.store === props.store;
+		const remote = session.kind === "remote";
+		const hostName = () => props.host().name;
+		const renderGroup = (group: Accessor<SidebarGroup>) => {
+			const primary = isLocal(group().connection);
+			const name =
+				primary && remote
+					? hostName
+					: () => connectionLabel(group().connection, null);
+			const prefix = !primary && remote ? hostName : undefined;
+			const defaultCollapsed = primary && remote;
+			return active ? (
+				<ConnectionSection
+					{...props}
+					group={group}
+					name={name}
+					prefix={prefix}
+					defaultCollapsed={defaultCollapsed}
+				/>
+			) : (
+				<BackgroundConnectionSection
+					hosts={props.hosts}
+					owner={session}
+					group={group}
+					name={name}
+					prefix={prefix}
+					primary={primary}
+					defaultCollapsed={defaultCollapsed}
+				/>
+			);
+		};
+		return (
+			<>
+				{hasPrimaryGroup() ? null : props.fallback()}
+				<Each of={groups()} key={(group) => group.connection.id}>
+					{(group) => renderGroup(group)}
+				</Each>
+			</>
+		);
+	};
+}
+
+/** Show background projects without sending their actions to the shown Host. */
+function BackgroundConnectionSection(props: {
+	hosts: HostRegistry;
+	owner: HostSession;
+	group: Accessor<SidebarGroup>;
+	name: Accessor<string>;
+	prefix?: Accessor<string>;
+	primary: boolean;
+	defaultCollapsed: boolean;
+}) {
+	const { hosts, owner, name, primary } = props;
+	const settings = owner.sidebarSettings;
+	const toasts = AppToaster();
+	const connection = () => props.group().connection;
+	const section = () => connectionSection(connection().id);
+	const testID = () =>
+		primary
+			? `env:host:${owner.hostId}`
+			: `env:host:${owner.hostId}:${connection().id}`;
+	const collapsed = () =>
+		settings.settings().collapsedSections[section()] ?? props.defaultCollapsed;
+	const projects = computed(() =>
+		visibleGroupProjects(
+			props.group(),
+			owner.store.state().preferences?.values.defaultWorkspaceVisibility ?? {},
+		),
+	);
+	const canRevealDefaultWorkspace = computed(
+		() =>
+			projects().length === 0 &&
+			props.group().projects.some(isDefaultWorkspace),
+	);
+	const saving = signal(false);
+	const revealDefaultWorkspace = async () => {
+		if (saving()) return;
+		saving.set(true);
+		try {
+			await owner.client.savePreferences({
+				defaultWorkspaceVisibility: { [connection().id]: true },
+			});
+		} catch (error) {
+			showToast(toasts, {
+				variant: "error",
+				title: t("settings.preferencesSaveFailed"),
+				description: userErrorMessage(error),
+			});
+		} finally {
+			saving.set(false);
+		}
+	};
+	return (
+		<View testID={testID()} class={SECTION}>
+			<SidebarSectionHeader
+				testID={`${testID()}:toggle`}
+				icon="Monitor"
+				title={name}
+				prefix={props.prefix}
+				collapsed={collapsed}
+				disabled={!settings.loaded()}
+				label={() => {
+					const action = t(
+						collapsed()
+							? "sidebar.expandEnvironment"
+							: "sidebar.collapseEnvironment",
+					);
+					return props.prefix ? action : `${action} · ${name()}`;
+				}}
+				onPress={() =>
+					void settings.setSectionCollapsed(section(), !collapsed())
+				}
+			/>
+			<Collapsible
+				open={!collapsed()}
+				{...collapsibleRevealProps()}
+				content={
+					<View
+						class="w-full min-w-0 gap-(--pilo-sidebar-row-gap)"
+						style={{
+							paddingTop:
+								projects().length || canRevealDefaultWorkspace()
+									? token("pilo-sidebar-row-gap")
+									: 0,
+						}}
+					>
+						{() =>
+							canRevealDefaultWorkspace() ? (
+								<Button
+									testID={`${testID()}:show-default-workspace`}
+									class="self-start rounded-md px-2 py-1.5 hover:bg-sidebar-hover"
+									focusVisibleStyle={sidebarFocusRing()}
+									accessibilityLabel={t("sidebar.showDefaultWorkspace")}
+									disabled={saving()}
+									onPress={() => void revealDefaultWorkspace()}
+								>
+									<Text
+										class="font-sans text-sidebar-foreground"
+										style={sidebarText("xs")}
+									>
+										{() => t("sidebar.showDefaultWorkspace")}
+									</Text>
+								</Button>
+							) : null
+						}
+						<Each of={projects()} key={(project) => project.id}>
+							{(project) => {
+								const appearance = createSidebarProjectRowAppearance();
+								const name = () => sidebarProjectName(project());
+								return (
+									<Foreground.Provider value={appearance.foreground}>
+										<Button
+											{...appearance.hover}
+											testID={`${testID()}:${projectSection(project().id)}:select`}
+											class={appearance.rowClass()}
+											style={appearance.rowStyle()}
+											focusVisibleStyle={sidebarFocusRing()}
+											accessibilityLabel={name()}
+											onPress={() => {
+												if (settings.settings().view !== "projects")
+													void settings.setView("projects");
+												hosts.activate(owner.hostId, {
+													projectId: project().id,
+												});
+											}}
+										>
+											<View class="-mx-1 size-6 shrink-0 items-center justify-center">
+												<Icon name="Folder" size={14} class="opacity-80" />
+											</View>
+											<View class="min-w-0 flex-1 self-stretch justify-center">
+												<Text
+													class={SIDEBAR_PROJECT_LABEL}
+													style={appearance.labelStyle()}
+												>
+													{name}
+												</Text>
+											</View>
+										</Button>
+									</Foreground.Provider>
+								);
+							}}
+						</Each>
+					</View>
+				}
+			/>
+		</View>
+	);
+}
+
 function ConnectionSection(
 	props: SidebarProps & {
 		group: Accessor<SidebarGroup>;
 		viewport: SidebarProjectViewport;
-		hostId?: string;
-		awaitingHostLayout?: Accessor<boolean>;
+		name?: Accessor<string>;
+		prefix?: Accessor<string>;
+		defaultCollapsed?: boolean;
 	},
 ) {
 	const connection = () => props.group().connection;
-	const { hosts, hostId, settings } = props;
+	const { settings } = props;
 	const toasts = AppToaster();
-	const name = () =>
-		(hostId && hosts?.displayName(hostId)) || connectionLabel(connection());
+	const name = props.name ?? (() => connectionLabel(connection()));
 	const section = () => connectionSection(connection().id);
 	const collapsed = () =>
-		hostId && hosts?.revealedHostId() === hostId
-			? (props.awaitingHostLayout?.() ?? false)
-			: (settings.settings().collapsedSections[section()] ?? false);
-	const projects = computed(() => {
-		const group = props.group();
-		return props.defaultWorkspaceShown()[group.connection.id] === true
-			? group.projects
-			: group.projects.filter((project) => !isDefaultWorkspace(project));
-	});
+		settings.settings().collapsedSections[section()] ??
+		props.defaultCollapsed ??
+		false;
+	const projects = computed(() =>
+		visibleGroupProjects(props.group(), props.defaultWorkspaceShown()),
+	);
 	const projectIds = computed(() => projects().map((project) => project.id));
 	const sort = createSidebarProjectSort(
 		projectIds,
@@ -564,6 +771,7 @@ function ConnectionSection(
 				testID={`${section()}:toggle`}
 				icon="Monitor"
 				title={name}
+				prefix={props.prefix}
 				collapsed={collapsed}
 				label={() =>
 					collapsed()
@@ -571,10 +779,7 @@ function ConnectionSection(
 						: t("sidebar.collapseEnvironment")
 				}
 				onPress={() =>
-					batch(() => {
-						void props.settings.setSectionCollapsed(section(), !collapsed());
-						if (hostId) hosts?.clearSidebarReveal(hostId);
-					})
+					void settings.setSectionCollapsed(section(), !collapsed())
 				}
 			>
 				{props.onAddProject ? (

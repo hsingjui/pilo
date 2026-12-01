@@ -187,10 +187,9 @@ export class HostRegistry {
 	);
 	private readonly tick = signal(0);
 	private readonly active = signal(LOCAL_HOST_ID);
-	private readonly revealed = signal<string | null>(null);
 	private readonly activation = signal<{
 		hostId: string;
-		revealProjects: boolean;
+		projectId?: string;
 	} | null>(null);
 	private readonly connecting = new Map<string, Promise<void>>();
 	private readonly retryTimers = new Map<
@@ -209,12 +208,6 @@ export class HostRegistry {
 	readonly activeHostId: Accessor<string> = () => this.active();
 	readonly openingHostId: Accessor<string | null> = () =>
 		this.activation()?.hostId ?? null;
-	/** A sidebar click opens the group without overwriting its saved fold state. */
-	readonly revealedHostId: Accessor<string | null> = () => this.revealed();
-
-	clearSidebarReveal(hostId: string) {
-		if (this.revealed() === hostId) this.revealed.set(null);
-	}
 
 	constructor(private readonly options: HostRegistryOptions) {
 		this.local = options.local;
@@ -844,7 +837,7 @@ export class HostRegistry {
 		connection.stop();
 		connection.session.dispose();
 		this.setRateLimited(hostId, false);
-		if (this.active() === hostId) this.showHost(LOCAL_HOST_ID, false);
+		if (this.active() === hostId) this.showHost(this.local);
 	}
 
 	/** Disconnects this window from the Host, keeping its token for later. */
@@ -1042,34 +1035,49 @@ export class HostRegistry {
 	}
 
 	/** Keeps the current workspace visible until the requested Host has loaded. */
-	activate(hostId: string, { revealProjects = false } = {}) {
-		if (this.closed || this.openingHostId() === hostId) return;
-		if (hostId === this.active()) {
+	activate(hostId: string, { projectId }: { projectId?: string } = {}) {
+		const opening = this.activation();
+		if (
+			this.closed ||
+			(opening?.hostId === hostId && opening.projectId === projectId)
+		)
+			return;
+		if (hostId === this.active() || hostId === LOCAL_HOST_ID) {
 			this.activation.set(null);
+			if (projectId !== undefined || hostId !== this.active()) {
+				this.showHost(
+					hostId === LOCAL_HOST_ID ? this.local : this.activeSession(),
+					projectId,
+				);
+			}
 			return;
 		}
-		if (hostId === LOCAL_HOST_ID) {
-			this.activation.set(null);
-			this.showHost(hostId, revealProjects);
-			return;
-		}
-		const request = { hostId, revealProjects };
+		const request = { hostId, projectId };
 		this.activation.set(request);
 		void this.activateRemote(request);
 	}
 
-	private showHost(hostId: string, revealProjects: boolean) {
+	private showHost(session: HostSession, projectId?: string) {
+		if (
+			projectId !== undefined &&
+			!session.store.state().projects.some(({ id }) => id === projectId)
+		)
+			return;
 		batch(() => {
-			this.revealed.set(revealProjects ? hostId : null);
-			this.active.set(hostId);
+			if (projectId !== undefined) {
+				session.terminals.select(null);
+				session.workspace.selectChat(projectId);
+				session.store.selectProject(projectId);
+			}
+			this.active.set(session.hostId);
 		});
 	}
 
 	private async activateRemote(request: {
 		hostId: string;
-		revealProjects: boolean;
+		projectId?: string;
 	}) {
-		const { hostId, revealProjects } = request;
+		const { hostId, projectId } = request;
 		try {
 			const existing = this.connections().get(hostId);
 			if (!existing) await this.connect(hostId);
@@ -1086,7 +1094,7 @@ export class HostRegistry {
 				this.connections().get(hostId) === connection &&
 				store.state().status.type === "ready"
 			)
-				this.showHost(hostId, revealProjects);
+				this.showHost(connection.session, projectId);
 		} catch (error) {
 			console.warn(`Failed to open the workspace of Host ${hostId}`, error);
 		} finally {
