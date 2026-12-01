@@ -171,6 +171,8 @@ export class ChatTranscriptStore {
 	private readonly visibleTemporary = signal<ChatTranscriptStore | null>(null);
 	// Keep the original conversation for late events up to the idle proof.
 	private readonly idleThrough = signal<number | null>(null);
+	// This lifecycle notice follows its own cut, even when chat replay is unavailable.
+	private readonly abortUnconfirmed = signal(false);
 	// Temporary readers are created inside the navigation effect. Read their
 	// signals from the owning store's memo, not a memo disposed on navigation.
 	private displayed(): ChatTranscriptState {
@@ -285,8 +287,6 @@ export class ChatTranscriptStore {
 				"sessionKey" | "generation" | "eventSequence"
 		  >
 		| undefined;
-	// This lifecycle notice follows its own cut, even when chat replay is unavailable.
-	private readonly abortUnconfirmed = signal(false);
 	private abortStatusCut:
 		| Pick<ChatTranscriptSnapshot, "generation" | "eventSequence">
 		| undefined;
