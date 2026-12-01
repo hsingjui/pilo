@@ -1,6 +1,6 @@
 #[derive(Clone)]
 pub struct WebAsset {
-    pub bytes: Vec<u8>,
+    pub bytes: bytes::Bytes,
     pub mime_type: String,
 }
 
@@ -11,4 +11,13 @@ pub trait WebAssets: Send + Sync {
     fn get_precompressed(&self, _path: &str, _extension: &str) -> Option<WebAsset> {
         None
     }
+}
+
+/// Matches nsh's fingerprinted filenames (`app.50797f7b13.js`, `browser.b998e17dc5`, `192.1b09b59f5c.png`).
+pub fn path_has_content_hash(path: &str) -> bool {
+    path.split('/').any(|segment| {
+        segment
+            .split('.')
+            .any(|part| part.len() >= 8 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    })
 }

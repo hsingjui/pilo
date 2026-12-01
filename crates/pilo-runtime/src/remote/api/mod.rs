@@ -23,7 +23,7 @@ use crate::{
     Runtime,
     connection_diagnostics::request_failure_reason,
     host_api::{self, GATEWAY_TIMEOUT, HostApiError, MAX_JSON_REQUEST_BYTES, Principal},
-    web_assets::{WebAsset, WebAssets},
+    web_assets::{WebAsset, WebAssets, path_has_content_hash},
 };
 use pilo_domain::{RemoteAccessAddress, RemoteDevice};
 
@@ -253,13 +253,6 @@ fn allows_spa_fallback(path: &str) -> bool {
         .is_some_and(|segment| segment.contains('.'))
 }
 
-fn has_content_hash_segment(segment: &str) -> bool {
-    // Matches nsh's fingerprinted filenames (`app.50797f7b13.js`, `browser.b998e17dc5`, `192.1b09b59f5c.png`).
-    segment
-        .split('.')
-        .any(|part| part.len() >= 8 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
 fn asset_cache_control(path: &str) -> &'static str {
     if path == "index.html" || path == "manifest.webmanifest" {
         return "no-cache";
@@ -268,7 +261,7 @@ fn asset_cache_control(path: &str) -> &'static str {
         || path.starts_with("facades/")
         || path.starts_with("icons/")
         || path.starts_with("browser.")
-        || path.split('/').any(has_content_hash_segment)
+        || path_has_content_hash(path)
     {
         return "public, max-age=31536000, immutable";
     }
@@ -281,7 +274,7 @@ async fn asset(state: RemoteHttpState, uri: Uri, method: Method, headers: Header
 
 fn accepts_sidecars(path: &str) -> bool {
     path == "index.html"
-        || (path.split('/').any(has_content_hash_segment)
+        || (path_has_content_hash(path)
             && matches!(
                 path.rsplit_once('.'),
                 Some((_, "wasm" | "js" | "css" | "bin"))
@@ -552,27 +545,27 @@ mod tests {
         fn get(&self, path: &str) -> Option<crate::web_assets::WebAsset> {
             match path {
                 "index.html" => Some(crate::web_assets::WebAsset {
-                    bytes: b"<html>nsh webui</html>".to_vec(),
+                    bytes: bytes::Bytes::from_static(b"<html>nsh webui</html>"),
                     mime_type: "text/html".into(),
                 }),
                 "manifest.webmanifest" => Some(crate::web_assets::WebAsset {
-                    bytes: b"{}".to_vec(),
+                    bytes: bytes::Bytes::from_static(b"{}"),
                     mime_type: "application/manifest+json".into(),
                 }),
                 "app.50797f7b13.js" => Some(crate::web_assets::WebAsset {
-                    bytes: b"console.log('nsh');".to_vec(),
+                    bytes: bytes::Bytes::from_static(b"console.log('nsh');"),
                     mime_type: "application/javascript".into(),
                 }),
                 "nsh.04f05f7ecb.wasm" => Some(crate::web_assets::WebAsset {
-                    bytes: b"wasm".to_vec(),
+                    bytes: bytes::Bytes::from_static(b"wasm"),
                     mime_type: "application/wasm".into(),
                 }),
                 "browser.b998e17dc5/runtime.js" => Some(crate::web_assets::WebAsset {
-                    bytes: b"export {};".to_vec(),
+                    bytes: bytes::Bytes::from_static(b"export {};"),
                     mime_type: "application/javascript".into(),
                 }),
                 "icons/192.1b09b59f5c.png" => Some(crate::web_assets::WebAsset {
-                    bytes: b"png".to_vec(),
+                    bytes: bytes::Bytes::from_static(b"png"),
                     mime_type: "image/png".into(),
                 }),
                 _ => None,
@@ -587,7 +580,7 @@ mod tests {
             };
             match extension {
                 "br" | "gz" => Some(WebAsset {
-                    bytes: extension.as_bytes().to_vec(),
+                    bytes: bytes::Bytes::copy_from_slice(extension.as_bytes()),
                     mime_type: mime_type.into(),
                 }),
                 _ => None,

@@ -392,12 +392,12 @@ export class HostClient implements PiloClient {
 		});
 	}
 
-	loadHistory(
+	async loadHistory(
 		projectId: string,
 		sessionPath: string,
 		options?: PiloClientHistoryOptions,
 	): Promise<SessionHistoryResult> {
-		return this.call("session.history", {
+		const params = {
 			projectId,
 			sessionPath,
 			expectedFileSize: options?.fingerprint?.fileSize,
@@ -405,7 +405,14 @@ export class HostClient implements PiloClient {
 			startMessage: options?.startMessage,
 			messageLimit: options?.messageLimit,
 			includeMessageIndex: options?.includeMessageIndex,
-		});
+		};
+		const encoded =
+			await this.transport.callEncodedJson?.<SessionHistoryResult>(
+				"session.history",
+				params,
+			);
+		if (encoded !== undefined) return encoded;
+		return this.call("session.history", params);
 	}
 
 	readHistoryImage(
