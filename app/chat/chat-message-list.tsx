@@ -15,8 +15,10 @@ import { t } from "../shell/i18n";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
 import { workDurationText } from "./chat-activity-labels";
 import { ChatAgentActivityIndicator } from "./chat-agent-activity";
-import { ChatHistorySkeleton } from "./chat-history-skeleton";
+import { defaultChatWorkPreferences } from "./chat-assistant-message";
+import { ChatCompactWorkHeader } from "./chat-compact-activity";
 import { ChatExpansion } from "./chat-expansion";
+import { ChatHistorySkeleton } from "./chat-history-skeleton";
 import { chatListView } from "./chat-list-view";
 import { ChatLoadFailure } from "./chat-load-failure";
 import { ChatMessages, type ChatScrollPosition } from "./chat-messages";
@@ -112,14 +114,60 @@ export function ChatMessageList(props: ChatMessageListProps) {
 		() => transcript().conversation?.messages ?? noMessages,
 	);
 	const waitingForReply = computed(() => transcript().waitingForReply === true);
+	const preferences = computed(
+		() => props.preferences?.() ?? defaultChatWorkPreferences,
+	);
+	const compactOutput = computed(() => preferences().compactOutput === true);
 	const waitingClockStartedAtMs = computed(() => {
-		if (props.preferences?.()?.showWorkDuration === false) return undefined;
+		if (preferences().showWorkDuration === false) return undefined;
 		const state = transcript();
 		return (
 			state.conversation?.active?.workClockStartedAtMs ??
 			state.waitingClockStartedAtMs
 		);
 	});
+	const renderWaitingReply = () => {
+		if (!waitingForReply()) return null;
+		const status = (
+			<ChatAgentActivityIndicator
+				testID="chat-reply-streaming"
+				label={() => t("chat.waitingResponse")}
+			/>
+		);
+		if (!compactOutput()) {
+			return (
+				<ConversationColumn class="flex-row flex-wrap items-center gap-2 py-3">
+					{status}
+					<ChatWaitingDuration startedAtMs={waitingClockStartedAtMs} />
+				</ConversationColumn>
+			);
+		}
+		return (
+			<ConversationColumn class="py-3">
+				{() =>
+					waitingClockStartedAtMs() === undefined ? null : (
+						<View class="mt-0.5 mb-0.5 w-full">
+							<ChatCompactWorkHeader
+								message={() => ({
+									streaming: true,
+									workClockStartedAtMs: waitingClockStartedAtMs(),
+								})}
+								activities={() => []}
+								preferences={preferences}
+							/>
+							<View
+								testID="chat-compact-header-divider"
+								class="mt-0.5 h-px bg-border/60"
+								accessible={false}
+								accessibilityElementsHidden
+							/>
+						</View>
+					)
+				}
+				<View class="mt-1 min-h-6 justify-center">{status}</View>
+			</ConversationColumn>
+		);
+	};
 	// What the user opened and closed in each chat, kept while the app runs.
 	const expansions = new Map<string, ChatExpansion>();
 	const expansionFor = () => {
@@ -195,19 +243,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
 								forkDisabled={props.forkDisabled}
 								footer={() => (
 									<View>
-										{() =>
-											waitingForReply() ? (
-												<ConversationColumn class="flex-row flex-wrap items-center gap-2 py-3">
-													<ChatAgentActivityIndicator
-														testID="chat-reply-streaming"
-														label={() => t("chat.waitingResponse")}
-													/>
-													<ChatWaitingDuration
-														startedAtMs={waitingClockStartedAtMs}
-													/>
-												</ConversationColumn>
-											) : null
-										}
+										{renderWaitingReply}
 										{props.footer}
 									</View>
 								)}

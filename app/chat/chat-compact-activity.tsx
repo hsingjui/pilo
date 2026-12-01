@@ -435,7 +435,10 @@ export function ChatCompactActivityGroup(props: {
 
 /** The turn clock while streaming, or the work summary once finished. */
 export function ChatCompactWorkHeader(props: {
-	message: () => AssistantChatMessage;
+	message: () => Pick<
+		AssistantChatMessage,
+		"streaming" | "workClockStartedAtMs" | "workDurationMs"
+	>;
 	activities: () => readonly AssistantActivity[];
 	preferences: () => ChatWorkPreferences;
 	iconAlignment?: ReturnType<typeof createReadingIconAlignment>;
