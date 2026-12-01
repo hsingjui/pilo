@@ -65,6 +65,7 @@ export type SavedHistory = {
  */
 export type LocalTurn = {
 	clientMessageId: string;
+	firstInDraft: boolean;
 	actions: ConversationAction[];
 };
 

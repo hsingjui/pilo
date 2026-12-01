@@ -118,7 +118,8 @@ export function followOpenSession(store: AppStore, chat: ChatTranscriptStore) {
 			const held = state.chatSessions.find(
 				(entry) => entry.sessionKey === next.sessionKey,
 			);
-			const freshDraft = !next.sessionPath && !held;
+			const freshDraft =
+				!next.sessionPath && !held && !state.sentDrafts?.has(next.sessionKey);
 			const knownRunning = held?.snapshot?.state === "running";
 			const indexedEntry = next.sessionPath
 				? state.sessionIndexes[next.projectId]?.sessions.find(

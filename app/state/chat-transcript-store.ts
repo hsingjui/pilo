@@ -305,6 +305,8 @@ export class ChatTranscriptStore {
 	private fresh = false;
 	/** The prompt sent from this app that Pi has not echoed yet. */
 	private local: LocalTurn | undefined;
+	/** Unconfirmed prompts of drafts switched away from before Pi could replay them. */
+	private readonly parkedDraftTurns = new Map<string, LocalTurn>();
 	/** Retain local images and the submit clock if a snapshot rebuilds this turn. */
 	private localPromptEcho:
 		| (LocalPromptEcho & { generation: number })
@@ -359,8 +361,11 @@ export class ChatTranscriptStore {
 		this.target = target;
 		this.fresh = !!freshDraft;
 		this.external = options?.external ?? false;
+		this.local = this.parkedDraftTurns.get(target.sessionKey);
+		this.parkedDraftTurns.delete(target.sessionKey);
 		if (
 			!freshDraft &&
+			!this.local &&
 			connected &&
 			options?.knownRunning === false &&
 			target.sessionPath &&
@@ -400,10 +405,14 @@ export class ChatTranscriptStore {
 		this.current.set({
 			sessionKey: target.sessionKey,
 			status: freshDraft ? "ready" : "loading",
-			conversation: freshDraft ? createConversationState() : null,
+			conversation:
+				freshDraft || this.local
+					? this.withLocal(createConversationState())
+					: null,
 			historyPrefix: noMessages,
 			source: null,
 		});
+		this.liveTurnSignal.set(this.local !== undefined);
 		// A draft reads once Pi starts. If disconnected, `refresh()` reads
 		// once the event stream is back.
 		return connected && !freshDraft
@@ -514,11 +523,8 @@ export class ChatTranscriptStore {
 	): string | null {
 		const temporary = this.visibleTemporary();
 		if (temporary) return temporary.submitLocal(sessionKey, text, images);
-		if (
-			this.target?.sessionKey !== sessionKey ||
-			!this.current().conversation ||
-			this.local
-		) {
+		const { conversation, historyPrefix } = this.current();
+		if (this.target?.sessionKey !== sessionKey || !conversation || this.local) {
 			return null;
 		}
 		if (this.idleThrough() !== null) this.finishTemporaryRecovery();
@@ -526,6 +532,10 @@ export class ChatTranscriptStore {
 		const clientMessageId = this.context.createMessageId("user");
 		this.local = {
 			clientMessageId,
+			firstInDraft:
+				!this.target.sessionPath &&
+				conversation.messages.length === 0 &&
+				historyPrefix.length === 0,
 			actions: [
 				{
 					type: "local_user_submit",
@@ -551,15 +561,22 @@ export class ChatTranscriptStore {
 		for (const transcript of this.temporary.values()) {
 			transcript.setLocalStatus(clientMessageId, status);
 		}
-		const { local } = this;
-		if (local?.clientMessageId !== clientMessageId) return;
 		const action: ConversationAction = {
 			type: "local_assistant_status",
 			clientMessageId,
 			status,
 		};
-		local.actions.push(action);
-		this.applyLocal([action]);
+		const { local } = this;
+		if (local?.clientMessageId === clientMessageId) {
+			local.actions.push(action);
+			this.applyLocal([action]);
+			return;
+		}
+		for (const parked of this.parkedDraftTurns.values()) {
+			if (parked.clientMessageId !== clientMessageId) continue;
+			parked.actions.push(action);
+			break;
+		}
 	}
 
 	/** Takes back a local turn whose prompt did not start a turn. */
@@ -567,7 +584,14 @@ export class ChatTranscriptStore {
 		for (const transcript of this.temporary.values()) {
 			transcript.dropLocal(clientMessageId);
 		}
-		if (this.local?.clientMessageId !== clientMessageId) return;
+		if (this.local?.clientMessageId !== clientMessageId) {
+			for (const [sessionKey, parked] of this.parkedDraftTurns) {
+				if (parked.clientMessageId !== clientMessageId) continue;
+				this.parkedDraftTurns.delete(sessionKey);
+				break;
+			}
+			return;
+		}
 		this.local = undefined;
 		const state = this.current();
 		if (!state.conversation) {
@@ -597,6 +621,17 @@ export class ChatTranscriptStore {
 		});
 	}
 
+	/** A draft's first user message may already be saved without a streamed echo. */
+	private acknowledgeSavedLocal(history: SessionHistory) {
+		if (
+			this.local?.firstInDraft &&
+			(history.events.some((event) => event.type === "user_message_start") ||
+				history.messageIndex?.some((message) => message.role === "user"))
+		) {
+			this.local = undefined;
+		}
+	}
+
 	/** A conversation a read gave, with the local turn still waiting for Pi. */
 	private withLocal(conversation: ConversationState) {
 		return this.local
@@ -608,8 +643,16 @@ export class ChatTranscriptStore {
 			: conversation;
 	}
 
-	/** Forgets the chat that was open, and drops a read of it in flight. */
+	/** Forgets the open chat's view, and drops a read of it in flight. */
 	private reset() {
+		if (
+			this.local &&
+			this.target &&
+			!this.target.sessionPath &&
+			!isTemporarySessionKey(this.target.sessionKey)
+		) {
+			this.parkedDraftTurns.set(this.target.sessionKey, this.local);
+		}
 		this.reads += 1;
 		this.historyRead = undefined;
 		this.older = createChatHistoryWindowStore();
@@ -707,14 +750,25 @@ export class ChatTranscriptStore {
 		for (const transcript of this.temporary.values())
 			transcript.receive(events);
 		const sessionKey = this.target?.sessionKey;
-		if (sessionKey === undefined) return;
+		if (sessionKey === undefined && this.parkedDraftTurns.size === 0) return;
 		const temporary =
-			!this.target?.sessionPath && isTemporarySessionKey(sessionKey);
+			sessionKey !== undefined &&
+			!this.target?.sessionPath &&
+			isTemporarySessionKey(sessionKey);
 		const later: PiloClientEvent[] = [];
 		let turnOver = false;
 		let idleThrough = this.idleThrough();
 		for (const event of events) {
-			if (event.sessionKey !== sessionKey) continue;
+			if (sessionKey === undefined || event.sessionKey !== sessionKey) {
+				if (
+					event.sessionKey !== undefined &&
+					this.parkedDraftTurns.has(event.sessionKey) &&
+					(event.type === "user_message_start" || settles(event))
+				) {
+					this.parkedDraftTurns.delete(event.sessionKey);
+				}
+				continue;
+			}
 			const activeProcessEvent =
 				this.cut !== undefined
 					? "generation" in event &&
@@ -1240,6 +1294,7 @@ export class ChatTranscriptStore {
 					void this.read();
 					return;
 				}
+				this.acknowledgeSavedLocal(snapshot.history.history);
 				if (this.local && snapshot.live.type === "active") {
 					const echo = snapshot.live.events.findLast(
 						(event) => event.type === "user_message_start",
@@ -1339,6 +1394,7 @@ export class ChatTranscriptStore {
 					);
 				}
 				if (this.reads !== read) return;
+				this.acknowledgeSavedLocal(settledHistory.history);
 				const saved = conversationFromHistory(
 					settledHistory.history,
 					this.context,
