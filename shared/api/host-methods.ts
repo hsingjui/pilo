@@ -160,6 +160,8 @@ export type ChatTranscriptSnapshot = {
 	liveStartedAtMs?: number;
 	/** Host monotonic elapsed time, also available on truncated cuts with a known start. */
 	liveElapsedMs?: number;
+	/** Pi has not confirmed a watchdog stop at this cut, even if live is truncated. */
+	abortUnconfirmed?: boolean;
 	/** Images indexed by the zero-based ordinal of user starts in this live cut. */
 	liveUserImages?: {
 		userIndex: number;

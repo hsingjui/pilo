@@ -91,6 +91,8 @@ fn log_runtime_diagnostic(
         "clientId",
         "timeoutMs",
         "elapsedMs",
+        "lastProgress",
+        "lastProgressAgeMs",
         "lockWaitMs",
         "success",
         "code",

@@ -216,19 +216,35 @@ are not a source for Connection-owned choices.
   executions. Requests during prompt preparation or retry backoff stay unguarded.
   `before_provider_request` starts the timer before response headers/`message_start`;
   `provider_stream_event` and
-  normalized `message_update` renew it. Any model event counts as progress, not
-  just visible text. Assistant `message_end` disarms it before tool execution;
-  long tools must not be aborted. Tool results cannot disarm an active request.
-- Optional child environment `PILO_MODEL_STREAM_IDLE_TIMEOUT_MS` accepts a
+  normalized `message_update` renew it. Any model event renews this timer.
+  Optional child environment `PILO_MODEL_STREAM_IDLE_TIMEOUT_MS` accepts a
   positive safe integer up to 2,147,483,647 ms; missing/invalid values use
   120,000 ms. No new UI setting or dependency is required.
-- Expiry calls the current context's `abort()` once. Only a watchdog-owned
-  `aborted` assistant message is replaced through Pi's `message_end` result:
-  preserve content/usage, set `stopReason: "error"`, and prefix `errorMessage`
-  with `PILO_STREAM_STALLED:`. Pi persists that replacement in its own JSONL.
-  Shared UI localizes this prefix; ordinary errors and manual cancellation stay
-  unchanged. Do not automatically replay a possibly side-effecting turn, and
-  avoid retryable provider wording such as `timeout` in the replacement error.
+- A separate 180,000 ms RPC progress timer arms at `context_with_system`,
+  after main-request routing and auto-compaction but before the provider call.
+  It does not rely on `before_provider_request`; `turn_start` is too early for
+  virtual models. Only nonempty `text_delta`, `thinking_delta`, or
+  `toolcall_delta` updates renew it; provider heartbeats do not count. Assistant
+  `message_end` disarms both timers before tools run. A following model step
+  gets a fresh timer. The fallback still runs inside Pi's event loop.
+- Expiry calls the current context's `abort()` once. After a watchdog-owned
+  abort request, replace the final assistant message through Pi's `message_end`
+  result even if the provider returns a normal stop. Preserve content/usage,
+  set `stopReason: "error"`, and prefix `errorMessage` with `PILO_STREAM_STALLED:`.
+  Pi applies the replacement before tool execution or queue polling and persists
+  it in JSONL. Do not wait for `agent_end` to prevent queue consumption. Shared
+  UI localizes the prefix; ordinary errors and manual cancellation stay unchanged.
+  Avoid retryable provider wording such as `timeout`; never replay a stalled turn.
+- RPC reports an abort through the `pilo.stream-guard.v1` widget. Its four lines
+  are status, timer reason (`event_idle` or `progress_idle`), last progress kind,
+  and progress age in milliseconds at the abort request. The Host allowlists
+  these scalar fields in `chat.stream_guard.abort` diagnostics. If Pi has not
+  settled within 10,000 ms, `abort_unconfirmed` displays an inline warning without
+  ending the conversation, changing process state, or starting a new request.
+  Keep it as live status outside the conversation reducer. The Host includes
+  `abortUnconfirmed` at the snapshot cut even when the live events are truncated;
+  newer widget and settlement events update it without rebuilding the transcript.
+  `agent_settled` clears the wait and reports whether Pi yielded a stalled reply.
 - Pi's abort leaves queued steering and follow-up input intact. Server enables
   `PILO_STALL_QUEUE_BARRIER=1` for the bundled guard. On stall, its `agent_end`
   hook holds Pi inside the old run with a private `extension_ui_request`
@@ -254,11 +270,15 @@ are not a source for Connection-owned choices.
   `agent_start`; `clear_queue` must finish before settlement and the private
   dialog must not reach clients. With a natural finish, the same follow-up may
   start a turn. A cleanup timeout must stop Pi before releasing settlement.
-- Manual abort removes the timer; late events cannot rearm an aborted/expired
+  Also cover heartbeat-only or missing provider-hook streams, real progress past
+  the deadline, long tools and virtual-model compaction, a provider that returns
+  a normal stop after abort, and an unconfirmed abort on a truncated snapshot
+  both before and after reopening the chat.
+- Manual abort removes the timers; late events cannot rearm an aborted/expired
   request. `agent_end` disarms the watchdog; session start/switch/shutdown clear
   its state. A subsequent turn gets a fresh signal/timer. Idle background model
-  calls are not guarded. Provider cancellation must honor Pi's abort signal to
-  settle.
+  calls are not guarded. If the provider neither honors the signal nor returns,
+  the watchdog shows the warning but does not forcefully kill Pi.
 - Do not assume SDK request timeouts cover SSE reads after headers. HTTP 200
   and a missing upstream error do not prove a terminal model event arrived;
   an incomplete-stream error after manual abort does not prove an earlier EOF.

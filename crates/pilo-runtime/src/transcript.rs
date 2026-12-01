@@ -33,6 +33,9 @@ pub struct TranscriptSnapshot {
     pub live_started_at_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_elapsed_ms: Option<u64>,
+    /// Stop is still unconfirmed at this cut, independent of live replay.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub abort_unconfirmed: bool,
 }
 
 impl Runtime {

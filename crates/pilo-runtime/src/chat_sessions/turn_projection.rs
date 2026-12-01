@@ -13,6 +13,7 @@ use crate::events::{
 };
 use crate::{
     server_pi::SessionSnapshotReader,
+    server_pi_events::STREAM_GUARD_WIDGET_KEY,
     session_history::{
         RemoteTranscriptBase, SessionHistoryCache, TranscriptBase, empty_transcript_history,
         read_remote_transcript_history, read_transcript_history, record_remote_transcript_base,
@@ -90,6 +91,7 @@ struct TurnState {
     revision: u64,
     running: bool,
     started_at: Option<(i64, Instant)>,
+    abort_unconfirmed: bool,
     awaiting_agent_start: bool,
     step_has_output: bool,
     last_text_snapshot: String,
@@ -112,6 +114,7 @@ impl TurnState {
         self.projection.settle();
         self.running = false;
         self.started_at = None;
+        self.abort_unconfirmed = false;
         self.awaiting_agent_start = false;
         self.step_has_output = false;
         self.last_text_snapshot.clear();
@@ -275,22 +278,31 @@ impl SessionTurn {
         mut read: impl FnMut(Option<Arc<TurnBase>>) -> F,
     ) -> Result<TranscriptSnapshot, String> {
         for attempt in 0..3 {
-            let (projection, user_images, base, generation, revision, event_sequence, started_at) =
-                events.with_publish_lock(|| {
-                    let state = self
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    (
-                        state.projection.snapshot(),
-                        state.projection.user_images(),
-                        state.base.clone(),
-                        state.generation,
-                        state.revision,
-                        events.latest_sequence(),
-                        state.started_at,
-                    )
-                });
+            let (
+                projection,
+                user_images,
+                base,
+                generation,
+                revision,
+                event_sequence,
+                started_at,
+                abort_unconfirmed,
+            ) = events.with_publish_lock(|| {
+                let state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (
+                    state.projection.snapshot(),
+                    state.projection.user_images(),
+                    state.base.clone(),
+                    state.generation,
+                    state.revision,
+                    events.latest_sequence(),
+                    state.started_at,
+                    state.abort_unconfirmed,
+                )
+            });
             let mut live = projection.live;
             let history = if matches!(live, TurnLive::Truncated) {
                 empty_transcript_history(window)?
@@ -346,6 +358,7 @@ impl SessionTurn {
                 history,
                 live_started_at_ms,
                 live_elapsed_ms,
+                abort_unconfirmed,
                 live_user_images: if matches!(live, TurnLive::Active { .. }) {
                     user_images
                 } else {
@@ -379,6 +392,7 @@ impl SessionTurn {
                 revision: 0,
                 running: false,
                 started_at: None,
+                abort_unconfirmed: false,
                 awaiting_agent_start: false,
                 step_has_output: false,
                 last_text_snapshot: String::new(),
@@ -581,6 +595,7 @@ impl SessionTurn {
             }
             state.awaiting_agent_start = false;
             state.running = true;
+            state.abort_unconfirmed = false;
             state.revision = state.revision.wrapping_add(1);
         });
     }
@@ -599,14 +614,27 @@ impl SessionTurn {
         {
             return;
         }
+        if let RuntimeEvent::ExtensionUiRequest { request, .. } = event
+            && request.method == "setWidget"
+            && request.widget_key.as_deref() == Some(STREAM_GUARD_WIDGET_KEY)
+        {
+            let status = request
+                .widget_lines
+                .as_ref()
+                .and_then(|lines| lines.first());
+            state.abort_unconfirmed = status.is_some_and(|status| status == "abort_unconfirmed");
+            return;
+        }
         if !self.enabled {
             state.projection.truncate();
             return;
         }
         match event {
             RuntimeEvent::PiReattached { active, .. } => {
+                let abort_unconfirmed = state.abort_unconfirmed;
                 state.reset();
                 if *active {
+                    state.abort_unconfirmed = abort_unconfirmed;
                     state.projection.truncate();
                 }
                 state.running = *active;
@@ -627,6 +655,7 @@ impl SessionTurn {
                     });
                 }
                 state.running = true;
+                state.abort_unconfirmed = false;
                 state.step_has_output = false;
                 state.last_text_snapshot.clear();
                 state.started_at = sequenced.event.timestamp_ms.map(|ms| (ms, Instant::now()));
@@ -682,6 +711,7 @@ impl SessionTurn {
             }
             RuntimeEvent::AutoRetryStart { .. } => {
                 state.running = true;
+                state.abort_unconfirmed = false;
                 // Transient errors before any visible output (e.g. 503/429 with
                 // empty content) leave no rolled-back content in the projection,
                 // so accept the retry's next agent_start instead of truncating.
@@ -722,6 +752,7 @@ impl SessionTurn {
                 ..
             } => {
                 state.started_at = None;
+                state.abort_unconfirmed = false;
                 if state.active() {
                     state.projection.truncate();
                 }

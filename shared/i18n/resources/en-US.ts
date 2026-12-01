@@ -738,6 +738,8 @@ const enUS = {
 		responseError: "Pi returned an error result.",
 		modelStreamStalled:
 			"The model response stopped making progress, so Pilo stopped this turn. Received content is preserved. Send a new message to continue.",
+		modelStreamAbortUnconfirmed:
+			"The model stopped making progress. Pilo requested a stop, but Pi has not confirmed it yet.",
 		historyReplyInterrupted:
 			"This historical reply was interrupted before it completed.",
 		untitledMessage: "Untitled message",

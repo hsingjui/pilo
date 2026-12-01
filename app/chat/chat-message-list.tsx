@@ -223,6 +223,15 @@ export function ChatMessageList(props: ChatMessageListProps) {
 					}
 				}
 			}}
+			{() =>
+				transcript().abortUnconfirmed ? (
+					<ConversationColumn class="shrink-0 py-2">
+						<Text class="font-sans text-sm text-destructive">
+							{() => t("chat.modelStreamAbortUnconfirmed")}
+						</Text>
+					</ConversationColumn>
+				) : null
+			}
 		</View>
 	);
 }

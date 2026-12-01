@@ -7,6 +7,7 @@ use super::{
 };
 
 const MAX_BUFFERED_RUNTIME_EVENTS: usize = 128;
+pub(crate) const STREAM_GUARD_WIDGET_KEY: &str = "pilo.stream-guard.v1";
 
 pub(super) fn trace_pi_transport_event(stream_id: &str, data: &Value) {
     let Some(event_type) = data.get("type").and_then(Value::as_str) else {
@@ -16,6 +17,7 @@ pub(super) fn trace_pi_transport_event(stream_id: &str, data: &Value) {
         && data.get("method").and_then(Value::as_str) == Some("setWidget")
     {
         match data.get("widgetKey").and_then(Value::as_str) {
+            Some(STREAM_GUARD_WIDGET_KEY) => trace_stream_guard(stream_id, data),
             Some("pilo.next-prompt.ready.v1") => runtime_trace(
                 "next_prompt.ready",
                 None,
@@ -97,6 +99,55 @@ pub(super) fn trace_pi_transport_event(stream_id: &str, data: &Value) {
             "willRetry": data.get("willRetry"),
             "toolCallId": data.get("toolCallId"),
             "toolName": data.get("toolName"),
+        }),
+    );
+}
+
+fn trace_stream_guard(stream_id: &str, data: &Value) {
+    let Some(lines) = data.get("widgetLines").and_then(Value::as_array) else {
+        return;
+    };
+    let [status, reason, last_progress, age] = lines.as_slice() else {
+        return;
+    };
+    let (Some(status), Some(reason), Some(last_progress), Some(age_ms)) = (
+        status.as_str(),
+        reason.as_str(),
+        last_progress.as_str(),
+        age.as_str().and_then(|value| value.parse::<u64>().ok()),
+    ) else {
+        return;
+    };
+    if !matches!(
+        status,
+        "abort_requested"
+            | "abort_unconfirmed"
+            | "abort_confirmed"
+            | "settled_without_abort"
+            | "abort_superseded"
+    ) || !matches!(reason, "event_idle" | "progress_idle")
+        || !matches!(
+            last_progress,
+            "none"
+                | "turn_start"
+                | "request_start"
+                | "text_delta"
+                | "thinking_delta"
+                | "toolcall_delta"
+        )
+    {
+        return;
+    }
+    runtime_trace(
+        "chat.stream_guard.abort",
+        None,
+        Some(stream_id),
+        json!({
+            "status": status,
+            "reason": reason,
+            "lastProgress": last_progress,
+            "lastProgressAgeMs": age_ms,
+            "ok": status != "abort_unconfirmed",
         }),
     );
 }

@@ -132,6 +132,8 @@ export type ChatTranscriptState = {
 	waitingForReply?: boolean;
 	/** Client monotonic start, restored when the live reply could not be replayed. */
 	waitingClockStartedAtMs?: number;
+	/** Pi has not confirmed a watchdog stop; the turn is still live. */
+	abortUnconfirmed?: boolean;
 	message?: string;
 };
 
@@ -173,8 +175,12 @@ export class ChatTranscriptStore {
 	// signals from the owning store's memo, not a memo disposed on navigation.
 	private displayed(): ChatTranscriptState {
 		const state = this.current();
-		if (this.idleThrough() === null || !state.conversation?.active)
-			return state;
+		if (this.idleThrough() === null) {
+			return this.abortUnconfirmed()
+				? { ...state, abortUnconfirmed: true }
+				: state;
+		}
+		if (!state.conversation?.active) return state;
 		return {
 			...state,
 			conversation: reduceConversationActions(
@@ -188,7 +194,7 @@ export class ChatTranscriptStore {
 	readonly state: Accessor<ChatTranscriptState> = computed(() => {
 		const temporary = this.visibleTemporary();
 		if (temporary) return temporary.displayed();
-		const state = this.current();
+		const state = this.displayed();
 		return state.source !== null &&
 			state.conversation &&
 			!state.conversation.active?.assistantMessageId &&
@@ -278,6 +284,11 @@ export class ChatTranscriptStore {
 				ChatTranscriptSnapshot,
 				"sessionKey" | "generation" | "eventSequence"
 		  >
+		| undefined;
+	// This lifecycle notice follows its own cut, even when chat replay is unavailable.
+	private readonly abortUnconfirmed = signal(false);
+	private abortStatusCut:
+		| Pick<ChatTranscriptSnapshot, "generation" | "eventSequence">
 		| undefined;
 	/** Whether a truncated snapshot's turn is being waited out. */
 	private waiting = false;
@@ -609,6 +620,8 @@ export class ChatTranscriptStore {
 		this.target = undefined;
 		this.buffer = undefined;
 		this.cut = undefined;
+		this.abortStatusCut = undefined;
+		this.abortUnconfirmed.set(false);
 		this.idleThrough.set(null);
 		this.waiting = false;
 		this.seen = undefined;
@@ -658,6 +671,7 @@ export class ChatTranscriptStore {
 
 	private finishTemporaryRecovery() {
 		this.liveTurnSignal.set(false);
+		this.abortUnconfirmed.set(false);
 		if (this.current().conversation?.active) this.applyLocal([interruptTurn]);
 		this.idleThrough.set(null);
 	}
@@ -734,6 +748,7 @@ export class ChatTranscriptStore {
 			}
 			turnOver ||= settled;
 			if (activeProcessEvent) {
+				this.observeAbortStatus(event, settled);
 				if (started) this.liveTurnSignal.set(true);
 				else if (settled || (restarted && !this.local))
 					this.liveTurnSignal.set(false);
@@ -814,6 +829,44 @@ export class ChatTranscriptStore {
 			// What could not be loaded during the turn may be loadable now.
 			this.rereadFor = undefined;
 			this.fill();
+		}
+	}
+
+	private updateAbortStatus(
+		generation: number,
+		eventSequence: number,
+		unconfirmed: boolean,
+	) {
+		const cut = this.abortStatusCut;
+		if (
+			(this.seen !== undefined && generation < this.seen) ||
+			(cut &&
+				(generation < cut.generation || eventSequence <= cut.eventSequence))
+		)
+			return;
+		this.abortStatusCut = { generation, eventSequence };
+		this.abortUnconfirmed.set(unconfirmed);
+	}
+
+	private observeAbortStatus(event: PiloClientEvent, settled: boolean) {
+		if (!("generation" in event)) return;
+		if (
+			event.type === "extension_ui_request" &&
+			event.method === "setWidget" &&
+			event.widgetKey === "pilo.stream-guard.v1"
+		) {
+			this.updateAbortStatus(
+				event.generation,
+				event.sequence,
+				event.widgetLines?.[0] === "abort_unconfirmed",
+			);
+		} else if (
+			settled ||
+			event.type === "user_message_start" ||
+			event.type === "auto_retry_start" ||
+			(this.abortStatusCut && event.generation > this.abortStatusCut.generation)
+		) {
+			this.updateAbortStatus(event.generation, event.sequence, false);
 		}
 	}
 
@@ -1102,6 +1155,7 @@ export class ChatTranscriptStore {
 		const { sessionKey } = target;
 		this.historyCache.delete(sessionKey);
 		const shown = this.current();
+		const abortStatusBeforeRead = this.abortStatusCut;
 		this.historyRead = undefined;
 		this.buffer = [];
 		this.cut = undefined;
@@ -1169,6 +1223,11 @@ export class ChatTranscriptStore {
 					firstWindow,
 				);
 				if (this.reads !== read) return;
+				this.updateAbortStatus(
+					snapshot.generation,
+					snapshot.eventSequence,
+					snapshot.abortUnconfirmed === true,
+				);
 				const events = this.buffer ?? [];
 				if (
 					snapshot.live.type !== "truncated" &&
@@ -1258,6 +1317,8 @@ export class ChatTranscriptStore {
 					this.waiting = true;
 					waitingFallback = true;
 				}
+			} else if (this.abortStatusCut === abortStatusBeforeRead) {
+				this.abortUnconfirmed.set(false);
 			}
 			// No snapshot can be had now: the settled history is what there is.
 			const sessionPath = runtime?.sessionPath ?? target.sessionPath;
