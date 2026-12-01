@@ -28,6 +28,7 @@ export type NativeHostBackend = Pick<
 	Partial<
 		Pick<
 			Pilo,
+			| "callJsonBytes"
 			| "nextTerminalEvents"
 			| "nextNavigation"
 			| "navigationCurrent"
@@ -53,8 +54,21 @@ export class NativeTransport implements HostTransport {
 	private pollingTerminals = false;
 	private streamClosed = false;
 	private readonly stream: HostEventStream;
+	readonly callEncodedJson?: HostTransport["callEncodedJson"];
 
 	constructor(private readonly pilo: NativeHostBackend) {
+		if (this.pilo.callJsonBytes) {
+			this.callEncodedJson = async <T>(
+				method: string,
+				params: unknown,
+			): Promise<T> => {
+				const bytes = await this.pilo.callJsonBytes?.(
+					method,
+					(params ?? {}) as never,
+				);
+				return JSON.parse(new TextDecoder().decode(bytes)) as T;
+			};
+		}
 		this.stream = {
 			subscribeEvents: (options) => this.subscribeEvents(options),
 			subscribeTerminal: (terminalId, listener) =>

@@ -69,6 +69,12 @@ export interface HostEventStream {
 
 export interface HostTransport {
 	call<T>(method: string, params: unknown, opts?: HostCallOptions): Promise<T>;
+	/** Uses the transport's exact serialized JSON result when it can avoid rebuilding it. */
+	callEncodedJson?<T>(
+		method: string,
+		params: unknown,
+		opts?: HostCallOptions,
+	): Promise<T>;
 	upload<T = unknown>(
 		method: string,
 		params: Record<string, string>,

@@ -291,6 +291,20 @@ impl Pilo {
         .await
     }
 
+    /// Calls a Host API JSON method and keeps an already encoded JSON result as bytes.
+    pub async fn call_json_bytes(
+        this: Instance<Self>,
+        method: String,
+        params: JsonValue,
+    ) -> Result<Vec<u8>, String> {
+        Self::with_runtime(this, move |runtime| async move {
+            host_api::call_json_bytes(&runtime, &Principal::Local, &method, params)
+                .await
+                .map_err(|err| err.message)
+        })
+        .await
+    }
+
     /// Calls a Host API binary-input method on the embedded local runtime.
     pub async fn upload(
         this: Instance<Self>,

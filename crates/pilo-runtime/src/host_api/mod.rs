@@ -260,8 +260,8 @@ pub async fn call(
     }
 }
 
-/// Lets v1 return the history cache's serialized JSON directly.
-pub(crate) async fn call_json_bytes(
+/// Returns a JSON result without rebuilding it when the handler already has encoded bytes.
+pub async fn call_json_bytes(
     rt: &Runtime,
     who: &Principal,
     method: &str,

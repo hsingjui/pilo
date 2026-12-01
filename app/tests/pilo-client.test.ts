@@ -329,6 +329,36 @@ test("archive, unarchive, markSessionRead validation, and error propagation beha
 	]);
 });
 
+test("loadHistory uses the native encoded JSON fast path when available", async () => {
+	const result = {
+		history: { entries: [{ type: "message" }] },
+		fingerprint: { fileSize: 128, fileMtimeNs: "999" },
+		messageIndex: [0],
+	};
+	const { pilo, calls } = fakeNative({
+		callJsonBytes: (async (method: string, params: unknown) => {
+			calls.push([method, params]);
+			return new TextEncoder().encode(JSON.stringify(result));
+		}) as NativeHostBackend["callJsonBytes"],
+	});
+	const client = createNativeHostClient(pilo);
+	expect(await client.loadHistory("p1", "/s.jsonl")).toEqual(result);
+	expect(calls).toEqual([
+		[
+			"session.history",
+			{
+				projectId: "p1",
+				sessionPath: "/s.jsonl",
+				expectedFileSize: undefined,
+				expectedFileMtimeNs: undefined,
+				startMessage: undefined,
+				messageLimit: undefined,
+				includeMessageIndex: undefined,
+			},
+		],
+	]);
+});
+
 function fakeEventStream() {
 	const polls: {
 		max: number;
