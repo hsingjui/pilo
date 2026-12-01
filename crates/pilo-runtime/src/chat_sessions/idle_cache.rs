@@ -206,6 +206,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_a_compaction_while_one_is_active() {
+        let sessions = ChatSessions::default();
+        let paths =
+            crate::host_paths::HostPaths::new(std::env::temp_dir(), std::env::temp_dir()).unwrap();
+        let compacting = process(0);
+        compacting.compacting.store(true, Ordering::Release);
+        sessions
+            .registry
+            .lock()
+            .await
+            .processes
+            .insert("compacting".to_owned(), Arc::clone(&compacting));
+        let error = sessions
+            .send(
+                &paths,
+                "compacting",
+                serde_json::json!({ "type": "compact" }),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains("already compacting"), "{error}");
+        assert!(compacting.compacting.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
     async fn protects_live_temporary_unsaved_and_in_use_sessions() {
         let sessions = ChatSessions::default();
         let busy = process(0);

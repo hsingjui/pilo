@@ -316,6 +316,12 @@ impl ChatSessions {
             _ => None,
         };
         let was_active = work_flag.is_some_and(|flag| flag.swap(true, Ordering::AcqRel));
+        // Pi does not serialize compactions, and one flag cannot track two of them.
+        if command_type == "compact" && was_active {
+            return Err(PiCommandError::NotAccepted(
+                "session is already compacting; compaction was not started".to_owned(),
+            ));
+        }
         // Only the prompt that flipped an idle flag owns it. A rejected prompt must
         // not clear a turn that was already running when it was sent.
         let mut owns_prompt_flag = false;
