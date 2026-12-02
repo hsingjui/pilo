@@ -1,5 +1,6 @@
 import type { HostClient } from "@shared/api/host-client";
 import { userErrorMessage } from "@shared/app-error";
+import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import { ComposerStore } from "../composer/composer-store";
 import type { ComposerQueue } from "../composer/composer-store";
 import type { ComposerDraftTextStorage } from "../composer/composer-drafts";
@@ -27,7 +28,7 @@ export function createWorkspaceComposer(deps: {
 	queue?: ComposerQueue;
 	toasts: AppToasts;
 	draftTextStorage?: ComposerDraftTextStorage;
-	waitForStartupApproval?: (sessionKey: string) => Promise<boolean>;
+	extensionUi?: ChatExtensionUi;
 	/** Extra per-shell new-chat handling; the active project is selected after it. */
 	onNewChat?: (projectId: string | null | undefined) => void;
 }): ComposerStore {
@@ -39,7 +40,7 @@ export function createWorkspaceComposer(deps: {
 		app: store.state,
 		draftTextStorage: deps.draftTextStorage,
 		queue: deps.queue,
-		waitForStartupApproval: deps.waitForStartupApproval,
+		extensionUi: deps.extensionUi,
 		catalog,
 		activeModel: () => runConfig.state()?.model ?? null,
 		beforeSend: (sessionKey, ensureReady, inBackground) =>

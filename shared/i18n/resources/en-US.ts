@@ -940,6 +940,7 @@ const enUS = {
 		executeExtensionFailed: "Unable to execute Pi Extension command",
 		respondExtensionFailed: "Unable to respond to Pi Extension",
 		extensionPromptTitle: "Extension prompt",
+		extensionNoPreview: "No preview for this option.",
 		extensionPendingInOtherSession:
 			"An extension prompt is waiting in another session",
 		extensionSwitchToSession: "Open session",

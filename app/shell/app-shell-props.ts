@@ -1,4 +1,5 @@
 import type { HostClient } from "@shared/api/host-client";
+import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import type { ChatMarkdownFileLink } from "../chat/chat-markdown";
 import type { ComposerAssistanceClient } from "../composer/composer-assistance";
 import type { ComposerStore } from "../composer/composer-store";
@@ -45,6 +46,8 @@ export interface AppShellProps {
 	composer: ComposerStore;
 	/** Pending steer/follow-up messages queued during active turns. */
 	queue?: ChatQueueStore;
+	/** Interactive Pi extension requests for this Host. */
+	extensionUi?: ChatExtensionUi;
 	assistanceClient?: ComposerAssistanceClient;
 	/** Reads a project-relative image's bytes (reply `![…](path)` previews). */
 	readProjectImage?: (projectId: string, path: string) => Promise<Uint8Array>;

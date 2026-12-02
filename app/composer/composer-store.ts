@@ -59,14 +59,17 @@ import type { ComposerSuggestion } from "@shared/chat/composer-suggestions";
 import {
 	chatRuntimeAcceptsCommands,
 	chatRuntimeBusy,
+	chatRuntimeProcessLive,
 	chatRuntimeHasOpenTurn,
 	runtimeSessionPathKey,
 } from "@shared/chat/chat-session-runtime-model";
 import { ChatSubmitAttempt } from "@shared/chat/chat-submit-attempt";
 import { appLocale, t } from "../shell/i18n";
 import { rememberLocalChatImages } from "../chat/chat-user-image-cache";
+import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import { requestPiRpcOutcome, requestPiRpcReply } from "../client/chat-rpc";
 import type { HostClient } from "@shared/api/host-client";
+import type { ChatInterruptResult } from "@shared/api/host-methods";
 import type { DesktopShell } from "../shell/desktop-shell";
 import {
 	type AppState,
@@ -102,7 +105,8 @@ export type ComposerClient = Pick<
 	| "searchProjectFiles"
 	| "uploadChatFile"
 	| "removeChatFile"
->;
+> &
+	Partial<Pick<HostClient, "interruptChat" | "supportsChatInterrupt">>;
 
 export type ComposerViewState = {
 	value: string;
@@ -139,6 +143,10 @@ export type ComposerQueue = {
 		kind: ComposerQueueKind,
 		submission: ChatSubmission,
 	) => void;
+	trackPrompt?: (
+		sessionKey: string,
+		submission: ChatSubmission,
+	) => (outcome?: "queued" | "unconfirmed") => Promise<boolean>;
 	sendNow?: (
 		target: ComposerTarget,
 		submission: ChatSubmission,
@@ -148,6 +156,7 @@ export type ComposerQueue = {
 	clearForStop?: (
 		target: ComposerTarget,
 		composer: ComposerStore,
+		interrupt?: () => Promise<ChatInterruptResult>,
 	) => Promise<void>;
 };
 
@@ -191,9 +200,14 @@ export class ComposerStore {
 	private readonly activeModel?: Accessor<PiModel | null>;
 	private readonly catalog?: Pick<ModelCatalogStore, "state" | "refresh">;
 	private readonly beforeSend?: PrepareToSend;
-	private readonly waitForStartupApproval?: (
-		sessionKey: string,
-	) => Promise<boolean>;
+	private readonly extensionUi?: Pick<
+		ChatExtensionUi,
+		| "hasPending"
+		| "beginStartup"
+		| "cancelStartupApproval"
+		| "waitForStartupApproval"
+	>;
+	private readonly startsInFlight = new Set<string>();
 	private readonly queue?: ComposerQueue;
 	private readonly transcript?: ComposerTranscript;
 	private readonly onPendingDraft?: (
@@ -293,7 +307,7 @@ export class ComposerStore {
 		/** The active project's model and command catalog, for `/` suggestions. */
 		catalog?: Pick<ModelCatalogStore, "state" | "refresh">;
 		beforeSend?: PrepareToSend;
-		waitForStartupApproval?: (sessionKey: string) => Promise<boolean>;
+		extensionUi?: ComposerStore["extensionUi"];
 		queue?: ComposerQueue;
 		/** Shows a prompt that starts a turn at once, before Pi takes it. */
 		transcript?: ComposerTranscript;
@@ -340,7 +354,7 @@ export class ComposerStore {
 			setStatus: (status, sessionKey) => this.setStatus(status, sessionKey),
 		});
 		this.beforeSend = deps.beforeSend;
-		this.waitForStartupApproval = deps.waitForStartupApproval;
+		this.extensionUi = deps.extensionUi;
 		this.queue = deps.queue;
 		this.transcript = deps.transcript;
 		this.onPendingDraft = deps.onPendingDraft;
@@ -749,6 +763,7 @@ export class ComposerStore {
 		const chat = this.chatState(sessionKey);
 		return Boolean(
 			chatRuntimeBusy(chat) ||
+			this.extensionUi?.hasPending(sessionKey) ||
 			this.startingPromptSessions().has(sessionKey) ||
 			this.transcript?.hasLiveTurn?.(sessionKey),
 		);
@@ -1038,14 +1053,23 @@ export class ComposerStore {
 				...(sessionPath ? { sessionPath } : {}),
 				...(isTemporarySessionKey(sessionKey) ? { noSession: true } : {}),
 			};
+			this.extensionUi?.beginStartup(sessionKey);
 			for (;;) {
 				try {
-					await this.client.startChat(input);
+					this.startsInFlight.add(sessionKey);
+					try {
+						await this.client.startChat(input);
+					} finally {
+						this.startsInFlight.delete(sessionKey);
+					}
 					break;
 				} catch (error) {
-					if (!(await this.waitForStartupApproval?.(sessionKey))) throw error;
+					if (!canSend()) return false;
+					const approved =
+						await this.extensionUi?.waitForStartupApproval(sessionKey);
 					// Retry only startup, never a prompt that may already have reached Pi.
 					if (!canSend()) return false;
+					if (!approved) throw error;
 				}
 			}
 		}
@@ -1104,8 +1128,9 @@ export class ComposerStore {
 					}
 					return submit.dispatch();
 				},
+				() => submit.stopped,
 			);
-			if (submit.stopped && outcome.type === "not_sent") return;
+			if (submit.stopped && outcome.type !== "reply") return;
 			if (outcome.type !== "reply" || !outcome.reply.data) {
 				failure =
 					outcome.type === "unconfirmed"
@@ -1411,6 +1436,9 @@ export class ComposerStore {
 			}
 
 			let disposition: PiPromptResult["disposition"] | undefined;
+			let finishPrompt:
+				| ReturnType<NonNullable<ComposerQueue["trackPrompt"]>>
+				| undefined;
 			if (stillRunning) {
 				if (this.queue && delivery !== "send_now") {
 					submit.dispatch();
@@ -1433,11 +1461,11 @@ export class ComposerStore {
 				submit.dispatch();
 				await this.client.sendChatCommand(target.sessionKey, {
 					type: "prompt",
+					piloQueueOwner: this.queue?.queueOwner,
 					message: slash.raw,
 				});
 			} else {
 				localStatus("sending");
-				submit.dispatch();
 				const queueOwner = this.queue?.queueOwner;
 				const outcome = await requestPiRpcOutcome<PiPromptResult>(
 					this.client,
@@ -1448,20 +1476,40 @@ export class ComposerStore {
 						...chatSubmissionRpcFields(submission),
 					},
 					PROMPT_REPLY_TIMEOUT_MS,
-				);
-				if (outcome.type !== "reply") {
-					if (outcome.type === "unconfirmed") {
-						// Pi may already reference the files, even if the draft is restored.
-						retainChatFiles(submission.text);
-						failure = t("chat.promptUnconfirmed");
-					} else {
-						failure = t("chat.promptNotSent");
+					() => {
+						if (!submit.dispatch()) return false;
+						finishPrompt = this.queue?.trackPrompt?.(
+							target.sessionKey,
+							submission,
+						);
+						return true;
+					},
+					() => submit.stopped,
+				).catch(async (error: unknown) => {
+					await finishPrompt?.();
+					throw error;
+				});
+				if (outcome.type === "reply") {
+					disposition = outcome.reply.data?.disposition;
+					await finishPrompt?.(disposition === "queued" ? "queued" : undefined);
+				} else if (outcome.type === "unconfirmed") {
+					// Pi may already reference the files, even if the draft is restored.
+					retainChatFiles(submission.text);
+					if (!(await finishPrompt?.("unconfirmed"))) {
+						if (!submit.stopped) failure = t("chat.promptUnconfirmed");
+						return;
 					}
+					disposition = "queued";
+				} else {
+					if (!submit.stopped) failure = t("chat.promptNotSent");
 					return;
 				}
-				disposition = outcome.reply.data?.disposition;
-				// Stop may have reached Pi before the turn began; end it now.
-				if (submit.stopped && disposition !== "handled") {
+				// Stop may have reached Pi before a turn began; a queued prompt did not start one.
+				if (
+					submit.stopped &&
+					disposition !== "handled" &&
+					disposition !== "queued"
+				) {
 					await this.abortTurn(target.sessionKey);
 				}
 			}
@@ -1470,7 +1518,12 @@ export class ComposerStore {
 			if (!stillRunning && !isExtensionCommand) {
 				if (disposition === "queued") {
 					if (local) this.transcript?.dropLocal(local);
-					this.queue?.adoptQueued?.(target.sessionKey, "follow_up", submission);
+					if (!finishPrompt)
+						this.queue?.adoptQueued?.(
+							target.sessionKey,
+							"follow_up",
+							submission,
+						);
 				} else if (disposition !== "handled") {
 					localStatus();
 					this.onPromptStarted?.(target, submission.text);
@@ -1566,16 +1619,42 @@ export class ComposerStore {
 		const pendingStart = this.startingPrompts.get(target.sessionKey);
 		const submit =
 			this.activeSubmits().get(target.sessionKey) ?? pendingStart?.attempt;
-		if (submit) {
-			// Nothing has reached Pi yet: cancel any locally queued follow-ups and exit.
-			if (!submit.stop() && !chatRuntimeBusy(this.chatState())) {
-				await this.queue?.clearForStop?.(target, this);
-				return;
-			}
-		}
+		const pendingQuestion = this.extensionUi?.hasPending(target.sessionKey);
+		this.extensionUi?.cancelStartupApproval(target.sessionKey);
+		const dispatched = submit?.stop();
+		const interruptChat = this.client.supportsChatInterrupt
+			? this.client.interruptChat?.bind(this.client)
+			: undefined;
 		const stop = (async () => {
-			await this.queue?.clearForStop?.(target, this);
-			const stopped = await this.abortTurn(target.sessionKey);
+			if (!interruptChat) await this.queue?.clearForStop?.(target, this);
+			if (
+				submit &&
+				!dispatched &&
+				!chatRuntimeBusy(this.chatState(target.sessionKey)) &&
+				!(
+					interruptChat &&
+					(pendingQuestion ||
+						chatRuntimeProcessLive(this.chatState(target.sessionKey)) ||
+						this.startsInFlight.has(target.sessionKey))
+				)
+			) {
+				// The send was only local and was cancelled before it reached Pi.
+				return true;
+			}
+			const stopped = await this.abortTurn(
+				target.sessionKey,
+				interruptChat &&
+					(async () => {
+						const interrupt = () =>
+							interruptChat(target.sessionKey, this.queue?.queueOwner);
+						if (this.queue?.clearForStop) {
+							await this.queue.clearForStop(target, this, interrupt);
+						} else {
+							const { error } = await interrupt();
+							if (error) throw new Error(error);
+						}
+					}),
+			);
 			// A prompt still starting may need its own abort after Pi accepts it.
 			if (stopped) await pendingStart?.settled;
 			return stopped;
@@ -1588,10 +1667,15 @@ export class ComposerStore {
 		}
 	}
 
-	private async abortTurn(sessionKey: string): Promise<boolean> {
+	private async abortTurn(
+		sessionKey: string,
+		interrupt?: () => Promise<void>,
+	): Promise<boolean> {
 		const command = { type: "abort" };
 		try {
-			if (this.queue) {
+			if (interrupt) {
+				await interrupt();
+			} else if (this.queue) {
 				// Writing `abort` is not enough: Pi can still accept input into the old queue.
 				if (!(await requestPiRpcReply(this.client, sessionKey, command))) {
 					this.setStatus(t("chat.stopPiFailed"), sessionKey);

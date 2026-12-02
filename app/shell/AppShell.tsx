@@ -16,6 +16,7 @@ import { chatRuntimeShowsActivity } from "@shared/chat/chat-session-runtime-mode
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { CacheKeepAliveNotice } from "../chat/cache-keep-alive-notice";
 import { ChatAgentActivityIndicator } from "../chat/chat-agent-activity";
+import { ChatExtensionPrompt } from "../chat/chat-extension-prompt";
 import { ChatImageLightbox } from "../chat/chat-image-lightbox";
 import { ChatMessageList } from "../chat/chat-message-list";
 import { ChatMarkdown, type ChatMarkdownFileLink } from "../chat/chat-markdown";
@@ -1044,6 +1045,12 @@ export function AppShell(props: AppShellProps) {
 														/>
 													);
 												}}
+												{props.extensionUi ? (
+													<ChatExtensionPrompt
+														ui={props.extensionUi}
+														sessionKey={chatSessionKey}
+													/>
+												) : null}
 												<ChatComposer
 													store={composer}
 													assistance={assistance}

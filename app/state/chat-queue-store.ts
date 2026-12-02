@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 
+import type { ChatInterruptResult } from "@shared/api/host-methods";
 import type { PiloClientEvent, PiloQueueUpdate } from "@shared/api/pilo-client";
 import type { PiPromptResult } from "@shared/api/pi-runtime-types";
 import { userErrorMessage } from "@shared/app-error";
@@ -33,6 +34,12 @@ type LocalQueuedMessage = {
 	inFlight: boolean;
 	/** True once a `queue_update` from Pi has observed this entry. */
 	observedByPi: boolean;
+	dispatch?: {
+		sent: boolean;
+		observedByPi?: boolean;
+		recovered?: Promise<boolean>;
+	};
+	hideUntilObserved?: boolean;
 };
 
 type PiQueue = Pick<PiloQueueUpdate, "steering" | "followUp">;
@@ -73,7 +80,9 @@ function messagesFor(queue: PiQueue, kind: ComposerQueueKind) {
 /** Pi reports text only. Match from the tail because Pi takes items in FIFO order. */
 function matchQueue(queue: PiQueue, local: readonly LocalQueuedMessage[]) {
 	return queueKinds.flatMap((kind) => {
-		const candidates = local.filter((entry) => entry.kind === kind);
+		const candidates = local.filter(
+			(entry) => entry.kind === kind && entry.dispatch?.sent !== false,
+		);
 		return [...messagesFor(queue, kind)]
 			.reverse()
 			.map((text) => {
@@ -176,7 +185,8 @@ export class ChatQueueStore implements ComposerQueue {
 		// Keep optimistic entries visible until Pi's `queue_update` confirms or consumes them.
 		for (const entry of state.local) {
 			if (matchedIds.has(entry.id)) continue;
-			if (!entry.inFlight && entry.observedByPi) continue;
+			if (entry.hideUntilObserved || (!entry.inFlight && entry.observedByPi))
+				continue;
 			result.push({
 				key: `local:${entry.id}`,
 				id: entry.id,
@@ -230,6 +240,8 @@ export class ChatQueueStore implements ComposerQueue {
 		for (const { entry } of matched) {
 			if (!entry) continue;
 			matchedIds.add(entry.id);
+			// Keep the evidence even after Pi consumes or clears this queue entry.
+			if (entry.dispatch) entry.dispatch.observedByPi = true;
 			nextLocal.push(
 				entry.observedByPi ? entry : { ...entry, observedByPi: true },
 			);
@@ -273,10 +285,14 @@ export class ChatQueueStore implements ComposerQueue {
 		canDispatch?: () => boolean,
 		beforeSend?: () => Promise<boolean>,
 	): Promise<ComposerQueueEnqueueResult> {
+		const dispatch: NonNullable<LocalQueuedMessage["dispatch"]> = {
+			sent: false,
+		};
 		const entry: LocalQueuedMessage = {
 			id: ++this.sequence,
 			kind,
 			submission,
+			dispatch,
 			inFlight: true,
 			observedByPi: false,
 		};
@@ -300,7 +316,6 @@ export class ChatQueueStore implements ComposerQueue {
 					return "cancelled";
 				}
 				let result: PiPromptResult | undefined;
-				let dispatched = false;
 				try {
 					if (beforeSend && (!(await beforeSend()) || isCancelled())) {
 						this.removeLocal(target.sessionKey, entry.id);
@@ -311,14 +326,15 @@ export class ChatQueueStore implements ComposerQueue {
 						kind,
 						submission,
 						() => {
-							dispatched = !isCancelled();
-							return dispatched;
+							dispatch.sent = !isCancelled();
+							return dispatch.sent;
 						},
-						entry.id,
+						entry,
 					);
 				} catch (error) {
 					this.removeLocal(target.sessionKey, entry.id);
-					if (!dispatched && isCancelled()) return "cancelled";
+					if (await dispatch.recovered) return "queued";
+					if (!dispatch.sent && isCancelled()) return "cancelled";
 					throw error;
 				}
 
@@ -330,30 +346,7 @@ export class ChatQueueStore implements ComposerQueue {
 					return result.disposition;
 				}
 
-				const current = this.sessions.get(target.sessionKey);
-				if (!current) return "queued";
-				const stored = current.local.find(
-					(candidate) => candidate.id === entry.id,
-				);
-				if (!stored) return "queued";
-
-				const updatedLocal = current.local.map((candidate) =>
-					candidate.id === entry.id
-						? { ...candidate, inFlight: false }
-						: candidate,
-				);
-				if (current.observed && stored.observedByPi) {
-					this.reconcileObserved(
-						target.sessionKey,
-						current.observed,
-						updatedLocal,
-					);
-				} else {
-					this.set(target.sessionKey, {
-						observed: current.observed,
-						local: updatedLocal,
-					});
-				}
+				this.finishEnqueue(target.sessionKey, entry.id);
 				return "queued";
 			},
 		);
@@ -369,6 +362,56 @@ export class ChatQueueStore implements ComposerQueue {
 			}
 		});
 		return task;
+	}
+
+	/** An idle-looking prompt can still queue behind a turn that has just started. */
+	trackPrompt(sessionKey: string, submission: ChatSubmission) {
+		const dispatch: NonNullable<LocalQueuedMessage["dispatch"]> = {
+			sent: true,
+		};
+		const entry: LocalQueuedMessage = {
+			id: ++this.sequence,
+			kind: "follow_up",
+			submission,
+			dispatch,
+			inFlight: true,
+			observedByPi: false,
+			hideUntilObserved: true,
+		};
+		const current = this.sessions.get(sessionKey);
+		this.set(sessionKey, {
+			observed: current?.observed ?? null,
+			local: [...(current?.local ?? []), entry],
+		});
+		return async (outcome?: "queued" | "unconfirmed") => {
+			const recovered = dispatch.recovered && (await dispatch.recovered);
+			if (
+				!recovered &&
+				(outcome === "queued" ||
+					(outcome === "unconfirmed" && dispatch.observedByPi))
+			) {
+				this.finishEnqueue(sessionKey, entry.id);
+			} else {
+				this.removeLocal(sessionKey, entry.id);
+			}
+			return recovered === true || dispatch.observedByPi === true;
+		};
+	}
+
+	private finishEnqueue(sessionKey: string, id: number) {
+		const current = this.sessions.get(sessionKey);
+		const stored = current?.local.find((entry) => entry.id === id);
+		if (!current || !stored) return;
+		const local = current.local.map((entry) =>
+			entry.id === id
+				? { ...entry, inFlight: false, hideUntilObserved: false }
+				: entry,
+		);
+		if (current.observed && stored.observedByPi) {
+			this.reconcileObserved(sessionKey, current.observed, local);
+		} else {
+			this.set(sessionKey, { observed: current.observed, local });
+		}
 	}
 
 	/**
@@ -566,23 +609,59 @@ export class ChatQueueStore implements ComposerQueue {
 	}
 
 	/**
-	 * Clears locally owned queued messages before `abort` and restores them to
-	 * the composer draft so stopping a turn never drops queued input.
+	 * Restores the queue cut returned by Stop. On legacy Hosts, use the
+	 * standalone owned clear before sending the original abort RPC.
 	 */
 	async clearForStop(
 		target: ComposerTarget,
 		composer: ComposerStore,
+		interrupt?: () => Promise<ChatInterruptResult>,
 	): Promise<void> {
 		this.stopEpochs.set(
 			target.sessionKey,
 			(this.stopEpochs.get(target.sessionKey) ?? 0) + 1,
 		);
 		const change = this.changing().get(target.sessionKey);
-		if (change) {
-			change.stopped = true;
+		if (change) change.stopped = true;
+		if (interrupt) {
+			const known = this.localEntries(target.sessionKey).filter(
+				(entry) => !entry.inFlight || entry.dispatch?.sent,
+			);
+			if (!change) this.startChange(target.sessionKey);
+			try {
+				const recovery = interrupt().then(({ queues, error }) => ({
+					removed: matchQueue(
+						{
+							steering: queues.flatMap((queue) => queue.steering),
+							followUp: queues.flatMap((queue) => queue.followUp),
+						},
+						known,
+					),
+					error,
+				}));
+				for (const item of known) {
+					if (!item.inFlight || !item.dispatch) continue;
+					// A pending enqueue must not restore a second copy when Stop gets its queue receipt.
+					item.dispatch.recovered = recovery.then(
+						({ removed }) => removed.some(({ entry }) => entry?.id === item.id),
+						() => false,
+					);
+				}
+				const { removed, error } = await recovery;
+				composer.restoreQueuedDraft(
+					target,
+					removed.map(
+						({ text, entry }) =>
+							entry?.submission ?? createChatSubmission(text),
+					),
+				);
+				if (error) throw new Error(error);
+			} finally {
+				if (!change) this.finishChange(target.sessionKey);
+			}
 			return;
 		}
-		if (!this.canMutate(target.sessionKey)) return;
+		if (change || !this.canMutate(target.sessionKey)) return;
 		const known = this.localEntries(target.sessionKey);
 		if (known.length === 0) return;
 
@@ -721,7 +800,7 @@ export class ChatQueueStore implements ComposerQueue {
 		type: ComposerQueueKind | "prompt",
 		submission: ChatSubmission,
 		canDispatch?: () => boolean,
-		queueEntryId?: number,
+		entry?: LocalQueuedMessage,
 	): Promise<PiPromptResult | undefined> {
 		const outcome = await requestPiRpcOutcome<PiPromptResult>(
 			this.client,
@@ -734,20 +813,14 @@ export class ChatQueueStore implements ComposerQueue {
 			},
 			120_000,
 			canDispatch,
+			() => entry?.dispatch?.recovered !== undefined,
 		);
 		if (outcome.type === "reply") return outcome.reply.data;
 		if (outcome.type === "unconfirmed") {
 			retainChatFiles(submission.text);
 			// Pi can publish queue_update before the reply is lost. Do not restore a
 			// duplicate draft or discard the payload for an observed queue entry.
-			if (
-				queueEntryId !== undefined &&
-				this.sessions
-					.get(target.sessionKey)
-					?.local.some(
-						(entry) => entry.id === queueEntryId && entry.observedByPi,
-					)
-			) {
+			if (entry?.dispatch?.observedByPi) {
 				return { disposition: "queued" };
 			}
 			throw new Error(t("chat.promptUnconfirmed"));

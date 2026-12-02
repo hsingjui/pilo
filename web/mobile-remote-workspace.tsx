@@ -37,7 +37,7 @@ import {
 	createWebQueuePersistence,
 	RemoteChatQueue,
 } from "./remote-chat-queue";
-import { RemoteExtensionUi } from "./remote-extension-ui";
+import { ChatExtensionUi } from "../app/chat/chat-extension-prompt";
 import { webDesktopShell } from "./web-desktop-shell";
 import { browserSessionStorage } from "./web-remote-browser";
 import {
@@ -188,7 +188,7 @@ function ConnectedWorkspace(props: {
 		client,
 		createWebQueuePersistence(tabStorage, hostId, props.deviceId),
 	);
-	const extensionUi = new RemoteExtensionUi(client, toasts);
+	const extensionUi = new ChatExtensionUi(client, toasts);
 	const workspaceStorage =
 		tabStorage && createWebWorkspaceStorage(tabStorage, hostId);
 	workspaceStorage?.restoreDrafts((target, text) =>
@@ -211,8 +211,7 @@ function ConnectedWorkspace(props: {
 		queue,
 		toasts,
 		draftTextStorage: workspaceStorage?.draftText,
-		waitForStartupApproval: (sessionKey) =>
-			extensionUi.waitForStartupApproval(sessionKey),
+		extensionUi,
 	});
 
 	composer.followBackgroundSessions();

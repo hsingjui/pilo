@@ -339,9 +339,13 @@ Frontend controller eviction alone is not backend process cleanup.
   respectively. Preserve the RPC id, queue owner, text, and attachments.
 - **Contract:** Pi decides during prompt preflight whether to queue or start.
   Keep the local queue entry for the queued disposition or when Pi already
-  confirmed it in `queue_update` and the reply was lost. Raw queue commands
-  without opt-in and slash input keep their existing behavior, so a queued slash
-  command cannot execute immediately as an extension command.
+  confirmed it in `queue_update` and the reply was lost. An ordinary composer
+  `prompt` can also enter the follow-up queue, so track its full submission at
+  dispatch but do not show it in the queue before Pi confirms it. Match the Stop
+  receipt to that submission (including attachments), and remember Pi's queue
+  observation even after it consumes the item or clears the queue. Raw queue
+  commands without opt-in and slash input keep their existing behavior, so a
+  queued slash command cannot execute immediately as an extension command.
 - **Errors:** Server treats the private commands as queued input for stall
   rejection, not as fresh prompts that reopen input after a stall. The
   [stream guard](./next-prompt-and-extensions.md#model-stream-idle-guard)
@@ -354,7 +358,9 @@ Frontend controller eviction alone is not backend process cleanup.
 - **Verification when authorized:** Cross settlement before and after dispatch
   for both modes. Hold the `abort` response while submitting a new message.
   Assert one send, no stale queue item, attachment preservation, draft recovery
-  when abort is unconfirmed, and no auto-send after a stall.
+  when abort is unconfirmed, and no auto-send after a stall. For an ordinary
+  prompt that queues, deliver `queue_update` and the Stop receipt before the
+  prompt reply; expect exactly one restored submission with its images.
 - **Wrong / correct:** Do not gate dispatch on a second UI activity check,
   resend an acknowledged queue RPC, or wait until Pi is idle to drain input on
   a stall. Submit once and let Pi decide while the old run is still active.

@@ -5,6 +5,7 @@ import type { PiloClientEvent } from "@shared/api/pilo-client";
 import type { RemoteScopes } from "@shared/api/remote-types";
 import { LOCAL_HOST_ID } from "@shared/host-id";
 import { hasRemoteScope } from "@shared/remote-hosts";
+import { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import type { ComposerStore } from "../composer/composer-store";
 import { AppStore } from "../state/app-store";
 import { ChatQueueStore } from "../state/chat-queue-store";
@@ -80,6 +81,7 @@ export class HostSession {
 	readonly composer: ComposerStore;
 	readonly forker: SessionForker;
 	readonly toasts = new AppToasts();
+	private readonly extensionUi: ChatExtensionUi;
 	readonly sidebarSettings: SidebarSettingsStore;
 	private notify: SessionNotifier | undefined;
 	private disposed = false;
@@ -112,14 +114,8 @@ export class HostSession {
 		this.runConfig = new ChatRunConfigStore(client, this.catalog.state);
 		this.queue = new ChatQueueStore(client);
 		const queue = this.queue;
-		store.subscribeEventMessages((message) => {
-			if (!message || message.type === "resyncRequired") {
-				queue.reset();
-				return;
-			}
-			if (message.type !== "events") return;
-			for (const event of message.events) queue.receive(event);
-		});
+		const extensionUi = new ChatExtensionUi(client, this.toasts);
+		this.extensionUi = extensionUi;
 		this.composer = createWorkspaceComposer({
 			client,
 			hostId,
@@ -130,10 +126,22 @@ export class HostSession {
 			runConfig: this.runConfig,
 			queue,
 			toasts: this.toasts,
+			extensionUi,
 			onNewChat: (projectId) => {
 				terminals.select(null);
 				workspace.selectChat(projectId);
 			},
+		});
+		store.subscribeEventMessages((message) => {
+			if (!message || message.type === "resyncRequired") {
+				queue.reset();
+				return;
+			}
+			if (message.type !== "events") return;
+			for (const event of message.events) {
+				extensionUi.receive(event, this.composer);
+				queue.receive(event);
+			}
 		});
 		const chat = this.chat;
 		this.forker = new SessionForker(client, {
@@ -239,6 +247,7 @@ export class HostSession {
 			chat: this.chat,
 			composer: this.composer,
 			queue: this.queue,
+			extensionUi: this.extensionUi,
 			assistanceClient: client,
 			runConfig: this.runConfig,
 			catalog: this.catalog,
@@ -288,6 +297,7 @@ export class HostSession {
 		this.notify?.dispose();
 		this.notify = undefined;
 		this.store.isShown = () => false;
+		this.extensionUi.dispose();
 		this.store.stop();
 		this.terminals.dispose();
 		this.client.dispose();
@@ -300,6 +310,7 @@ export class HostSession {
 			return;
 		}
 		this.disposed = true;
+		this.extensionUi.dispose();
 		this.store.stop();
 		await this.client.shutdown();
 	}

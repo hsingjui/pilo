@@ -31,6 +31,7 @@ export function requestPiRpcOutcome<T>(
 	command: Record<string, unknown>,
 	timeoutMs = PI_RPC_TIMEOUT_MS,
 	canDispatch?: () => boolean,
+	finishOnProcessExit?: () => boolean,
 ): Promise<PiRpcOutcome<T>> {
 	const id = `${client.rpcIdPrefix ?? "nsh-rpc"}-${++rpcSequence}`;
 	return new Promise<PiRpcOutcome<T>>((resolve, reject) => {
@@ -73,8 +74,17 @@ export function requestPiRpcOutcome<T>(
 				onMessage: (message) => {
 					if (settled || message.type !== "events") return;
 					for (const event of message.events) {
-						if (event.type !== "rpc_message" || event.sessionKey !== sessionKey)
-							continue;
+						if (event.sessionKey !== sessionKey) continue;
+						if (
+							dispatched &&
+							event.type === "process_state" &&
+							(event.state === "stopped" || event.state === "failed") &&
+							finishOnProcessExit?.()
+						) {
+							noReply();
+							return;
+						}
+						if (event.type !== "rpc_message") continue;
 						const reply = event.message;
 						if (
 							typeof reply !== "object" ||

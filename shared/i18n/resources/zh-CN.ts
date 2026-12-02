@@ -891,6 +891,7 @@ const zhCN = {
 		executeExtensionFailed: "无法执行 Pi Extension 命令",
 		respondExtensionFailed: "无法响应 Pi Extension",
 		extensionPromptTitle: "扩展请求",
+		extensionNoPreview: "此选项没有预览。",
 		extensionPendingInOtherSession: "其他会话有待处理的扩展请求",
 		extensionSwitchToSession: "前往处理",
 		extensionTimeoutSeconds: "{{seconds}} 秒后自动取消",

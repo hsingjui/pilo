@@ -51,6 +51,10 @@ import type { SessionForker } from "../app/shell/session-fork";
 import { sidebarGroups } from "../app/shell/sidebar-projects";
 import { CacheKeepAliveNotice } from "../app/chat/cache-keep-alive-notice";
 import { ChatAgentActivityIndicator } from "../app/chat/chat-agent-activity";
+import {
+	ChatExtensionPrompt,
+	type ChatExtensionUi,
+} from "../app/chat/chat-extension-prompt";
 import { ChatImageLightbox } from "../app/chat/chat-image-lightbox";
 import {
 	ChatMarkdown,
@@ -103,10 +107,6 @@ import { menuListSpacing } from "../app/ui/menu";
 import { MobileDropdownItem, MobileDropdownMenu } from "./mobile-dropdown-menu";
 import type { RemoteChatQueue } from "./remote-chat-queue";
 import {
-	RemoteExtensionDialog,
-	type RemoteExtensionUi,
-} from "./remote-extension-ui";
-import {
 	MobileComposerSkeleton,
 	MobileTextareaComposer,
 } from "./mobile-textarea-composer";
@@ -135,7 +135,7 @@ export interface MobileAppShellProps {
 	composer: ComposerStore;
 	initialProjectId?: string | null;
 	queue?: RemoteChatQueue;
-	extensionUi?: RemoteExtensionUi;
+	extensionUi?: ChatExtensionUi;
 	forker?: Pick<SessionForker, "state" | "forkAssistant">;
 	forkDisabled?: Accessor<boolean>;
 	runConfig?: Pick<
@@ -1363,6 +1363,19 @@ export function MobileAppShell(props: MobileAppShellProps) {
 																availableHeight={viewport.availableHeight}
 															/>
 														) : null}
+														{props.extensionUi ? (
+															<ChatExtensionPrompt
+																ui={props.extensionUi}
+																sessionKey={chatSessionKey}
+																availableHeight={viewport.availableHeight}
+																inputFontSize={() =>
+																	webInputFontSize(token("pilo-ui-text-sm"))
+																}
+																disabled={() =>
+																	props.connectionState() !== "connected"
+																}
+															/>
+														) : null}
 														<MobileTextareaComposer
 															store={composer}
 															assistance={assistance}
@@ -1666,12 +1679,6 @@ export function MobileAppShell(props: MobileAppShellProps) {
 									</Dialog>
 								);
 							}}
-							{props.extensionUi ? (
-								<RemoteExtensionDialog
-									ui={props.extensionUi}
-									sessionKey={chatSessionKey}
-								/>
-							) : null}
 							<AppToastStack
 								toasts={toasts}
 								touch
