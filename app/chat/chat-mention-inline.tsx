@@ -33,6 +33,7 @@ export function ChatMentionInline(props: {
 	path: string;
 	detail?: string;
 	imageUrl?: string;
+	imageName?: string;
 	fontSize: number;
 	fontFamily?: string;
 	selected?: boolean;
@@ -48,7 +49,8 @@ export function ChatMentionInline(props: {
 		Math.max(chatPx(13), Math.round(props.fontSize * 0.92));
 	const tooltipText = () => {
 		if (props.kind === "image") {
-			return props.detail ? `${props.label} · ${props.detail}` : props.label;
+			const name = props.imageName ?? props.label;
+			return props.detail ? `${name} · ${props.detail}` : name;
 		}
 		return props.detail ? `${props.detail}\n${props.path}` : props.path;
 	};

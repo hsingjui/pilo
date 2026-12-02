@@ -114,7 +114,7 @@ function resolveMentionKind(raw: unknown): InlineMentionKind {
 /**
  * 基于 nsh 原生 `RichEditor` 的聊天输入框：
  * - 仅启用纯文本段落与内联原子 mention 节点（关闭所有 Markdown 富文本格式）；
- * - 上传图片、`@文件` 和 `@会话` 在输入框内均以「图标/小缩略图 + 名称 + 悬停完整路径/详情 + 可点击态」内联渲染；
+ * - 上传图片按附件顺序显示短标签，`@文件` 和 `@会话` 保留名称，悬停查看详情；
  * - 向上仍同步现有的纯文本草稿协议（`@"path"` / `@sessionPath`）与独立图片列表 `images`。
  */
 const emptySessions: ReadonlyMap<string, SessionMention> = new Map();
@@ -151,16 +151,16 @@ function SessionRichInput(session: {
 	const focused = signal(false);
 	const composing = signal(false);
 	const imageUrls = new WeakMap<ChatImageAttachment, string>();
-	const imageUrlById = computed(
+	const imagePreviewById = computed(
 		() =>
 			new Map(
-				props.images().map((image) => {
+				props.images().map((image, index) => {
 					let url = imageUrls.get(image);
 					if (!url) {
 						url = `data:${image.mimeType};base64,${image.data}`;
 						imageUrls.set(image, url);
 					}
-					return [image.id, url];
+					return [image.id, { url, index: index + 1 }];
 				}),
 			),
 	);
@@ -242,21 +242,28 @@ function SessionRichInput(session: {
 					const attrs = nodeProps.node.attrs;
 					const kind = resolveMentionKind(attrs.kind);
 					const path = String(attrs.path ?? "");
-					const label = String(attrs.label ?? "");
+					const name = String(attrs.label ?? "");
+					const imagePreview =
+						kind === "image" ? imagePreviewById().get(path) : undefined;
 					return (
 						<ChatMentionInline
 							testID={`chat-composer-mention:${kind}`}
 							kind={kind}
-							label={label}
+							label={
+								imagePreview
+									? t("chat.imageInlineLabel", { index: imagePreview.index })
+									: name
+							}
 							path={path}
 							detail={String(attrs.detail ?? "") || undefined}
-							imageUrl={kind === "image" ? imageUrlById().get(path) : undefined}
+							imageUrl={imagePreview?.url}
+							imageName={imagePreview ? name : undefined}
 							fontSize={props.readingFont().fontSize}
 							fontFamily={props.readingFont().fontFamily}
 							selected={nodeProps.selected}
 							accessibilityLabel={
 								kind === "image"
-									? t("chat.viewImage", { name: label })
+									? t("chat.viewImage", { name })
 									: kind === "file"
 										? t("chat.openFile", { path })
 										: undefined

@@ -154,10 +154,10 @@ test("the @ tabs and rows take the pointer, hover shows full path, and tray remo
 	await app.hover("id:chat-composer-mention:file");
 	await app.waitFor("text:src/chat-user-message-body.tsx");
 
-	// 上传图片在上方附件区和输入框内部均展示，悬停展示详情，移除同步生效。
+	// 附件区保留文件名，输入框内显示短标签，悬停显示详情。
 	await app.press("id:fixture-attach-image");
 	await app.waitFor("id:chat-composer-image >> text:shot.png");
-	expect(app.shows("id:chat-composer-mention:image >> text:shot.png")).toBe(
+	expect(app.shows("id:chat-composer-mention:image >> text:image 1")).toBe(
 		true,
 	);
 	await app.press("id:chat-composer-mention:image");
@@ -169,7 +169,7 @@ test("the @ tabs and rows take the pointer, hover shows full path, and tray remo
 	expect(app.shows("id:chat-composer-attachment:file")).toBe(false);
 	expect(app.shows("id:chat-composer-mention:file")).toBe(false);
 	expect(app.shows("id:chat-composer-image >> text:shot.png")).toBe(true);
-	expect(app.shows("id:chat-composer-mention:image >> text:shot.png")).toBe(
+	expect(app.shows("id:chat-composer-mention:image >> text:image 1")).toBe(
 		true,
 	);
 
@@ -179,7 +179,7 @@ test("the @ tabs and rows take the pointer, hover shows full path, and tray remo
 	expect(app.shows("id:chat-composer-mention:image")).toBe(false);
 	await app.press("id:fixture-switch-chat");
 	await app.waitFor("id:chat-composer-image >> text:shot.png");
-	expect(app.shows("id:chat-composer-mention:image >> text:shot.png")).toBe(
+	expect(app.shows("id:chat-composer-mention:image >> text:image 1")).toBe(
 		true,
 	);
 	await app.press("label:Remove shot.png");
@@ -207,6 +207,24 @@ test("attaching images consecutively separates them with spaces and shows them i
 			"id:composer-last-message >> text:[Image 1: shot.png] [Image 2: shot-2.png]",
 		),
 	).toBe(true);
+});
+
+test("removing the first image renumbers the remaining inline image", async () => {
+	const app = await open("./composer-idle-fixture.tsx", { platform: "macos" });
+	await app.press("id:fixture-attach-image");
+	await app.waitFor("id:chat-composer-mention:image >> text:image 1");
+	await app.press("id:fixture-attach-second-image");
+	await app.waitFor("id:chat-composer-mention:image >> text:image 2");
+
+	await app.press("label:Remove shot.png");
+	await app.waitFor("id:chat-composer-mention:image >> text:image 2", {
+		state: "gone",
+	});
+	await app.waitFor("id:chat-composer-mention:image >> text:image 1");
+	expect(app.count("id:chat-composer-mention:image")).toBe(1);
+	expect(app.shows("id:chat-composer-image >> text:shot-2.png")).toBe(true);
+	await app.hover("id:chat-composer-mention:image");
+	await app.waitFor("text:/shot-2\\.png · /");
 });
 
 test("an @ query without matches, or whose search fails, says so", async () => {
