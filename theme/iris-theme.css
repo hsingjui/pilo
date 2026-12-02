@@ -1,68 +1,68 @@
 /* Built-in Iris: refined violet-indigo palette inspired by T3 Code Iris. */
 @layer base {
 	:root[data-theme-family="iris"] {
-		--background: 258 28% 97.8%;
-		--foreground: 258 24% 13%;
+		--background: 252 12% 98.4%;
+		--foreground: 256 16% 12%;
 		--card: 0 0% 100%;
-		--card-foreground: 256 13% 34%;
+		--card-foreground: 254 9% 34%;
 		--popover: 0 0% 100%;
-		--popover-foreground: 258 24% 13%;
-		--tooltip-background: 258 24% 15%;
-		--tooltip-foreground: 258 28% 96%;
-		--primary: 256 54% 48%;
+		--popover-foreground: 256 16% 12%;
+		--tooltip-background: 256 16% 14%;
+		--tooltip-foreground: 254 16% 96%;
+		--primary: 256 62% 50%;
 		--primary-foreground: 0 0% 100%;
-		--secondary: 258 22% 93%;
-		--secondary-foreground: 258 24% 13%;
-		--muted: 258 22% 93%;
-		--muted-foreground: 256 12% 40%;
-		--hover: 258 24% 94.5%;
-		--hover-foreground: 258 24% 13%;
+		--secondary: 252 11% 92.8%;
+		--secondary-foreground: 256 16% 12%;
+		--muted: 252 11% 92.8%;
+		--muted-foreground: 254 9% 41%;
+		--hover: 252 12% 94.6%;
+		--hover-foreground: 256 16% 12%;
 		--destructive: 354 72% 46%;
 		--destructive-foreground: 0 0% 100%;
-		--border: 258 18% 87%;
-		--input: 258 22% 93%;
-		--input-foreground: 258 24% 13%;
+		--border: 252 11% 87.8%;
+		--input: 252 11% 92.8%;
+		--input-foreground: 256 16% 12%;
 		--input-placeholder: var(--muted-foreground);
-		--input-border: 258 16% 80.5%;
+		--input-border: 252 11% 82.8%;
 		--input-field: 0 0% 100%;
-		--switch-track: 258 16% 80.5%;
-		--ring: 256 64% 60%;
-		--sidebar-background: 258 26% 95%;
-		--sidebar-foreground: 256 18% 26%;
-		--sidebar-foreground-muted: 256 12% 38.5%;
-		--sidebar-primary: 256 54% 48%;
-		--sidebar-hover: 258 22% 90.8%;
-		--sidebar-hover-foreground: 258 24% 13%;
-		--sidebar-selection: 258 26% 87.2%;
-		--sidebar-selection-foreground: 258 28% 13%;
-		--sidebar-border: 258 18% 84.5%;
-		--sidebar-ring: 256 64% 60%;
-		--button-hover: 256 56% 41%;
-		--button-secondary: 258 22% 93%;
-		--button-secondary-foreground: 258 24% 13%;
-		--button-secondary-hover: 258 22% 89.2%;
+		--switch-track: 252 11% 82.8%;
+		--ring: 256 68% 60%;
+		--sidebar-background: 252 12% 95.6%;
+		--sidebar-foreground: 254 12% 27%;
+		--sidebar-foreground-muted: 254 10% 37.5%;
+		--sidebar-primary: 256 62% 50%;
+		--sidebar-hover: 252 12% 91.8%;
+		--sidebar-hover-foreground: 256 16% 12%;
+		--sidebar-selection: 254 16% 89%;
+		--sidebar-selection-foreground: 256 26% 13%;
+		--sidebar-border: 252 11% 86.8%;
+		--sidebar-ring: 256 68% 60%;
+		--button-hover: 256 64% 43%;
+		--button-secondary: 252 11% 92.8%;
+		--button-secondary-foreground: 256 16% 12%;
+		--button-secondary-hover: 252 12% 89.2%;
 		--status-success: 150 60% 29%;
-		--status-warning: 30 72% 36%;
+		--status-warning: 32 72% 36%;
 		--status-danger: 354 72% 46%;
-		--scrollbar-thumb: 258 14% 76.5%;
-		--scrollbar-thumb-hover: 258 13% 64.5%;
-		--scrollbar-thumb-active: 258 13% 52.5%;
-		--code-background: 258 24% 95%;
-		--code-foreground: 258 24% 13%;
-		--code-border: 258 18% 85.5%;
+		--scrollbar-thumb: 254 9% 76%;
+		--scrollbar-thumb-hover: 254 9% 64%;
+		--scrollbar-thumb-active: 254 9% 52%;
+		--code-background: 252 12% 95.6%;
+		--code-foreground: 256 16% 12%;
+		--code-border: 252 11% 86.8%;
 		--code-added: 150 60% 29%;
 		--code-removed: 354 72% 46%;
-		--skeleton-line: 258 18% 90%;
-		--skeleton-line-strong: 258 18% 86%;
-		--syntax-keyword: 258 58% 48%;
+		--skeleton-line: 252 11% 90%;
+		--skeleton-line-strong: 252 11% 86%;
+		--syntax-keyword: 258 62% 49%;
 		--syntax-string: 162 56% 29%;
-		--syntax-number: 24 64% 38%;
-		--syntax-comment: 256 11% 40.5%;
-		--syntax-function: 214 68% 40%;
-		--syntax-variable: 326 48% 42%;
-		--syntax-title: 274 52% 44%;
-		--syntax-attr: 30 58% 36%;
-		--syntax-builtin: 186 64% 31%;
+		--syntax-number: 24 66% 38%;
+		--syntax-comment: 254 9% 41%;
+		--syntax-function: 214 68% 41%;
+		--syntax-variable: 256 16% 16%;
+		--syntax-title: 282 54% 44%;
+		--syntax-attr: 32 60% 36%;
+		--syntax-builtin: 188 64% 31%;
 
 		/* T3-inspired docked sidebar and softer rounded geometry */
 		--pilo-radius-sm: 0.375rem;
@@ -126,27 +126,29 @@
 			)
 		);
 		--pilo-sidebar-selected-border: transparent;
-		--pilo-sidebar-selected-background: hsl(var(--sidebar-selection));
+		--pilo-sidebar-selected-background: hsl(256 62% 54% / 0.11);
 		--pilo-sidebar-selected-foreground: hsl(
 			var(--sidebar-selection-foreground)
 		);
 		--pilo-project-selected-foreground: hsl(
 			var(--sidebar-selection-foreground)
 		);
-		--pilo-mobile-selected-background: hsl(var(--sidebar-selection));
-		--pilo-mobile-confirm-selected-background: hsl(var(--sidebar-selection));
+		--pilo-mobile-selected-background: hsl(256 62% 54% / 0.11);
+		--pilo-mobile-confirm-selected-background: hsl(256 62% 54% / 0.11);
 		--pilo-mobile-selected-ring-width: 0px;
 		--pilo-composer-background: hsl(var(--card));
-		--pilo-composer-border: hsl(var(--border));
-		--pilo-composer-focus-border: hsl(var(--ring));
-		--pilo-shadow-composer: 0 2px 10px rgb(0 0 0 / 0.05);
-		--pilo-shadow-composer-focus: 0 4px 24px rgb(0 0 0 / 0.1);
-		--pilo-user-bubble-bg: hsl(258 26% 91.5%);
-		--pilo-user-bubble-border: hsl(258 20% 84.5%);
+		--pilo-composer-border: hsl(252 11% 85.8%);
+		--pilo-composer-focus-border: hsl(256 62% 54%);
+		--pilo-shadow-composer:
+			0 1px 2px hsl(256 26% 12% / 0.04), 0 4px 14px hsl(256 26% 12% / 0.05);
+		--pilo-shadow-composer-focus:
+			0 0 0 3px hsl(256 68% 58% / 0.15), 0 6px 20px hsl(256 26% 12% / 0.08);
+		--pilo-user-bubble-bg: hsl(254 16% 93.6%);
+		--pilo-user-bubble-border: hsl(254 12% 87%);
 		--pilo-shadow-panel:
-			0 1px 2px rgb(0 0 0 / 0.05), 0 4px 12px rgb(0 0 0 / 0.08);
+			0 1px 2px hsl(256 26% 12% / 0.05), 0 4px 12px hsl(256 26% 12% / 0.07);
 		--pilo-shadow-floating:
-			0 2px 8px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.12);
+			0 2px 8px hsl(256 26% 12% / 0.07), 0 10px 28px hsl(256 26% 12% / 0.11);
 		--pilo-shadow-popover: var(--pilo-shadow-floating);
 		--pilo-menu-background: hsl(var(--popover));
 		--pilo-menu-edge: hsl(var(--border));
@@ -155,93 +157,97 @@
 	}
 
 	.dark:root[data-theme-family="iris"] {
-		--background: 256 24% 12%;
-		--foreground: 258 24% 94%;
-		--card: 256 23% 15.2%;
-		--card-foreground: 256 14% 69%;
-		--popover: 256 22% 18.5%;
-		--popover-foreground: 258 24% 94%;
-		--tooltip-background: 256 20% 24%;
-		--tooltip-foreground: 258 24% 95%;
-		--primary: 256 76% 74%;
-		--primary-foreground: 258 34% 10%;
-		--secondary: 256 19% 21%;
-		--secondary-foreground: 258 24% 92%;
-		--muted: 256 19% 20.5%;
-		--muted-foreground: 256 14% 67%;
-		--hover: 256 20% 23.5%;
-		--hover-foreground: 258 24% 96%;
-		--destructive: 0 84% 72%;
-		--destructive-foreground: 0 30% 10%;
-		--border: 256 18% 22.5%;
-		--input: 256 23% 15.2%;
+		--background: 254 12% 9.8%;
+		--foreground: 254 14% 93.5%;
+		--card: 254 11% 13%;
+		--card-foreground: 254 9% 68%;
+		--popover: 254 11% 15.8%;
+		--popover-foreground: 254 14% 93.5%;
+		--tooltip-background: 254 11% 20.5%;
+		--tooltip-foreground: 254 14% 95%;
+		--primary: 258 80% 74%;
+		--primary-foreground: 256 36% 10%;
+		--secondary: 254 10% 17%;
+		--secondary-foreground: 254 14% 92%;
+		--muted: 254 10% 16.8%;
+		--muted-foreground: 254 9% 62%;
+		--hover: 254 11% 19.2%;
+		--hover-foreground: 254 14% 96%;
+		--destructive: 356 82% 72%;
+		--destructive-foreground: 356 30% 10%;
+		--border: 254 10% 19.2%;
+		--input: 254 11% 13%;
 		--input-foreground: var(--foreground);
 		--input-placeholder: var(--muted-foreground);
-		--input-border: 256 17% 29.5%;
-		--input-field: 256 22% 17.5%;
-		--switch-track: 256 17% 27.5%;
-		--ring: 256 76% 74%;
-		--sidebar-background: 256 26% 9%;
-		--sidebar-foreground: 258 24% 93%;
-		--sidebar-foreground-muted: 256 14% 67%;
-		--sidebar-primary: 256 76% 74%;
-		--sidebar-hover: 256 22% 14.8%;
-		--sidebar-hover-foreground: 258 24% 95%;
-		--sidebar-selection: 256 24% 19.5%;
-		--sidebar-selection-foreground: 256 84% 84%;
-		--sidebar-border: 256 20% 18%;
-		--sidebar-ring: 256 76% 74%;
-		--button-hover: 256 80% 79%;
-		--button-secondary: 256 22% 16.5%;
-		--button-secondary-foreground: 258 24% 94%;
-		--button-secondary-hover: 256 20% 23.5%;
-		--status-success: 154 62% 58%;
+		--input-border: 254 11% 25%;
+		--input-field: 254 11% 15%;
+		--switch-track: 254 10% 23.5%;
+		--ring: 258 80% 74%;
+		--sidebar-background: 255 14% 7.6%;
+		--sidebar-foreground: 254 13% 89%;
+		--sidebar-foreground-muted: 254 9% 61%;
+		--sidebar-primary: 258 80% 74%;
+		--sidebar-hover: 254 12% 13.8%;
+		--sidebar-hover-foreground: 254 14% 95%;
+		--sidebar-selection: 256 16% 17%;
+		--sidebar-selection-foreground: 258 86% 86%;
+		--sidebar-border: 254 11% 16.4%;
+		--sidebar-ring: 258 80% 74%;
+		--button-hover: 258 84% 79%;
+		--button-secondary: 254 11% 15%;
+		--button-secondary-foreground: 254 14% 93.5%;
+		--button-secondary-hover: 254 11% 19.8%;
+		--status-success: 154 60% 58%;
 		--status-warning: 46 92% 68%;
-		--status-danger: 0 84% 72%;
-		--scrollbar-thumb: 256 18% 22.5%;
-		--scrollbar-thumb-hover: 256 18% 30.5%;
-		--scrollbar-thumb-active: 256 18% 36.5%;
-		--code-background: 256 27% 8.5%;
-		--code-foreground: 258 24% 94%;
-		--code-border: 256 20% 18.5%;
-		--code-added: 160 68% 66%;
-		--code-removed: 0 84% 72%;
-		--skeleton-line: 256 19% 19%;
-		--skeleton-line-strong: 256 19% 23.5%;
+		--status-danger: 356 82% 72%;
+		--scrollbar-thumb: 254 10% 19.5%;
+		--scrollbar-thumb-hover: 254 10% 27.5%;
+		--scrollbar-thumb-active: 254 10% 34.5%;
+		--code-background: 255 15% 7.4%;
+		--code-foreground: 254 14% 93%;
+		--code-border: 254 11% 18.2%;
+		--code-added: 160 64% 64%;
+		--code-removed: 356 82% 72%;
+		--skeleton-line: 254 10% 16.5%;
+		--skeleton-line-strong: 254 10% 20.5%;
 		--syntax-keyword: 262 82% 76%;
-		--syntax-string: 164 58% 66%;
+		--syntax-string: 164 58% 65%;
 		--syntax-number: 34 86% 72%;
-		--syntax-comment: 256 14% 58%;
+		--syntax-comment: 254 10% 57%;
 		--syntax-function: 204 82% 74%;
-		--syntax-variable: 258 24% 92%;
+		--syntax-variable: 254 14% 92%;
 		--syntax-title: 288 74% 78%;
 		--syntax-attr: 44 82% 74%;
 		--syntax-builtin: 186 68% 70%;
 
 		--pilo-sidebar-selected-border: transparent;
-		--pilo-sidebar-selected-background: hsl(var(--sidebar-selection));
+		--pilo-sidebar-selected-background: hsl(258 76% 72% / 0.15);
 		--pilo-sidebar-selected-foreground: hsl(
 			var(--sidebar-selection-foreground)
 		);
 		--pilo-project-selected-foreground: hsl(
 			var(--sidebar-selection-foreground)
 		);
-		--pilo-mobile-selected-background: hsl(var(--sidebar-selection));
-		--pilo-mobile-confirm-selected-background: hsl(var(--sidebar-selection));
+		--pilo-mobile-selected-background: hsl(258 76% 72% / 0.15);
+		--pilo-mobile-confirm-selected-background: hsl(258 76% 72% / 0.15);
 		--pilo-composer-background: hsl(var(--card));
-		--pilo-composer-border: hsl(var(--input-border) / 0.8);
-		--pilo-composer-focus-border: hsl(var(--ring) / 0.75);
-		--pilo-shadow-composer: 0 2px 12px rgb(0 0 0 / 0.28);
-		--pilo-shadow-composer-focus: 0 4px 28px rgb(0 0 0 / 0.48);
-		--pilo-user-bubble-bg: hsl(256 22% 20.5%);
-		--pilo-user-bubble-border: hsl(256 20% 27.5%);
+		--pilo-composer-border: hsl(254 11% 22%);
+		--pilo-composer-focus-border: hsl(258 80% 74% / 0.75);
+		--pilo-shadow-composer:
+			inset 0 1px 0 hsl(258 36% 90% / 0.06), 0 4px 16px rgb(0 0 0 / 0.36);
+		--pilo-shadow-composer-focus:
+			inset 0 1px 0 hsl(258 36% 90% / 0.08), 0 0 0 3px hsl(258 80% 74% / 0.16),
+			0 8px 26px rgb(0 0 0 / 0.48);
+		--pilo-user-bubble-bg: hsl(254 12% 16.4%);
+		--pilo-user-bubble-border: hsl(254 11% 23%);
 		--pilo-shadow-panel:
-			0 1px 2px rgb(0 0 0 / 0.4), 0 4px 14px rgb(0 0 0 / 0.45);
+			inset 0 1px 0 hsl(258 36% 90% / 0.06), 0 1px 2px rgb(0 0 0 / 0.4),
+			0 4px 14px rgb(0 0 0 / 0.45);
 		--pilo-shadow-floating:
 			0 2px 10px rgb(0 0 0 / 0.48), 0 10px 30px rgb(0 0 0 / 0.65);
 		--pilo-menu-background: hsl(var(--popover));
 		--pilo-menu-edge: hsl(var(--border));
 		--pilo-menu-shadow:
-			inset 0 0 0 1px hsl(258 40% 90% / 0.09), var(--pilo-shadow-floating);
+			inset 0 0 0 1px hsl(258 36% 90% / 0.09), var(--pilo-shadow-floating);
 	}
 }

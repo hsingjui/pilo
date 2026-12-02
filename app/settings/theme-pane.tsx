@@ -40,7 +40,7 @@ const THEME_FAMILIES = [
 	{ value: "iris", labelKey: "settings.themeFamilyIris" },
 ] as const;
 
-/** One selectable built-in theme chip. */
+/** One selectable built-in theme card with a miniature workspace preview. */
 function ThemeOption(props: {
 	family: BuiltinThemeFamily;
 	label: string;
@@ -58,31 +58,79 @@ function ThemeOption(props: {
 			selected={props.selected}
 			accessibilityLabel={props.label}
 			class={classNames(
-				"h-(--pilo-button-sm-height) flex-row items-center gap-2 rounded-md border border-border/70 bg-background px-2.5 hover:bg-hover active:scale-[0.97] focus-visible:outline-hidden",
-				props.selected && "border-ring",
+				"min-w-[136px] flex-1 basis-[30%] flex-col gap-2 rounded-lg border border-border/75 bg-background p-2 hover:bg-hover active:scale-[0.98] focus-visible:outline-hidden",
+				props.selected && "border-ring bg-hover/40",
 			)}
 			style={tactileTransition("background-color, border-color, scale")}
 			focusVisibleStyle={focusRingStyle(token("ring"))}
 			onPress={props.onSelect}
 		>
-			<View class="flex-row items-center gap-1">
+			<View
+				class="h-14 w-full flex-row overflow-hidden rounded-md border"
+				style={{
+					backgroundColor: preview().canvas,
+					borderColor: preview().border,
+				}}
+			>
 				<View
-					class="h-2.5 w-2.5 rounded-full border border-foreground/20"
-					style={{ backgroundColor: preview().canvas }}
-				/>
-				<View
-					class="h-2.5 w-2.5 rounded-full"
-					style={{ backgroundColor: preview().accent }}
-				/>
-			</View>
-			<Text class="font-sans truncate text-xs font-medium text-foreground">
-				{props.label}
-			</Text>
-			{props.selected ? (
-				<View style={springTransition("opacity, transform", "crisp")}>
-					<Icon name="Check" size={14} color={token("muted-foreground")} />
+					class="w-[34%] flex-col justify-center gap-1 p-1.5"
+					style={{
+						backgroundColor: preview().sidebar,
+						borderRightWidth: 1,
+						borderRightColor: preview().sidebarBorder,
+					}}
+				>
+					<View
+						class="h-1.5 w-full rounded-sm"
+						style={{ backgroundColor: preview().sidebarSelection }}
+					/>
+					<View
+						class="h-1 w-[75%] rounded-sm"
+						style={{ backgroundColor: preview().border }}
+					/>
+					<View
+						class="h-1 w-[88%] rounded-sm"
+						style={{ backgroundColor: preview().border }}
+					/>
 				</View>
-			) : null}
+				<View class="flex-1 flex-col justify-between p-1.5">
+					<View
+						class="h-2 w-[62%] self-end rounded-full border"
+						style={{
+							backgroundColor: preview().bubble,
+							borderColor: preview().bubbleBorder,
+						}}
+					/>
+					<View class="flex-row items-center justify-between gap-1">
+						<View
+							class="h-1.5 w-[55%] rounded-sm"
+							style={{ backgroundColor: preview().muted }}
+						/>
+						<View
+							class="h-2 w-4 rounded-sm"
+							style={{ backgroundColor: preview().accent }}
+						/>
+					</View>
+				</View>
+			</View>
+			<View class="w-full flex-row items-center justify-between gap-1.5 px-0.5">
+				<View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+					<View
+						class="h-2.5 w-2.5 shrink-0 rounded-full"
+						style={{ backgroundColor: preview().accent }}
+					/>
+					<Text class="font-sans truncate text-xs font-medium text-foreground">
+						{props.label}
+					</Text>
+				</View>
+				{() =>
+					props.selected ? (
+						<View style={springTransition("opacity, transform", "crisp")}>
+							<Icon name="Check" size={13} color={token("primary")} />
+						</View>
+					) : null
+				}
+			</View>
 		</BaseButton>
 	);
 }

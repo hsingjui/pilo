@@ -73,15 +73,38 @@ function readThemeColor(
 	return typeof value === "string" ? value : "";
 }
 
+export interface ThemePreviewPalette {
+	canvas: string;
+	accent: string;
+	sidebar: string;
+	sidebarBorder: string;
+	sidebarSelection: string;
+	border: string;
+	bubble: string;
+	bubbleBorder: string;
+	muted: string;
+}
+
 /** Preview colors for the appearance picker, derived from the theme JSON. */
 export function themePreviewColors(
 	family: BuiltinThemeFamily,
 	scheme: "light" | "dark",
-): { canvas: string; accent: string } {
+): ThemePreviewPalette {
 	const { cssVars } = BUILTIN_THEMES[family];
 	return {
 		canvas: readThemeColor(cssVars, scheme, "background"),
 		accent: readThemeColor(cssVars, scheme, "primary"),
+		sidebar: readThemeColor(cssVars, scheme, "sidebar-background"),
+		sidebarBorder: readThemeColor(cssVars, scheme, "sidebar-border"),
+		sidebarSelection: readThemeColor(
+			cssVars,
+			scheme,
+			"pilo-sidebar-selected-background",
+		),
+		border: readThemeColor(cssVars, scheme, "border"),
+		bubble: readThemeColor(cssVars, scheme, "pilo-user-bubble-bg"),
+		bubbleBorder: readThemeColor(cssVars, scheme, "pilo-user-bubble-border"),
+		muted: readThemeColor(cssVars, scheme, "muted"),
 	};
 }
 

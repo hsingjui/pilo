@@ -16,73 +16,72 @@
 		--pilo-ui-text-xl: 20px;
 
 		/*
-		 * Lody Light，解析自内置主题 lody-light.json（经 Lody LODY_ALIAS_RULES
-		 * 解析后的生效值；-ring 因 focusBorder 全透明回落到主色）。
-		 * 侧栏 #F7F8FA。文本色按各自实际渲染的底校准到 ≥4.5:1（含 12px 代码）。
+		 * Lody Light：现代极简工作站，低饱和冷灰基底 + 线性钴蓝主色。
+		 * 文本与 12px 代码均按各自实际渲染底校准到 WCAG AA（≥4.5:1）。
 		 */
 		--background: 0 0% 100%;
-		--foreground: 225 7.1% 11%;
-		--card: 220 23.1% 97.5%;
-		--card-foreground: 220 7.5% 39%;
+		--foreground: 222 14% 11%;
+		--card: 220 14% 98%;
+		--card-foreground: 220 9% 35%;
 		--popover: 0 0% 100%;
-		--popover-foreground: 225 7.1% 11%;
-		--primary: 219.7 82.2% 54%; /* Lody #5B8DEF 压暗一档：白字 4.8:1（AA 正文） */
+		--popover-foreground: 222 14% 11%;
+		--primary: 221 83% 51%; /* 线性钴蓝：白字 5.5:1（AA 正文） */
 		--primary-foreground: 0 0% 100%;
-		--secondary: 216 17.2% 94.3%;
-		--secondary-foreground: 225 7.1% 11%;
-		--muted: 216 17.2% 94.3%;
-		/* 按 muted 面 #eef0f3 校准：4.6:1；白底 5.3:1、card 底 5.0:1 */
-		--muted-foreground: 220 8.9% 43.8%;
-		--hover: 225 15.4% 94.9%;
-		--hover-foreground: 225 7.1% 11%;
-		--destructive: 355.8 71.8% 47.3%;
+		--secondary: 220 13% 94.5%;
+		--secondary-foreground: 222 14% 11%;
+		--muted: 220 12% 94.5%;
+		/* 按 muted 底校准 ≥4.8:1 */
+		--muted-foreground: 220 9% 41.5%;
+		--hover: 220 14% 95%;
+		--hover-foreground: 222 14% 11%;
+		--destructive: 354 72% 46%;
 		--destructive-foreground: 0 0% 100%;
-		--border: 222.9 16.3% 91.6%;
-		--input: 216 12.2% 92%;
-		--input-foreground: 225 7.1% 11%;
+		--border: 220 13% 90.5%;
+		--input: 220 12% 93%;
+		--input-foreground: 222 14% 11%;
 		--input-placeholder: var(--muted-foreground);
-		--input-border: 222 14.7% 86.7%;
+		--input-border: 220 13% 86%;
 		/* Fill of an editable control; stays white on a light canvas. */
 		--input-field: 0 0% 100%;
-		--switch-track: 222 14.7% 86.7%;
-		--ring: 219.7 82.2% 64.7%;
-		--sidebar-background: 220 23.1% 97.5%;
-		--sidebar-foreground: var(--card-foreground);
-		/* 环境名/占位符/图标：比二级文本略深，选中底上也 ≥4.5:1（侧栏底 5.3:1） */
-		--sidebar-foreground-muted: 220 8.9% 42%;
-		--sidebar-primary: 219.7 82.2% 64.7%;
-		--sidebar-hover: 225 15.4% 94.9%;
-		--sidebar-hover-foreground: 225 7.1% 11%;
-		--sidebar-selection-foreground: 225 7.1% 11%;
-		--sidebar-border: 222 13.5% 85.5%;
-		--sidebar-ring: 219.7 82.2% 64.7%;
-		--button-hover: 218.6 65.3% 47%; /* 主按钮 hover 底，白字 5.8:1 */
-		--button-secondary: 216 12.2% 92%;
-		--button-secondary-foreground: 225 7.1% 11%;
-		--button-secondary-hover: 225 15.4% 94.9%;
-		--status-success: 137.2 66% 30%;
-		--status-warning: 24.9 58.9% 41%;
-		--status-danger: 355.8 71.8% 47.3%;
-		--scrollbar-thumb: 220 6.1% 90.4%;
-		--scrollbar-thumb-hover: 220 3.5% 83.3%;
-		--scrollbar-thumb-active: 225 3.1% 74.9%;
-		--code-background: 220 23.1% 97.5%;
-		--code-foreground: 225 7.1% 11%;
-		--code-border: 222 14.7% 86.7%;
-		--code-added: 137.2 66% 30%; /* = status-success */
-		--code-removed: 355.8 71.8% 47.3%; /* = status-danger */
-		--skeleton-line: 222.9 17.9% 92.4%;
-		--skeleton-line-strong: 220 16.3% 89.2%;
-		/* 代码底 #f7f8fa 上全部 ≥4.5:1（12px 代码也是正文） */
-		--syntax-keyword: 230.9 60.9% 58.2%;
-		--syntax-string: 10.4 38.3% 47.8%;
-		--syntax-number: 191.2 49.2% 36.3%;
-		--syntax-comment: 120 7.3% 41%;
-		--syntax-function: 95.8 39.9% 34.8%;
-		--syntax-variable: 30.6 41.9% 40.6%;
-		--syntax-title: 172 51.3% 32.5%;
-		--syntax-attr: 30.6 41.9% 40.6%;
-		--syntax-builtin: 50.2 72.9% 29.5%;
+		--switch-track: 220 13% 85.5%;
+		--ring: 221 83% 58%;
+		--sidebar-background: 220 14% 96.8%;
+		--sidebar-foreground: 222 11% 28%;
+		/* 环境名/占位符/图标：选中底上也 ≥4.5:1 */
+		--sidebar-foreground-muted: 220 9% 41.5%;
+		--sidebar-primary: 221 83% 51%;
+		--sidebar-hover: 220 14% 93.2%;
+		--sidebar-hover-foreground: 222 14% 11%;
+		--sidebar-selection-foreground: 222 28% 15%;
+		--sidebar-border: 220 13% 89%;
+		--sidebar-ring: 221 83% 58%;
+		--button-hover: 221 80% 45%; /* 主按钮 hover 底，白字 >6.5:1 */
+		--button-secondary: 220 13% 93.5%;
+		--button-secondary-foreground: 222 14% 11%;
+		--button-secondary-hover: 220 14% 90.5%;
+		--status-success: 148 64% 29%;
+		--status-warning: 32 76% 36%;
+		--status-danger: 354 72% 46%;
+		--scrollbar-thumb: 220 8% 84%;
+		--scrollbar-thumb-hover: 220 7% 72%;
+		--scrollbar-thumb-active: 220 7% 60%;
+		--code-background: 220 16% 97.2%;
+		--code-foreground: 222 14% 12%;
+		--code-border: 220 13% 89%;
+		--code-added: 148 64% 29%; /* = status-success */
+		--code-removed: 354 72% 46%; /* = status-danger */
+		--skeleton-line: 220 14% 92%;
+		--skeleton-line-strong: 220 14% 88.5%;
+		/* 代码底上全部 ≥4.5:1 */
+		--syntax-keyword: 224 72% 48%;
+		--syntax-string: 152 56% 30%;
+		--syntax-number: 24 76% 39%;
+		--syntax-comment: 220 9% 42%;
+		--syntax-function: 262 58% 48%;
+		--syntax-variable: 222 14% 16%;
+		--syntax-title: 194 74% 32%;
+		--syntax-attr: 34 72% 36%;
+		--syntax-builtin: 338 62% 44%;
 
 		/* Sizing / motion */
 		--control-h: 36px;
@@ -90,13 +89,16 @@
 		--dur-2: 180ms;
 		--ease: cubic-bezier(0.2, 0, 0, 1);
 
-		/* 主题族可调维度：lody 默认值。气泡圆角 = rounded-2xl，composer = rounded-xl。 */
-		--pilo-bubble-radius: 1rem;
-		--pilo-composer-radius: 0.75rem;
+		/* 主题族可调维度：lody 默认值。 */
+		--pilo-bubble-radius: 0.875rem;
+		--pilo-composer-radius: 0.875rem;
 		--pilo-display-font-family: var(--pilo-page-font-family);
-		--pilo-shadow-composer: 0 0 #0000;
-		--pilo-user-bubble-bg: hsl(var(--foreground) / 0.05);
-		--pilo-user-bubble-border: hsl(var(--foreground) / 0.08);
+		--pilo-shadow-composer:
+			0 1px 2px hsl(222 28% 12% / 0.04), 0 4px 14px hsl(222 28% 12% / 0.05);
+		--pilo-shadow-composer-focus:
+			0 0 0 3px hsl(221 83% 54% / 0.14), 0 6px 20px hsl(222 28% 12% / 0.08);
+		--pilo-user-bubble-bg: hsl(220 16% 95.2%);
+		--pilo-user-bubble-border: hsl(220 14% 89.5%);
 
 		/* Shared component contract: built-ins and custom themes set the same values. */
 		--pilo-radius-xs: 0.125rem;
@@ -289,17 +291,21 @@
 		--pilo-mobile-session-context-height: 3.5rem;
 		--pilo-mobile-session-padding: 0.5rem;
 		--pilo-mobile-session-confirm-padding: 0 0.25rem 0 0.5rem;
-		--pilo-sidebar-selected-border: hsl(var(--sidebar-foreground) / 0.1);
-		--pilo-sidebar-selected-background: hsl(var(--sidebar-foreground) / 0.1);
-		--pilo-sidebar-selected-foreground: hsl(var(--sidebar-foreground));
-		--pilo-project-selected-foreground: hsl(var(--sidebar-foreground));
-		--pilo-mobile-selected-background: hsl(var(--sidebar-foreground) / 0.1);
+		--pilo-sidebar-selected-border: transparent;
+		--pilo-sidebar-selected-background: hsl(221 72% 52% / 0.11);
+		--pilo-sidebar-selected-foreground: hsl(
+			var(--sidebar-selection-foreground)
+		);
+		--pilo-project-selected-foreground: hsl(
+			var(--sidebar-selection-foreground)
+		);
+		--pilo-mobile-selected-background: hsl(221 72% 52% / 0.11);
 		--pilo-mobile-confirm-selected-background: hsl(var(--sidebar-background));
 		--pilo-mobile-selected-ring-width: 1px;
 		--pilo-composer-background: hsl(var(--background));
-		--pilo-composer-border: hsl(var(--foreground) / 0.1);
-		/* 实色焦点环：白底 3.2:1；0.4 透明度只有 1.5:1，聚焦不可见。 */
-		--pilo-composer-focus-border: hsl(var(--ring));
+		--pilo-composer-border: hsl(220 13% 87.5%);
+		/* 实色焦点环：白底 ≥3.5:1，配合柔和聚焦阴影清晰可见。 */
+		--pilo-composer-focus-border: hsl(221 83% 54%);
 
 		/* Overlay stacking */
 		--z-dialog-overlay: 70;
@@ -311,81 +317,96 @@
 
 	.dark {
 		/*
-		 * Lody Dark = bundled Vesper. Keep these values aligned with
-		 * packages/components/.../Vesper-dark-color-theme.json and Lody's alias rules.
-		 * 例外：Vesper 只有一个橙，status-warning 本地改成 50° 黄，否则警告与主色/焦点环同色。
+		 * Lody Dark：深石墨冷灰基底（非死黑）+ 电光蓝强调 + 9 色分层语法表。
+		 * 正文 93.5% 柔白避免纯白光晕刺眼，全部前景与代码均满足 WCAG AA（≥4.5:1）。
 		 */
-		--background: 0 0% 6.3%;
-		--foreground: 0 0% 100%;
-		--card: 0 0% 8.6%;
-		--card-foreground: 0 0% 62.7%;
-		--popover: 0 0% 6.3%;
-		--popover-foreground: 0 0% 100%;
-		--primary: 27.1 100% 80%;
-		--primary-foreground: 0 0% 0%;
-		--secondary: 0 0% 13.7%;
-		--secondary-foreground: 0 0% 62.7%;
-		/* 与页面底 #101010 拉开一档，选中/悬停底在深色下才可见 */
-		--muted: 0 0% 13.7%;
-		--muted-foreground: 0 0% 62.7%;
-		--hover: 0 0% 15.7%;
-		--hover-foreground: 0 0% 100%;
-		--destructive: 0 100% 75.1%;
-		--destructive-foreground: 0 0% 0%;
-		--border: 0 0% 15.7%;
-		--input: 0 0% 11%;
+		--background: 222 10% 9.2%;
+		--foreground: 220 14% 93.5%;
+		--card: 222 10% 12.2%;
+		--card-foreground: 220 9% 68%;
+		--popover: 222 10% 14.8%;
+		--popover-foreground: 220 14% 93.5%;
+		--primary: 217 91% 68%;
+		--primary-foreground: 222 30% 9%;
+		--secondary: 222 9% 16.5%;
+		--secondary-foreground: 220 14% 92%;
+		--muted: 222 9% 16.5%;
+		--muted-foreground: 220 8% 62%;
+		--hover: 222 10% 18.5%;
+		--hover-foreground: 220 14% 96%;
+		--destructive: 356 84% 72%;
+		--destructive-foreground: 356 32% 10%;
+		--border: 222 10% 18.5%;
+		--input: 222 10% 12.2%;
 		--input-foreground: var(--foreground);
 		--input-placeholder: var(--muted-foreground);
-		--input-border: 0 0% 15.7%;
-		--input-field: var(--input);
-		--switch-track: 0 0% 15.7%;
-		--ring: 27.1 100% 80%;
-		--sidebar-background: 0 0% 8.6%;
-		--sidebar-foreground: 0 0% 100%;
-		--sidebar-foreground-muted: 0 0% 62.7%;
-		--sidebar-primary: 27.1 100% 80%;
-		--sidebar-hover: 0 0% 15.7%;
-		--sidebar-hover-foreground: 0 0% 62.7%;
-		--sidebar-selection-foreground: 27.1 100% 80%;
-		--sidebar-border: 0 0% 15.7%;
-		--sidebar-ring: 27.1 100% 80%;
-		--button-hover: 26.9 100% 82.9%;
-		--button-secondary: 0 0% 11%;
-		--button-secondary-foreground: 0 0% 100%;
-		--button-secondary-hover: 0 0% 15.7%;
-		--status-success: 151 60% 52%;
-		/* 主色是 27° 橙，警告取 50° 黄：并排时不会与主色/焦点环混淆 */
-		--status-warning: 50 100% 72%;
-		--status-danger: 0 100% 75.1%;
-		--scrollbar-thumb: 0 0% 14.5%;
-		--scrollbar-thumb-hover: 0 0% 20.4%;
-		--scrollbar-thumb-active: 0 0% 20.4%;
-		--code-background: 0 0% 5.5%;
-		--code-foreground: 0 0% 100%;
-		--code-border: 0 0% 15.7%;
-		--code-added: 164.1 100% 80%;
-		--code-removed: 0 100% 75.1%;
-		--skeleton-line: 0 0% 13.7%;
-		--skeleton-line-strong: 0 0% 16.5%;
-		--syntax-keyword: 0 0% 62.7%;
-		--syntax-string: 164.1 100% 80%;
-		--syntax-number: 27.1 100% 80%;
-		--syntax-comment: 0 0% 54.5%;
-		--syntax-function: 27.1 100% 80%;
-		--syntax-variable: 0 0% 100%;
-		--syntax-title: 27.1 100% 80%;
-		--syntax-attr: 0 0% 100%;
-		--syntax-builtin: 27.1 100% 80%;
+		--input-border: 222 10% 23%;
+		--input-field: 222 10% 14.2%;
+		--switch-track: 222 10% 23%;
+		--ring: 217 91% 68%;
+		--sidebar-background: 222 12% 7.2%;
+		--sidebar-foreground: 220 12% 88%;
+		--sidebar-foreground-muted: 220 8% 61%;
+		--sidebar-primary: 217 91% 68%;
+		--sidebar-hover: 222 10% 13.5%;
+		--sidebar-hover-foreground: 220 14% 95%;
+		--sidebar-selection-foreground: 217 92% 84%;
+		--sidebar-border: 222 10% 16%;
+		--sidebar-ring: 217 91% 68%;
+		--button-hover: 217 94% 73%;
+		--button-secondary: 222 10% 14.5%;
+		--button-secondary-foreground: 220 14% 93.5%;
+		--button-secondary-hover: 222 10% 19%;
+		--status-success: 152 60% 56%;
+		--status-warning: 44 92% 68%;
+		--status-danger: 356 84% 72%;
+		--scrollbar-thumb: 222 9% 19%;
+		--scrollbar-thumb-hover: 222 9% 27%;
+		--scrollbar-thumb-active: 222 9% 34%;
+		--code-background: 222 13% 6.8%;
+		--code-foreground: 220 14% 93%;
+		--code-border: 222 10% 17.5%;
+		--code-added: 154 64% 64%;
+		--code-removed: 356 84% 72%;
+		--skeleton-line: 222 9% 16%;
+		--skeleton-line-strong: 222 9% 20%;
+		--syntax-keyword: 217 86% 74%;
+		--syntax-string: 156 60% 65%;
+		--syntax-number: 34 90% 72%;
+		--syntax-comment: 220 9% 56%;
+		--syntax-function: 262 82% 78%;
+		--syntax-variable: 220 16% 91%;
+		--syntax-title: 192 78% 68%;
+		--syntax-attr: 44 84% 72%;
+		--syntax-builtin: 346 78% 75%;
 
-		--pilo-project-selected-foreground: hsl(var(--sidebar-foreground) / 0.75);
-		--pilo-composer-background: hsl(var(--input));
-		--pilo-composer-border: hsl(var(--input-border) / 0.7);
-		/* 暗色橙色实色过亮；0.5 在输入框底上 3.8:1。 */
-		--pilo-composer-focus-border: hsl(var(--ring) / 0.5);
+		--pilo-sidebar-selected-border: transparent;
+		--pilo-sidebar-selected-background: hsl(217 75% 65% / 0.15);
+		--pilo-sidebar-selected-foreground: hsl(
+			var(--sidebar-selection-foreground)
+		);
+		--pilo-project-selected-foreground: hsl(
+			var(--sidebar-selection-foreground)
+		);
+		--pilo-mobile-selected-background: hsl(217 75% 65% / 0.15);
+		--pilo-user-bubble-bg: hsl(222 11% 15.8%);
+		--pilo-user-bubble-border: hsl(222 11% 22.5%);
+		--pilo-composer-background: hsl(var(--card));
+		--pilo-composer-border: hsl(222 10% 21%);
+		--pilo-composer-focus-border: hsl(217 86% 66% / 0.72);
+		--pilo-shadow-composer:
+			inset 0 1px 0 hsl(220 30% 90% / 0.06), 0 4px 16px rgb(0 0 0 / 0.34);
+		--pilo-shadow-composer-focus:
+			inset 0 1px 0 hsl(220 30% 90% / 0.08), 0 0 0 3px hsl(217 91% 68% / 0.16),
+			0 8px 26px rgb(0 0 0 / 0.45);
 
 		--pilo-shadow-panel:
-			0 1px 1px hsl(0 0% 0% / 0.35), 0 14px 44px hsl(0 0% 0% / 0.55);
+			inset 0 1px 0 hsl(220 30% 90% / 0.06), 0 1px 2px hsl(0 0% 0% / 0.38),
+			0 14px 44px hsl(0 0% 0% / 0.55);
 		--pilo-shadow-popover:
-			0 2px 6px hsl(0 0% 0% / 0.45), 0 22px 70px hsl(0 0% 0% / 0.65);
+			inset 0 1px 0 hsl(220 30% 90% / 0.08), 0 2px 6px hsl(0 0% 0% / 0.45),
+			0 22px 70px hsl(0 0% 0% / 0.65);
+		--pilo-menu-shadow:
+			inset 0 0 0 1px hsl(220 30% 90% / 0.09), var(--pilo-shadow-popover);
 	}
 }
