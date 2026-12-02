@@ -95,6 +95,8 @@ export function createWebChatScrollFollower(
 	let following = initiallyFollowing;
 	let followingBeforeSuspend: boolean | undefined;
 	let pausedForDisclosure = false;
+	// The next content resize answers the disclosure the user just pressed.
+	let disclosureLayoutPending = false;
 	let dragging = false;
 	let touchActive = false;
 	let touchMoved = false;
@@ -126,6 +128,7 @@ export function createWebChatScrollFollower(
 
 	const updateFollowing = (value: boolean) => {
 		pausedForDisclosure = false;
+		disclosureLayoutPending = false;
 		following = value;
 	};
 
@@ -355,13 +358,21 @@ export function createWebChatScrollFollower(
 			const viewportShrank =
 				prevViewportHeight > 0 && metrics.clientHeight < prevViewportHeight - 1;
 
-			// A finished reply can fold its live work and clamp the list to the
-			// new end without a user scroll. Restore following before the next resize.
+			const contentShrank = metrics.contentHeight < contentHeight;
+			const collapsedDisclosure =
+				disclosureLayoutPending && pausedForDisclosure && contentShrank;
+			if (metrics.contentHeight !== contentHeight) {
+				disclosureLayoutPending = false;
+			}
+			// Collapsing details opened while following resumes following, even
+			// when the streaming reply has grown past the old end meanwhile.
+			// A finished reply can also fold its live work and clamp the list to
+			// the new end without a user scroll. Restore following before the next resize.
 			if (
-				metrics.contentHeight < contentHeight &&
+				contentShrank &&
 				!isInteracting() &&
 				!scrollingUp &&
-				isNearEnd(metrics)
+				(collapsedDisclosure || isNearEnd(metrics))
 			) {
 				updateFollowing(true);
 			}
@@ -481,6 +492,7 @@ export function createWebChatScrollFollower(
 		pauseForDisclosure(metrics: WebChatScrollMetrics) {
 			clearUserPinOverrides();
 			pausedForDisclosure ||= following;
+			disclosureLayoutPending = pausedForDisclosure;
 			following = false;
 			lastOffset = metrics.scrollTop;
 		},

@@ -120,7 +120,10 @@ interface WebChatViewport extends ChatScrollElementLike {
 	): void;
 }
 
-function observeWebChatEnd(initiallyFollowing: boolean) {
+function observeWebChatEnd(
+	initiallyFollowing: boolean,
+	onExtentChange: (metrics: WebChatScrollMetrics) => void,
+) {
 	type HostVisualViewport = {
 		height: number;
 		addEventListener(type: "resize", listener: () => void): void;
@@ -288,7 +291,10 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 	};
 	const resize = new host.ResizeObserver(() => {
 		// Correct the rendered offset before paint, after nsh has applied its layout.
-		if (!suspended()) applyCommand(follower.onResize(readMetrics(), nowMs()));
+		if (suspended()) return;
+		applyCommand(follower.onResize(readMetrics(), nowMs()));
+		// A reply growing below a paused list does not scroll it.
+		onExtentChange(readMetrics());
 	});
 
 	const visualViewport = host.visualViewport ?? null;
@@ -591,6 +597,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const paused = untracked(followPaused);
 		webEnd = observeWebChatEnd(
 			restore === null && !paused && !userScrolledBeforeAttach,
+			(metrics) =>
+				away.set(shouldShowChatScrollToLatest(metrics, untracked(away))),
 		);
 		if (!webEnd) return false;
 		cancelWebEndAttachment?.();

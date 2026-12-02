@@ -274,6 +274,54 @@ test("preserves disclosure pause and resumes when disclosure collapses near bott
 	assert.equal(follower.isFollowing(), true);
 });
 
+test("collapsing a disclosure resumes following after the reply grew past the old end", () => {
+	let now = 1000;
+	const follower = createWebChatScrollFollower(
+		metrics(1400, 2000, 600, 2000),
+		true,
+	);
+
+	follower.pauseForDisclosure(metrics(1400, 2000, 600, 2000));
+	now += 16;
+	assert.equal(
+		follower.onResize(metrics(1400, 2300, 600, 2300), now).scrollTop,
+		null,
+	);
+	// The streaming reply keeps growing below while the details are open.
+	now += 500;
+	assert.equal(
+		follower.onResize(metrics(1400, 2700, 600, 2700), now).scrollTop,
+		null,
+	);
+	assert.equal(follower.isFollowing(), false);
+
+	follower.pauseForDisclosure(metrics(1400, 2700, 600, 2700));
+	now += 16;
+	assert.equal(
+		follower.onResize(metrics(1400, 2400, 600, 2400), now).scrollTop,
+		1800,
+	);
+	assert.equal(follower.isFollowing(), true);
+});
+
+test("a reply folding its work does not end a disclosure pause away from the end", () => {
+	let now = 1000;
+	const follower = createWebChatScrollFollower(
+		metrics(1400, 2000, 600, 2000),
+		true,
+	);
+
+	follower.pauseForDisclosure(metrics(1400, 2000, 600, 2000));
+	now += 16;
+	follower.onResize(metrics(1400, 2600, 600, 2600), now);
+	now += 500;
+	assert.equal(
+		follower.onResize(metrics(1400, 2400, 600, 2400), now).scrollTop,
+		null,
+	);
+	assert.equal(follower.isFollowing(), false);
+});
+
 test("touch tap on a disclosure at bottom expands downward without jumping upward", () => {
 	let now = 1000;
 	const follower = createWebChatScrollFollower(
