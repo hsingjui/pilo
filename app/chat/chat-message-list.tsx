@@ -1,10 +1,8 @@
 import {
 	computed,
-	effect,
 	type JSX,
 	type ListSlot,
 	platform,
-	signal,
 	Text,
 	untracked,
 	View,
@@ -13,7 +11,6 @@ import {
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import { t } from "../shell/i18n";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
-import { workDurationText } from "./chat-activity-labels";
 import { ChatAgentActivityIndicator } from "./chat-agent-activity";
 import { defaultChatWorkPreferences } from "./chat-assistant-message";
 import { ChatCompactWorkHeader } from "./chat-compact-activity";
@@ -77,28 +74,6 @@ export interface ChatMessageListProps {
 
 const noMessages: readonly ChatMessage[] = [];
 
-function ChatWaitingDuration(props: { startedAtMs: () => number | undefined }) {
-	const now = signal(performance.now());
-	effect(() => {
-		if (props.startedAtMs() === undefined) return;
-		now.set(performance.now());
-		const timer = setInterval(() => now.set(performance.now()), 1_000);
-		return () => clearInterval(timer);
-	});
-	return () => {
-		const start = props.startedAtMs();
-		return start === undefined ? null : (
-			<Text class="font-sans text-xs tabular-nums text-muted-foreground">
-				{() =>
-					t("chat.workingDuration", {
-						duration: workDurationText(Math.max(0, now() - start)),
-					})
-				}
-			</Text>
-		);
-	};
-}
-
 /**
  * The messages of the open chat. Each chat gets a list of its own, so one
  * chat's rows and scroll position never show under another.
@@ -138,7 +113,6 @@ export function ChatMessageList(props: ChatMessageListProps) {
 			return (
 				<ConversationColumn class="flex-row flex-wrap items-center gap-2 py-3">
 					{status}
-					<ChatWaitingDuration startedAtMs={waitingClockStartedAtMs} />
 				</ConversationColumn>
 			);
 		}
