@@ -70,6 +70,20 @@ export function chatSubmissionMessage(submission: ChatSubmission): string {
 	return submission.message ?? submission.text;
 }
 
+export function chatSubmissionRpcFields(submission: ChatSubmission) {
+	const message = chatSubmissionMessage(submission);
+	return {
+		message,
+		// Host-only; the naming model should not receive generated image references.
+		...(message !== submission.text
+			? { piloTitlePrompt: submission.text }
+			: {}),
+		...(submission.images.length > 0
+			? { images: toPiImageContents(submission.images) }
+			: {}),
+	};
+}
+
 export function chatImageReferences(
 	images: readonly Pick<ChatImageAttachment, "id" | "name">[],
 	format: (reference: { index: number; name: string }) => string,

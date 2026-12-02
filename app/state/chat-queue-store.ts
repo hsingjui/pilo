@@ -6,8 +6,8 @@ import { userErrorMessage } from "@shared/app-error";
 import { retainChatFiles } from "@shared/chat/chat-file-lifecycle";
 import {
 	chatSubmissionMessage,
+	chatSubmissionRpcFields,
 	createChatSubmission,
-	toPiImageContents,
 	type ChatSubmission,
 } from "@shared/chat/chat-submission";
 import { randomId } from "@shared/random-id";
@@ -730,10 +730,7 @@ export class ChatQueueStore implements ComposerQueue {
 				type,
 				...(type === "follow_up" ? { piloStartIfIdle: true } : {}),
 				piloQueueOwner: this.queueOwner,
-				message: chatSubmissionMessage(submission),
-				...(submission.images.length > 0
-					? { images: toPiImageContents(submission.images) }
-					: {}),
+				...chatSubmissionRpcFields(submission),
 			},
 			120_000,
 			canDispatch,

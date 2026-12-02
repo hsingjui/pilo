@@ -1,3 +1,4 @@
+mod auto_title;
 mod event_sink;
 mod idle_cache;
 mod project_lifecycle;
@@ -327,7 +328,7 @@ impl ChatSessions {
                 registry
                     .snapshots
                     .insert(session_key.to_owned(), reader.clone());
-                let turn = match project.connection.kind {
+                let mut turn = match project.connection.kind {
                     // CLI temporary sessions are read back by snapshot; other noSession
                     // chats keep the truncated snapshot their clients expect.
                     _ if launch.no_session
@@ -338,11 +339,12 @@ impl ChatSessions {
                     pilo_domain::ConnectionKind::Local => turn_projection::SessionTurn::new(true),
                     _ => turn_projection::SessionTurn::new_remote(reader),
                 };
-                let turn = if session_path.is_none() && !launch.no_session {
-                    turn.allow_unwritten()
-                } else {
-                    turn
-                };
+                if session_path.is_none() && !launch.no_session {
+                    turn = turn.allow_unwritten();
+                    if !crate::session_ops::is_cli_session_key(session_key) {
+                        turn.auto_title = StdMutex::new(auto_title::AutoTitle::Waiting(None));
+                    }
+                }
                 let process = Arc::new(ChatProcess {
                     events: events.clone(),
                     turn: Arc::new(turn),

@@ -17,6 +17,7 @@ use super::{
         session_snapshot::PiSessionSnapshot,
     },
     ChatProcess, ChatSessionLaunch, ChatSessions,
+    auto_title::AutoTitleSink,
     event_sink::ChatEventSink,
 };
 
@@ -68,22 +69,27 @@ impl ChatSessions {
                 "noSession": process.no_session,
             }),
         );
+        let sink = AutoTitleSink {
+            process: Arc::downgrade(process),
+            servers: Arc::downgrade(&servers),
+            chat: ChatEventSink {
+                turn: Arc::clone(&process.turn),
+                events,
+                session_key: session_key.to_owned(),
+                project_id: project.id.clone(),
+                control_reply: Arc::clone(&process.control_reply),
+                initialization_stderr: Arc::clone(&process.initialization_stderr),
+                session_path: Arc::clone(&process.session_path),
+                active_turn: Arc::clone(&process.active_turn),
+                compacting: Arc::clone(&process.compacting),
+                pending_prompt_id: Arc::clone(&process.pending_prompt_id),
+                closed: Arc::clone(&process.closed),
+            },
+        };
         let result = session
             .spawn(
                 servers,
-                ChatEventSink {
-                    turn: Arc::clone(&process.turn),
-                    events,
-                    session_key: session_key.to_owned(),
-                    project_id: project.id.clone(),
-                    control_reply: Arc::clone(&process.control_reply),
-                    initialization_stderr: Arc::clone(&process.initialization_stderr),
-                    session_path: Arc::clone(&process.session_path),
-                    active_turn: Arc::clone(&process.active_turn),
-                    compacting: Arc::clone(&process.compacting),
-                    pending_prompt_id: Arc::clone(&process.pending_prompt_id),
-                    closed: Arc::clone(&process.closed),
-                },
+                sink,
                 project,
                 PiLaunchOptions {
                     session_path,

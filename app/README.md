@@ -41,8 +41,10 @@ snapshots. `listSessions(projectId)` reconciles the session index and returns
 saved sessions, not live chat state.
 `searchSessions(projectId, query, limit?)` searches saved message text and
 returns matches with the session path and ID, role, snippet, and timestamp.
-`generateSessionTitle(projectId, message)` uses the connection's naming
-model and returns a title, or `null` if no title is available.
+The Host automatically names new desktop and Remote WebUI chats using the
+connection's naming model, even if the sending client disconnects.
+`generateSessionTitle(projectId, message)` only returns a proposed title (or
+`null` if unavailable); it does not change the session.
 `searchProjectFiles(projectId, query)` returns the project-relative file
 paths matching a query, for composer `@` mentions.
 `uploadChatFile(projectId, name, data)` stores a composer attachment inside

@@ -213,6 +213,9 @@ impl ChatSessions {
             .and_then(|fields| fields.remove("piloStartIfIdle"))
             .and_then(|value| value.as_bool())
             .unwrap_or(false);
+        let title_prompt = command
+            .as_object_mut()
+            .and_then(|fields| fields.remove("piloTitlePrompt"));
         let command_type = command["type"].as_str().unwrap_or("unknown");
         // A queue owner marks steering submissions from the shared composer.
         let owned = command["piloQueueOwner"]
@@ -316,6 +319,13 @@ impl ChatSessions {
             session.stream_id(),
             json!({ "command": command_type, "id": command_id, "lockWaitMs": lock_wait_ms }),
         );
+        // Manual naming wins, and switches can reuse the same Pi generation.
+        if matches!(
+            command_type.as_str(),
+            "set_session_name" | "new_session" | "switch_session" | "fork" | "clone"
+        ) {
+            process.disable_auto_title();
+        }
         // Protect the gap between accepting a prompt and its first Pi event.
         let work_flag = match command_type.as_str() {
             "prompt" => Some(&process.active_turn),
@@ -334,12 +344,18 @@ impl ChatSessions {
         let mut owns_prompt_flag = false;
         if command_type == "prompt"
             && !was_active
-            && let Some(id) = command_id.clone()
+            && let Some(id) = command_id.as_deref()
         {
             *process
                 .pending_prompt_id
                 .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(id);
+                .unwrap_or_else(|error| error.into_inner()) = Some(id.to_owned());
+            let text = title_prompt
+                .as_ref()
+                .and_then(Value::as_str)
+                .or_else(|| command["message"].as_str())
+                .unwrap_or_default();
+            process.capture_title_prompt(session.snapshot().generation, id, text);
             owns_prompt_flag = true;
         }
         let prompt_path = if matches!(command_type.as_str(), "prompt" | "steer" | "follow_up") {

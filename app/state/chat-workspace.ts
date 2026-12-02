@@ -6,7 +6,6 @@ import type { ComposerDraftTextStorage } from "../composer/composer-drafts";
 import { AppToasts } from "../shell/app-toasts";
 import type { DesktopShell } from "../shell/desktop-shell";
 import { t } from "../shell/i18n";
-import { createSessionAutoTitle } from "../shell/session-auto-title";
 import type { AppStore } from "./app-store";
 import type { ChatRunConfigStore } from "./chat-run-config";
 import type { ChatTranscriptStore } from "./chat-transcript-store";
@@ -14,9 +13,8 @@ import type { ModelCatalogStore } from "./model-catalog";
 
 /**
  * The composer a chat workspace shows, wired the same way on desktop and
- * Remote WebUI: drafts and toasts go through the app store, prompts start a
- * turn and ask for an automatic title, `/new` returns to the project, and
- * `/compact` refreshes the run config.
+ * Remote WebUI: drafts and toasts go through the app store, `/new` returns
+ * to the project, and `/compact` refreshes the run config.
  */
 export function createWorkspaceComposer(deps: {
 	client: HostClient;
@@ -34,13 +32,6 @@ export function createWorkspaceComposer(deps: {
 	onNewChat?: (projectId: string | null | undefined) => void;
 }): ComposerStore {
 	const { client, store, chat, catalog, runConfig } = deps;
-	const nameSession = createSessionAutoTitle(client, (target, error) => {
-		if (composer.target()?.sessionKey !== target.sessionKey) return;
-		deps.toasts.show({
-			variant: "error",
-			title: `${t("settings.automaticNamingFailed")}: ${userErrorMessage(error)}`,
-		});
-	});
 	const composer = new ComposerStore({
 		client,
 		shell: deps.shell,
@@ -57,10 +48,7 @@ export function createWorkspaceComposer(deps: {
 		onPendingDraft: (target, text) => store.setPendingDraft(target, text),
 		onUnsentDraft: (target, text) => store.setUnsentDraft(target, text),
 		onSendIssue: (target, change) => store.updateSendIssue(target, change),
-		onPromptStarted: (target, text) => {
-			store.confirmDraft(target, text);
-			nameSession(target, text);
-		},
+		onPromptStarted: (target, text) => store.confirmDraft(target, text),
 		onNewChat: () => {
 			const projectId =
 				composer.target()?.projectId ?? store.state().navigation.projectId;
@@ -71,6 +59,20 @@ export function createWorkspaceComposer(deps: {
 			void runConfig.refresh();
 		},
 		onNotice: (notice) => deps.toasts.show(notice),
+	});
+	store.subscribeLiveEvents((event) => {
+		if (
+			event?.type !== "extension_ui_request" ||
+			event.method !== "notify" ||
+			event.id !== "pilo-auto-title-failed" ||
+			composer.target()?.sessionKey !== event.sessionKey
+		) {
+			return;
+		}
+		deps.toasts.show({
+			variant: "error",
+			title: `${t("settings.automaticNamingFailed")}: ${userErrorMessage(event.message)}`,
+		});
 	});
 	return composer;
 }

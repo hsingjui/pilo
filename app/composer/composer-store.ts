@@ -32,9 +32,9 @@ import {
 import {
 	createChatSubmission,
 	summarizeChatImages,
-	toPiImageContents,
 	chatSubmissionHasContent,
 	chatSubmissionMessage,
+	chatSubmissionRpcFields,
 	type ChatImageAttachment,
 	type ChatSubmission,
 } from "@shared/chat/chat-submission";
@@ -992,18 +992,14 @@ export class ComposerStore {
 		mode: ComposerSendMode,
 		submission: ReturnType<typeof createChatSubmission>,
 	): Record<string, unknown>[] {
-		const images =
-			submission.images.length > 0
-				? { images: toPiImageContents(submission.images) }
-				: {};
-		const message = chatSubmissionMessage(submission);
+		const fields = chatSubmissionRpcFields(submission);
 		switch (mode) {
 			case "steer":
-				return [{ type: "steer", message, ...images }];
+				return [{ type: "steer", ...fields }];
 			case "follow_up":
-				return [{ type: "follow_up", message, ...images }];
+				return [{ type: "follow_up", ...fields }];
 			case "send_now":
-				return [{ type: "abort" }, { type: "prompt", message, ...images }];
+				return [{ type: "abort" }, { type: "prompt", ...fields }];
 		}
 	}
 
@@ -1448,11 +1444,8 @@ export class ComposerStore {
 					target.sessionKey,
 					{
 						type: "prompt",
-						message,
 						...(queueOwner ? { piloQueueOwner: queueOwner } : {}),
-						...(submission.images.length > 0
-							? { images: toPiImageContents(submission.images) }
-							: {}),
+						...chatSubmissionRpcFields(submission),
 					},
 					PROMPT_REPLY_TIMEOUT_MS,
 				);

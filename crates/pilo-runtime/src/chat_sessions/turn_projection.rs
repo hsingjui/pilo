@@ -39,6 +39,7 @@ pub(super) struct SessionTurn {
     enabled: bool,
     in_memory: bool,
     track_started_draft: bool,
+    pub(super) auto_title: Mutex<super::auto_title::AutoTitle>,
     may_be_unwritten: AtomicBool,
     remote: Option<SessionSnapshotReader>,
     state: Mutex<TurnState>,
@@ -382,6 +383,7 @@ impl SessionTurn {
             enabled,
             in_memory: false,
             track_started_draft: false,
+            auto_title: Mutex::default(),
             may_be_unwritten: AtomicBool::new(false),
             remote: None,
             state: Mutex::new(TurnState {
