@@ -808,6 +808,7 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 											] as const
 										).map((tab) => (
 											<BaseButton
+												testID={`chat-composer-mention-tab:${tab.id}`}
 												class={`min-h-9 flex-1 items-center justify-center rounded-md px-2 ${
 													mentionTab() === tab.id ? "bg-hover" : ""
 												}`}

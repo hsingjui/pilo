@@ -420,7 +420,9 @@ export function installMobileViewportSync(): MobileViewportState {
 			}
 		} else if (
 			!composer ||
-			!event.target?.closest?.('[data-testid="chat-composer-send"]')
+			!event.target?.closest?.(
+				'[data-testid="chat-composer-send"], [data-testid^="chat-composer-mention-tab:"]',
+			)
 		) {
 			return;
 		}
