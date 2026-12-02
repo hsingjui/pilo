@@ -11,7 +11,8 @@ mod notifications;
 mod pilo;
 #[cfg(debug_assertions)]
 mod test_fixtures;
-mod updater;
+#[cfg(windows)]
+mod windows_updater;
 
 #[native_module("app/native")]
 fn native(registry: &mut Registry) {
@@ -20,12 +21,14 @@ fn native(registry: &mut Registry) {
         std::process::exit(status);
     }
     #[cfg(windows)]
-    notifications::init_windows_notifications();
+    {
+        notifications::init_windows_notifications();
+        nsh_core::runtime::set_updater_transport(windows_updater::get);
+    }
     registry.module::<AppInfo>();
     registry.module::<dock::DesktopDock>();
     registry.module::<editor_links::DesktopEditorLinks>();
     registry.module::<notifications::DesktopNotifications>();
-    registry.module::<updater::DesktopUpdates>();
     registry.module::<cli_install::DesktopCli>();
     registry.class::<pilo::Pilo>();
     registry.module::<pilo::remote_proxy::RemoteProxy>();

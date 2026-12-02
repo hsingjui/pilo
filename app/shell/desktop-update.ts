@@ -8,7 +8,6 @@ import {
 	signal,
 	untracked,
 } from "nsh";
-import { DesktopUpdates } from "app/native";
 import { Application } from "nsh/desktop";
 import {
 	type AppUpdate,
@@ -152,11 +151,7 @@ async function fetchGitHubReleaseNotes(
  */
 export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 	const updater: DesktopUpdaterApi = {
-		checkForUpdate:
-			options.updater?.checkForUpdate ??
-			(platform.os === "windows"
-				? DesktopUpdates.checkForUpdate
-				: defaultCheckForUpdate),
+		checkForUpdate: options.updater?.checkForUpdate ?? defaultCheckForUpdate,
 		downloadUpdate: options.updater?.downloadUpdate ?? defaultDownloadUpdate,
 		installOnQuit: options.updater?.installOnQuit ?? installOnQuit,
 		installAndRestart:

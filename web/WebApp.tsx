@@ -1,10 +1,18 @@
-import { cleanup, computed, mount, signal, UrlScheme, View } from "nsh";
+import {
+	cleanup,
+	computed,
+	mount,
+	setTheme,
+	signal,
+	UrlScheme,
+	View,
+} from "nsh";
 import { Head } from "nsh/web";
 
 import { isRemotePairingUrl } from "@shared/remote-pairing";
 import { resolveWebFontMetrics } from "@shared/web-font-scale";
 
-import { showStartupTheme } from "../app/shell/appearance";
+import { BUILTIN_THEMES, showStartupTheme } from "../app/shell/appearance";
 import { appLocale, initializeI18n, t } from "../app/shell/i18n";
 import { Spinner } from "../app/ui/spinner";
 import { ErrorState } from "../app/ui/state-view";
@@ -231,4 +239,6 @@ function WebAppRoot() {
 	);
 }
 
+// nsh 0.8.0 Web bundles can omit the manifest theme; /pair renders before Storage resolves.
+setTheme({ cssVars: BUILTIN_THEMES.lody.cssVars });
 mount(WebAppRoot);

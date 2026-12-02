@@ -1,87 +1,10 @@
-use std::{ffi::c_void, io, ptr, rc::Rc, sync::Arc};
+use std::{ffi::c_void, io, ptr};
 
-use nsh_core::{
-    JsonValue, NodeId, StylePatch,
-    element::{CallbackHandle, ClassInstance, JsClass, JsHost, JsKind, JsRaw, PropError, System},
-    runtime::{PackageVersion, UpdaterHost, UpdaterSink},
-};
+use nsh_core::runtime::UpdaterSink;
 use url::{Position, Url};
 use windows_sys::{Win32::Networking::WinHttp::*, core::w};
 
-pub(super) struct UpdateCall<'a>(pub &'a dyn JsHost);
-
-macro_rules! forward_js_host {
-    ($(fn $name:ident($($arg:ident: $ty:ty),*) $(-> $result:ty)?;)*) => {
-        $(fn $name(&self, $($arg: $ty),*) $(-> $result)? {
-            self.0.$name($($arg),*)
-        })*
-    };
-}
-
-impl JsHost for UpdateCall<'_> {
-    fn system(&self) -> System {
-        let mut system = self.0.system();
-        system.updater = system
-            .updater
-            .map(|host| Arc::new(SystemProxyUpdater(host)) as Arc<dyn UpdaterHost>);
-        system
-    }
-
-    forward_js_host! {
-        fn arg(i: usize) -> JsRaw;
-        fn this() -> JsRaw;
-        fn kind(v: JsRaw) -> JsKind;
-        fn class(v: JsRaw) -> Option<JsClass>;
-        fn bool(v: JsRaw) -> Option<bool>;
-        fn number(v: JsRaw) -> Option<f64>;
-        fn string(v: JsRaw) -> Option<String>;
-        fn bytes(v: JsRaw) -> Option<Vec<u8>>;
-        fn len(v: JsRaw) -> Result<Option<usize>, PropError>;
-        fn index(v: JsRaw, i: usize) -> Result<JsRaw, PropError>;
-        fn field(v: JsRaw, key: &str) -> Result<JsRaw, PropError>;
-        fn keys(v: JsRaw) -> Result<Vec<String>, PropError>;
-        fn date(v: JsRaw) -> Option<f64>;
-        fn to_json(v: JsRaw) -> Result<JsonValue, PropError>;
-        fn describe(v: JsRaw) -> String;
-        fn style(v: JsRaw) -> Result<StylePatch, PropError>;
-        fn node(v: JsRaw) -> Option<NodeId>;
-        fn node_value(id: NodeId) -> JsRaw;
-        fn instance(v: JsRaw) -> Option<Rc<dyn ClassInstance>>;
-        fn callback(v: JsRaw) -> Option<Rc<dyn CallbackHandle>>;
-        fn free(v: JsRaw);
-        fn undefined() -> JsRaw;
-        fn null() -> JsRaw;
-        fn new_bool(b: bool) -> JsRaw;
-        fn new_number(n: f64) -> JsRaw;
-        fn new_string(s: &str) -> Result<JsRaw, PropError>;
-        fn new_bytes(bytes: &[u8]) -> Result<JsRaw, PropError>;
-        fn new_date(millis: f64) -> Result<JsRaw, PropError>;
-        fn new_array(items: Vec<JsRaw>) -> Result<JsRaw, PropError>;
-        fn new_object() -> Result<JsRaw, PropError>;
-        fn set_field(obj: JsRaw, key: &str, value: JsRaw) -> Result<(), PropError>;
-        fn json(v: &JsonValue) -> Result<JsRaw, PropError>;
-        fn wrap(instance: Rc<dyn ClassInstance>) -> Result<JsRaw, PropError>;
-        fn construct(instance: Rc<dyn ClassInstance>) -> Result<JsRaw, PropError>;
-    }
-}
-
-struct SystemProxyUpdater(Arc<dyn UpdaterHost>);
-
-impl UpdaterHost for SystemProxyUpdater {
-    fn config(&self) -> Option<Vec<u8>> {
-        self.0.config()
-    }
-
-    fn running_package(&self) -> Option<PackageVersion> {
-        self.0.running_package()
-    }
-
-    fn get(&self, url: &str, from: u64, sink: UpdaterSink<'_>) -> Result<(), String> {
-        get(url, from, sink)
-    }
-}
-
-fn get(url: &str, from: u64, sink: UpdaterSink<'_>) -> Result<(), String> {
+pub(super) fn get(url: &str, from: u64, sink: UpdaterSink<'_>) -> Result<(), String> {
     let url = Url::parse(url).map_err(|_| String::from("invalid update URL"))?;
     if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
         return Err("the update URL must use HTTPS without credentials".into());
