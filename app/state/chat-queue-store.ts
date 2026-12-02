@@ -269,10 +269,16 @@ export class ChatQueueStore implements ComposerQueue {
 						this.removeLocal(target.sessionKey, entry.id);
 						return "cancelled";
 					}
-					result = await this.send(target, kind, submission, () => {
-						dispatched = !isCancelled();
-						return dispatched;
-					});
+					result = await this.send(
+						target,
+						kind,
+						submission,
+						() => {
+							dispatched = !isCancelled();
+							return dispatched;
+						},
+						entry.id,
+					);
 				} catch (error) {
 					this.removeLocal(target.sessionKey, entry.id);
 					if (!dispatched && isCancelled()) return "cancelled";
@@ -668,7 +674,8 @@ export class ChatQueueStore implements ComposerQueue {
 		type: ComposerQueueKind | "prompt",
 		submission: ChatSubmission,
 		canDispatch?: () => boolean,
-	) {
+		queueEntryId?: number,
+	): Promise<PiPromptResult | undefined> {
 		const outcome = await requestPiRpcOutcome<PiPromptResult>(
 			this.client,
 			target.sessionKey,
@@ -687,6 +694,18 @@ export class ChatQueueStore implements ComposerQueue {
 		if (outcome.type === "reply") return outcome.reply.data;
 		if (outcome.type === "unconfirmed") {
 			retainChatFiles(submission.text);
+			// Pi can publish queue_update before the reply is lost. Do not restore a
+			// duplicate draft or discard the payload for an observed queue entry.
+			if (
+				queueEntryId !== undefined &&
+				this.sessions
+					.get(target.sessionKey)
+					?.local.some(
+						(entry) => entry.id === queueEntryId && entry.observedByPi,
+					)
+			) {
+				return { disposition: "queued" };
+			}
 			throw new Error(t("chat.promptUnconfirmed"));
 		}
 		throw new Error(t("chat.promptNotSent"));

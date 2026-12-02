@@ -338,7 +338,8 @@ Frontend controller eviction alone is not backend process cleanup.
   as a Pi `prompt` with `streamingBehavior` set to `steer` or `followUp`,
   respectively. Preserve the RPC id, queue owner, text, and attachments.
 - **Contract:** Pi decides during prompt preflight whether to queue or start.
-  Keep the local queue entry only for the queued disposition. Raw queue commands
+  Keep the local queue entry for the queued disposition or when Pi already
+  confirmed it in `queue_update` and the reply was lost. Raw queue commands
   without opt-in and slash input keep their existing behavior, so a queued slash
   command cannot execute immediately as an extension command.
 - **Errors:** Server treats the private commands as queued input for stall
