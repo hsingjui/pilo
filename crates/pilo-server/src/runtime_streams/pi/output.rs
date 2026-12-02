@@ -64,6 +64,7 @@ pub(super) fn spawn_output_tasks(
                     trace_pi_rpc_line(&stream_id, &bytes);
                     let mut clear_queue = false;
                     let mut stall_barrier = None;
+                    let mut queue_revision = None;
                     if track_work
                         && should_observe_rpc_event(&bytes, watch_stalls)
                         && let Ok(event) = serde_json::from_slice::<Value>(&bytes)
@@ -81,7 +82,7 @@ pub(super) fn spawn_output_tasks(
                             work.stalled_input_closed = true;
                             stall_barrier = Some(id.to_owned());
                         } else {
-                            work.observe(&event);
+                            queue_revision = work.observe(&event);
                             if watch_stalls {
                                 match event["type"].as_str() {
                                     Some("agent_end") => {
@@ -147,13 +148,7 @@ pub(super) fn spawn_output_tasks(
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clearing_stalled_queue = false;
                     }
-                    if writer
-                        .send(Envelope::event_with_binary(
-                            stream_id.clone(),
-                            "pi.rpc_json",
-                            Value::Null,
-                            vec![bytes],
-                        ))
+                    if send_pi_rpc(&writer, &stream_id, bytes, queue_revision)
                         .await
                         .is_err()
                     {
@@ -195,14 +190,7 @@ pub(super) fn spawn_output_tasks(
         };
         if let Some(bytes) = settle_after_stop {
             // A failed clear must never leave a process that can replay the old queue.
-            let _ = writer
-                .send(Envelope::event_with_binary(
-                    stream_id.clone(),
-                    "pi.rpc_json",
-                    Value::Null,
-                    vec![bytes],
-                ))
-                .await;
+            let _ = send_pi_rpc(&writer, &stream_id, bytes, None).await;
         }
         let code = exit_status.as_ref().and_then(|status| status.code());
         let success = exit_status.as_ref().is_some_and(|status| status.success());
@@ -306,7 +294,7 @@ async fn clear_stalled_pi_queue<R: AsyncBufRead + Unpin>(
             .map_err(|error| error.to_string())?
             .ok_or("Pi exited before clearing its stalled queue")?;
         trace_pi_rpc_line(stream_id, &bytes);
-        if let Ok(event) = serde_json::from_slice::<Value>(&bytes) {
+        let queue_revision = if let Ok(event) = serde_json::from_slice::<Value>(&bytes) {
             if sent
                 && event["type"] == "response"
                 && event["id"] == STALL_CLEAR_QUEUE_ID
@@ -320,17 +308,29 @@ async fn clear_stalled_pi_queue<R: AsyncBufRead + Unpin>(
             }
             work.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .observe(&event);
-        }
-        writer
-            .send(Envelope::event_with_binary(
-                stream_id.to_owned(),
-                "pi.rpc_json",
-                Value::Null,
-                vec![bytes],
-            ))
-            .await?;
+                .observe(&event)
+        } else {
+            None
+        };
+        send_pi_rpc(writer, stream_id, bytes, queue_revision).await?;
     }
+}
+
+async fn send_pi_rpc(
+    writer: &ServerWriter,
+    stream_id: &str,
+    bytes: Vec<u8>,
+    queue_revision: Option<u64>,
+) -> Result<(), String> {
+    let data = queue_revision.map_or(Value::Null, |revision| json!({ "queueRevision": revision }));
+    writer
+        .send(Envelope::event_with_binary(
+            stream_id.to_owned(),
+            "pi.rpc_json",
+            data,
+            vec![bytes],
+        ))
+        .await
 }
 
 async fn write_pi_command(stdin: &Weak<Mutex<ChildStdin>>, command: &Value) -> Result<(), String> {

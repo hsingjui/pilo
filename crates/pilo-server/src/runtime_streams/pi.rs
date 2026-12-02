@@ -38,7 +38,8 @@ struct PiWork {
     active: bool,
     compacting: bool,
     tools: std::collections::HashSet<String>,
-    queued: usize,
+    queue: Value,
+    queue_revision: u64,
     // Mixed or untracked input stays unowned until the queue drains.
     queue_owner: Option<String>,
     clearing_stalled_queue: bool,
@@ -52,6 +53,14 @@ struct PiWork {
 struct PendingCommand {
     kind: String,
     queue_owner: Option<String>,
+}
+
+fn queue_len(event: &Value) -> usize {
+    ["steering", "followUp"]
+        .iter()
+        .filter_map(|key| event.get(*key).and_then(Value::as_array))
+        .map(Vec::len)
+        .sum()
 }
 
 impl PiWork {
@@ -69,7 +78,7 @@ impl PiWork {
     }
 
     fn has_queued_input(&self) -> bool {
-        self.queued != 0
+        queue_len(&self.queue) != 0
     }
 
     fn pending_chat_input(&self) -> impl Iterator<Item = &PendingCommand> {
@@ -92,7 +101,7 @@ impl PiWork {
             .then_some(owner)
     }
 
-    fn observe(&mut self, event: &Value) {
+    fn observe(&mut self, event: &Value) -> Option<u64> {
         match event.get("type").and_then(Value::as_str) {
             Some("agent_start" | "auto_retry_start") => {
                 self.active = true;
@@ -120,22 +129,21 @@ impl PiWork {
             }
             Some("summarization_retry_finished") => self.compacting = false,
             Some("queue_update") => {
-                let queued = ["steering", "followUp"]
-                    .iter()
-                    .filter_map(|key| event.get(*key).and_then(Value::as_array))
-                    .map(Vec::len)
-                    .sum();
+                let queued = queue_len(event);
+                let previous = queue_len(&self.queue);
                 if queued == 0 {
                     self.queue_owner = None;
-                } else if queued > self.queued {
+                } else if queued > previous {
                     let owner = self.pending_queue_owner();
-                    self.queue_owner = if self.queued == 0 || self.queue_owner.as_deref() == owner {
+                    self.queue_owner = if previous == 0 || self.queue_owner.as_deref() == owner {
                         owner.map(str::to_owned)
                     } else {
                         None
                     };
                 }
-                self.queued = queued;
+                self.queue = event.clone();
+                self.queue_revision += 1;
+                return Some(self.queue_revision);
             }
             Some("response") => {
                 let command = event.get("command").and_then(Value::as_str);
@@ -189,6 +197,7 @@ impl PiWork {
             }
             _ => {}
         }
+        None
     }
 }
 
@@ -227,7 +236,13 @@ impl PiProcess {
                 }
             })
             .collect::<Vec<_>>();
-        json!({ "active": work.active || work.has_queued_input() || work.clearing_stalled_queue || !work.pending.is_empty(), "compacting": work.compacting, "dialogs": dialogs })
+        json!({
+            "active": work.active || work.has_queued_input() || work.clearing_stalled_queue || !work.pending.is_empty(),
+            "compacting": work.compacting,
+            "dialogs": dialogs,
+            "queue": work.queue,
+            "queueRevision": work.queue_revision,
+        })
     }
 
     pub(crate) async fn stop(self) -> Result<std::process::ExitStatus, String> {

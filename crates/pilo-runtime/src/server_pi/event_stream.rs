@@ -9,6 +9,7 @@ use tokio::{
 use super::{StateCell, is_live};
 use crate::{
     events::{PiProcessState, RuntimeErrorCode, RuntimeEvent, RuntimeEventSink, RuntimeLogStream},
+    pi_event_adapters::adapt_queue_update,
     pi_events::PiEventAdapter,
     server_client::{SERVER_DISCONNECTED_EVENT, ServerClient, ServerManager},
     server_pi_events::{
@@ -68,6 +69,7 @@ pub(super) fn spawn_event_task<S: RuntimeEventSink>(
     tokio::spawn(async move {
         let mut client = client;
         let mut adapter = PiEventAdapter::default();
+        let mut attached_queue_revision = None;
         let mut buffered_runtime_events = Vec::new();
         let mut flush_tick = tokio::time::interval(Duration::from_millis(RUNTIME_EVENT_BATCH_MS));
         flush_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -126,6 +128,15 @@ pub(super) fn spawn_event_task<S: RuntimeEventSink>(
                                         client = next;
                                         events = next_events;
                                         adapter = PiEventAdapter::default();
+                                        attached_queue_revision =
+                                            snapshot["queueRevision"].as_u64();
+                                        // An older Server may omit the queue. Clear the stale
+                                        // projection instead of claiming it survived the gap.
+                                        for event in
+                                            adapt_queue_update(generation, &snapshot["queue"])
+                                        {
+                                            sink.send(event);
+                                        }
                                         sink.send(RuntimeEvent::PiReattached {
                                             generation,
                                             active: snapshot["active"].as_bool().unwrap_or(false),
@@ -197,6 +208,14 @@ pub(super) fn spawn_event_task<S: RuntimeEventSink>(
                     );
                 }
                 "pi.rpc_json" => {
+                    // The subscription can already hold events from before pi.attach's cut.
+                    if event.data["queueRevision"]
+                        .as_u64()
+                        .zip(attached_queue_revision)
+                        .is_some_and(|(revision, cut)| revision <= cut)
+                    {
+                        continue;
+                    }
                     let Some(bytes) = event.binary.first() else {
                         flush_runtime_events(&sink, &mut buffered_runtime_events);
                         sink.send(RuntimeEvent::RuntimeError {

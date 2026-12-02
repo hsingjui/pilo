@@ -62,8 +62,12 @@ Frontend controller eviction alone is not backend process cleanup.
   For pooled SSH, the launcher is only the bridge; this does not stop the daemon.
 - SSH `--ssh-bridge <scope>` starts or reuses `--ssh-daemon <scope>`. The Host
   subscribes to its original stream before calling `pi.attach({ streamId })`.
-  That read returns `null` for a missing stream or `{ active, compacting, dialogs }`
-  for a live one. `pi_reattached` tells clients to reconcile without resending input.
+  That read returns `null` for a missing stream or
+  `{ active, compacting, dialogs, queue?, queueRevision? }` for a live one.
+  `queue` is the last Pi `queue_update` object (or `null` before the first update).
+  `queueRevision` is a per-process counter also sent in the `pi.rpc_json` event
+  metadata for queue updates. `pi_reattached` tells clients to reconcile without
+  resending input.
 - `pi.check_idle({ streamId })` returns `null` for an idle or missing stream and
   `SSH_LOCAL_PI_RESOURCES_BUSY` for active work. It never stops a process.
   `pi.stop({ streamId, onlyIfIdle: true })` rechecks the same predicate before
@@ -79,6 +83,10 @@ Frontend controller eviction alone is not backend process cleanup.
   to the bridge. A replacement bridge takes over from a stale one. Socket access
   is restricted to the SSH user, and the scope is tied to the live Host and the
   connection configuration. It does not restore a runtime across Host restarts.
+- On SSH reattach, publish the attached queue as `queue_update` before
+  `pi_reattached`. Ignore only queued `pi.rpc_json` events whose `queueRevision`
+  is at or below the attach cut. Other live events are unaffected. If an older
+  Server omits `queue`, clear the stale projection and accept later live updates.
 - Before reconnecting an SSH stream or session watcher, verify the saved target
   under the per-connection setup lock. Recovery must never evict a client for a
   different target with the same connection ID.
@@ -387,6 +395,7 @@ Frontend controller eviction alone is not backend process cleanup.
 | Web live count/byte eviction or event over live limit | Report lag; request snapshot resync |
 | WebUI stopped while sockets drain | Clear both buffers; keep sequence advancing without buffering until start |
 | Server stream count/byte overflow | Reserved disconnect event; remove stream sender |
+| SSH reattach with a drained queue | Publish empty `queue_update` even if Pi is active; do not restore stale entries from the pre-attach buffer |
 | Session startup/RPC lock held | State queries use the independent snapshot reader |
 | Server stdin EOF or invalid frame | Cancel requests, clean up children, finish writer |
 | Server ignores EOF | Bounded force-kill fallback |
@@ -399,6 +408,8 @@ Frontend controller eviction alone is not backend process cleanup.
 - Good: use many persisted sessions; idle processes are reclaimed on subsequent
   admission and resuming an evicted session loads its Pi JSONL.
 - Base: a few idle sessions remain warm; running turns and temporary sessions survive.
+- Good: after SSH reattach, queued messages are those still in Pi, not those
+  last observed by the Host before the disconnect.
 - Bad: killing the server before closing stdin skips its child cleanup and can orphan Pi.
 
 ## 6. Tests Required
@@ -519,6 +530,11 @@ The following targeted regressions remain to be added with explicit authorizatio
   cursor ordering, and state queries while startup/RPC holds the session mutex.
   Verify both buffers clear on WebUI stop and stay empty with draining receivers,
   desktop delivery continues, and a restart restores replay with the correct gap.
+- SSH queue recovery: in the pre-attach buffer, place a nonempty queue update at
+  or below the cut and another above it. Attach with an empty queue while Pi is
+  active; assert the older update stays suppressed, the newer one is applied,
+  and non-queue events still arrive. Also cover a partially consumed queue and
+  a Server that omits the attach queue.
 - `server_client/tests.rs`: a fake server completes its EOF cleanup before stop returns.
 - `pilo-server/tests/stdio_protocol.rs`: a real fake-Pi child is reaped after server EOF.
 - Windows desktop shutdown and Local/WSL/SSH resumption still require platform testing;
@@ -550,6 +566,9 @@ const result = await rpcForSession<PiPromptResult>(
 );
 // If handled, consult Host activity before ending optimistic UI.
 ```
+
+Do not use `pi_reattached.active` to infer the queue: Pi may be working with an
+empty queue. Apply the Server's queue snapshot and its own revision cut.
 
 Do not use event count alone as a memory budget: one RPC result can contain an
 entire transcript or large tool output. Combine count and payload-byte limits.
