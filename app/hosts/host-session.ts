@@ -166,6 +166,7 @@ export class HostSession {
 		/** Brings this Host's session to the front, before a notification opens its chat. */
 		onActivate?: () => void;
 		isActive: () => boolean;
+		isHostHiddenInHome: () => boolean;
 	}) {
 		const { store, chat, client, toasts } = this;
 		store.isShown = context.isActive;
@@ -204,6 +205,7 @@ export class HostSession {
 				context.notifications,
 				{
 					hostId: this.hostId,
+					isHostHiddenInHome: context.isHostHiddenInHome,
 					isViewingSession: (projectId, sessionPath) =>
 						context.isActive() &&
 						store.isViewingSession(projectId, sessionPath),

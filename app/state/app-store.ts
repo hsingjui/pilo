@@ -130,6 +130,7 @@ export class AppStore {
 	/** Counts project reads, so a reload superseded by a newer read is dropped. */
 	private projectReads = 0;
 	private projectReloadQueuedFor: object | undefined;
+	private projectRefresh: Promise<void> | undefined;
 	private readonly sessionReads = new Map<string, number>();
 	private readonly sessionScans = new Map<string, Promise<void>>();
 	private readonly sessionRefreshes = new Map<
@@ -161,6 +162,11 @@ export class AppStore {
 	/** Whether runtime events are being received. */
 	get connected() {
 		return this.connection !== undefined;
+	}
+
+	/** A bootstrap or project reload, including one queued for this event batch. */
+	get pendingProjectRefresh() {
+		return this.syncing ?? this.projectRefresh;
 	}
 
 	/** Reads the theme for the first frame without waiting for the snapshot. */
@@ -821,15 +827,29 @@ export class AppStore {
 		if (!connection || this.projectReloadQueuedFor === connection) return;
 		this.projectReloadQueuedFor = connection;
 		const read = this.projectReads;
-		void Promise.resolve().then(() => {
-			if (this.projectReloadQueuedFor !== connection) return;
-			this.projectReloadQueuedFor = undefined;
-			if (this.connection === connection && this.projectReads === read)
-				void this.reloadProjects();
-		});
+		this.trackProjectRefresh(
+			Promise.resolve().then(() => {
+				if (this.projectReloadQueuedFor !== connection) return;
+				this.projectReloadQueuedFor = undefined;
+				if (this.connection === connection && this.projectReads === read)
+					return this.reloadProjects();
+			}),
+		);
 	}
 
-	private async reloadProjects() {
+	private trackProjectRefresh(read: Promise<void>) {
+		const refresh = read.finally(() => {
+			if (this.projectRefresh === refresh) this.projectRefresh = undefined;
+		});
+		this.projectRefresh = refresh;
+		return refresh;
+	}
+
+	private reloadProjects() {
+		return this.trackProjectRefresh(this.readProjects());
+	}
+
+	private async readProjects() {
 		const read = ++this.projectReads;
 		try {
 			const projects = await this.client.listProjects();

@@ -137,6 +137,8 @@ export async function launch(
 			desktop,
 			notifications: desktop ? shell.notifications : undefined,
 			isActive: () => registry.activeSession() === session,
+			isHostHiddenInHome: () =>
+				registry.record(session.hostId)?.shownInHome === false,
 			onActivate: () => registry.activate(session.hostId),
 		});
 		if (!loadedSettings.has(session)) {

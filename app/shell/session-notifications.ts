@@ -56,6 +56,7 @@ export function connectSessionNotifications(
 	notifications: DesktopNotificationsApi = defaultDesktopNotifications(),
 	options?: {
 		hostId?: string;
+		isHostHiddenInHome?: () => boolean;
 		/** 当用户前台正停留在目标会话聊天视图时返回 true，以静默抑制打扰通知。 */
 		isViewingSession?: (projectId: string, sessionPath: string) => boolean;
 		/** Brings this Host to the front before the pressed notification opens its chat. */
@@ -66,6 +67,7 @@ export function connectSessionNotifications(
 	const hostId = options?.hostId ?? LOCAL_HOST_ID;
 	const requested = signal<ReturnType<typeof decodeTarget>>(null);
 	let loading: ReturnType<typeof decodeTarget> = null;
+	let disposed = false;
 	const unbindPress = notifications.onPress(({ id }) => {
 		const target = decodeTarget(id);
 		if (!target || target.hostId !== hostId || desktop.isQuitting()) return;
@@ -120,6 +122,23 @@ export function connectSessionNotifications(
 		}
 	});
 
+	const canNotify = (projectId: string) => {
+		const { preferences, projects, status } = store.state();
+		return (
+			!disposed &&
+			!desktop.isQuitting() &&
+			preferences?.values.desktopNotifications &&
+			!options?.isHostHiddenInHome?.() &&
+			// Do not reject a notification based on an about-to-change catalog.
+			(store.pendingProjectRefresh !== undefined ||
+				(status.type === "ready" &&
+					projects.some(
+						(project) =>
+							project.id === projectId &&
+							project.connection.shownInHome !== false,
+					)))
+		);
+	};
 	const notify = async (event: PiloClientEvent) => {
 		if (
 			event.type !== "assistant_message_end" ||
@@ -127,12 +146,7 @@ export function connectSessionNotifications(
 		)
 			return;
 		const { projectId, sessionKey } = event;
-		if (
-			!projectId ||
-			!sessionKey ||
-			!store.state().preferences?.values.desktopNotifications
-		)
-			return;
+		if (!projectId || !sessionKey || !canNotify(projectId)) return;
 		const held = store
 			.state()
 			.chatSessions.find(
@@ -141,30 +155,22 @@ export function connectSessionNotifications(
 			);
 		const chat = held?.sessionPath ? held : await client.chatState(sessionKey);
 		const sessionPath = chat?.sessionPath;
-		if (
-			chat?.projectId !== projectId ||
-			!sessionPath ||
-			desktop.isQuitting() ||
-			!store.state().preferences?.values.desktopNotifications
-		)
+		if (chat?.projectId !== projectId || !sessionPath || !canNotify(projectId))
 			return;
 		const pathKey = runtimeSessionPathKey(sessionPath);
 		// 前台且正停留在目标会话聊天视图时不弹出打扰用户的系统通知。
-		const activeWindow = lifecycle() === "active";
-		if (activeWindow) {
-			const viewing = options?.isViewingSession
-				? options.isViewingSession(projectId, sessionPath)
-				: (() => {
-						const open = store.state().navigation.session;
-						return Boolean(
-							open &&
-							open.projectId === projectId &&
-							open.sessionPath &&
-							runtimeSessionPathKey(open.sessionPath) === pathKey,
-						);
-					})();
-			if (viewing) return;
-		}
+		const isViewing = () => {
+			if (lifecycle() !== "active") return false;
+			if (options?.isViewingSession)
+				return options.isViewingSession(projectId, sessionPath);
+			const open = store.state().navigation.session;
+			return (
+				open?.projectId === projectId &&
+				!!open.sessionPath &&
+				runtimeSessionPathKey(open.sessionPath) === pathKey
+			);
+		};
+		if (isViewing()) return;
 		const findSession = (entries?: readonly SessionIndexEntry[]) =>
 			entries?.find(
 				(entry) => runtimeSessionPathKey(entry.sessionPath) === pathKey,
@@ -192,11 +198,15 @@ export function connectSessionNotifications(
 			session = findSession(scanned) ?? session;
 			name = resolveName(session);
 		}
-		if (
-			desktop.isQuitting() ||
-			!store.state().preferences?.values.desktopNotifications
-		)
-			return;
+		for (
+			let refresh = store.pendingProjectRefresh;
+			refresh;
+			refresh = store.pendingProjectRefresh
+		) {
+			// oxlint-disable-next-line no-await-in-loop -- A newer catalog refresh can supersede this one.
+			await refresh;
+		}
+		if (!canNotify(projectId) || isViewing()) return;
 		const failed =
 			event.stopReason === "error" || Boolean(event.errorMessage?.trim());
 		const label = t(failed ? "notifications.error" : "notifications.completed");
@@ -219,6 +229,7 @@ export function connectSessionNotifications(
 	};
 	/** Stops following notification presses: the Host's session closed. */
 	const dispose = () => {
+		disposed = true;
 		unbindPress();
 		requested.set(null);
 	};
