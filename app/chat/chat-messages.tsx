@@ -351,6 +351,9 @@ function observeWebChatEnd(initiallyFollowing: boolean) {
 	resize.observe(content);
 
 	return {
+		isFollowing() {
+			return follower.isFollowing();
+		},
 		syncAfterRestore() {
 			cancelRestoreSync();
 			// Read the committed position even when restoring it emits no scroll event.
@@ -536,9 +539,18 @@ export function ChatMessages(props: ChatMessagesProps) {
 	let readingEpoch = 0;
 	let stopped = false;
 	const savePosition = props.onScrollPositionChange;
+	// Each chat keeps its own follow intent: one following the end reopens at
+	// the current end instead of where its reply had grown to when it was left.
+	const webFollowsEnd = () =>
+		web && !restoring && webEnd?.isFollowing() === true;
 	// Measure while the list is still mounted; a session switch can remove it at any time.
 	const keepPosition = () => {
 		if (stopped || !savePosition || !list) return;
+		if (webFollowsEnd()) {
+			readingEpoch++;
+			savePosition(null);
+			return;
+		}
 		if (!web) {
 			if (suspendedFollowing !== undefined || restoring) return;
 			if (followsEnd()) {
@@ -558,7 +570,11 @@ export function ChatMessages(props: ChatMessagesProps) {
 			.measureScrollPosition()
 			.then(
 				(position) => {
-					if (position && (web || (epoch === readingEpoch && !followsEnd()))) {
+					if (
+						position &&
+						epoch === readingEpoch &&
+						(web ? !webFollowsEnd() : !followsEnd())
+					) {
 						savePosition(position);
 					}
 				},
@@ -584,6 +600,10 @@ export function ChatMessages(props: ChatMessagesProps) {
 		return true;
 	};
 	cleanup(() => {
+		if (webFollowsEnd()) {
+			readingEpoch++;
+			savePosition?.(null);
+		}
 		stopped = true;
 		cancelWebEndAttachment?.();
 		webEnd?.disconnect();
