@@ -62,9 +62,9 @@ impl ServerClient {
     ) -> Result<Arc<Self>, String> {
         let attempt_id = diagnostics.attempt_id;
         // The remote deployment is content-addressed, so a reused binary always
-        // fingerprints like the current build. If hello still reports a protocol
-        // mismatch, another Pilo version replaced the file between the deploy
-        // check and spawn; one forced redeploy resolves that race.
+        // fingerprints like the current build. If hello still lacks the required
+        // protocol or methods, another Pilo version may have replaced the file
+        // between the deploy check and spawn; retry once with a forced redeploy.
         let mut force_redeploy = false;
         log::info!(target: "pilo-server", "connect begin connectionId={}", connection.id);
         loop {
@@ -179,6 +179,11 @@ impl ServerClient {
                 .collect::<Vec<_>>();
             if !missing_capabilities.is_empty() {
                 client.stop().await;
+                if reused_deployment && !force_redeploy {
+                    log::warn!(target: "connection-diagnostics", "redeploy retry attemptId={attempt_id} missingCapabilities={}", missing_capabilities.join(", "));
+                    force_redeploy = true;
+                    continue;
+                }
                 let recovery = if cfg!(debug_assertions) {
                     "rebuild the development runtime with pnpm server:build for the connection's platform in the checkout running Pilo, then restart Pilo"
                 } else {

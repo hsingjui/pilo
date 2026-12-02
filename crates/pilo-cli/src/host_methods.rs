@@ -678,6 +678,14 @@ pub const CHAT_STOP: Method = Method {
     ],
 };
 
+pub const CHAT_INTERRUPT: Method = Method {
+    name: "chat.interrupt",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "queueOwner", ty: "Option<String>", optional: true },
+    ],
+};
+
 pub const CHAT_STATE: Method = Method {
     name: "chat.state",
     params: &[

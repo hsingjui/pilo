@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use pilo_protocol::BuiltinExtension;
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
+use tokio::{sync::watch, task::JoinHandle};
 
 use pilo_domain::{Connection, Project};
 
@@ -27,6 +27,7 @@ struct StateCell {
     next_prompt_ready: AtomicBool,
     cache_keep_alive: StdMutex<Option<pilo_domain::CacheKeepAliveStatus>>,
     client: StdMutex<Option<Arc<ServerClient>>>,
+    detached: watch::Sender<bool>,
 }
 
 impl Default for StateCell {
@@ -36,6 +37,7 @@ impl Default for StateCell {
             next_prompt_ready: AtomicBool::new(false),
             cache_keep_alive: StdMutex::new(None),
             client: StdMutex::new(None),
+            detached: watch::Sender::new(false),
         }
     }
 }
@@ -129,6 +131,19 @@ pub(crate) struct SessionSnapshotReader {
 }
 
 impl SessionSnapshotReader {
+    pub(crate) fn detach(&self) {
+        self.state.detached.send_replace(true);
+    }
+
+    pub(crate) async fn wait_for_detach(&self) {
+        let _ = self
+            .state
+            .detached
+            .subscribe()
+            .wait_for(|detached| *detached)
+            .await;
+    }
+
     pub(crate) fn server_client(&self) -> Option<Arc<ServerClient>> {
         self.state
             .client
@@ -542,13 +557,28 @@ impl ServerPiSession {
             .stream_id
             .as_ref()
             .ok_or_else(|| "Pi process is not running".to_owned())?;
-        client
-            .request(
+        let reader = self.snapshot_reader();
+        tokio::select! {
+            biased;
+            () = reader.wait_for_detach() => Err("Pi session was stopped".to_owned()),
+            result = client.request(
                 "pi.send",
                 json!({ "streamId": stream_id, "command": command }),
+            ) => result.map(|_| ()),
+        }
+    }
+
+    pub(crate) async fn interrupt(&self, queue_owner: Option<String>) -> Result<Value, String> {
+        let reader = self.snapshot_reader();
+        let (Some(client), Some(stream_id)) = (reader.server_client(), self.stream_id()) else {
+            return Ok(json!({ "stopped": true, "queues": [] }));
+        };
+        client
+            .request(
+                "pi.interrupt",
+                json!({ "streamId": stream_id, "queueOwner": queue_owner }),
             )
             .await
-            .map(|_| ())
     }
 
     pub(crate) async fn check_idle(&self) -> Result<(), String> {
@@ -559,9 +589,12 @@ impl ServerPiSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         if let (Some(client), Some(stream_id)) = (client, &self.stream_id) {
-            client
-                .request("pi.check_idle", json!({ "streamId": stream_id }))
-                .await?;
+            let reader = self.snapshot_reader();
+            tokio::select! {
+                biased;
+                () = reader.wait_for_detach() => return Err("Pi session was stopped".to_owned()),
+                result = client.request("pi.check_idle", json!({ "streamId": stream_id })) => { result?; }
+            }
         }
         Ok(())
     }

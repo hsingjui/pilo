@@ -415,6 +415,9 @@ register! {
     "chat.stop": Chat Json |rt, _who| (session_key: String, reason: Option<String>) {
         json(runtime_api::chat_session_stop(rt, session_key, reason).await.map_err(HostApiError::invalid)?)
     }
+    "chat.interrupt": Chat Json |rt, _who| (session_key: String, queue_owner: Option<String>) {
+        json(rt.chat_sessions.interrupt(session_key, queue_owner).await.map_err(HostApiError::invalid)?)
+    }
     "chat.state": Chat Json |rt, _who| (session_key: String) {
         json(runtime_api::chat_session_state(rt, session_key).await.map_err(HostApiError::internal)?)
     }

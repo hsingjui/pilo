@@ -1625,6 +1625,26 @@
 			"kind": "json",
 			"maxBinaryInputBytes": null,
 			"maxRequestBytes": 33554432,
+			"name": "chat.interrupt",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "queueOwner",
+					"optional": true,
+					"type": "Option<String>"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
 			"name": "chat.state",
 			"params": [
 				{

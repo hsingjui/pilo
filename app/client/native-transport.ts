@@ -41,6 +41,7 @@ export type NativeHostBackend = Pick<
  * module (`app/native`).
  */
 export class NativeTransport implements HostTransport {
+	readonly embedded = true;
 	private readonly listeners = new Set<PiloClientEventOptions>();
 	private readonly terminalListeners = new Map<
 		string,

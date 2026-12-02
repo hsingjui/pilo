@@ -1,3 +1,4 @@
+mod interrupt;
 mod launch;
 mod output;
 mod trace;
@@ -19,6 +20,7 @@ use tokio::{
     sync::Mutex,
 };
 
+pub(crate) use interrupt::pi_interrupt;
 use launch::{PiLaunch, build_launch_command};
 use output::spawn_output_tasks;
 use trace::trace_pi;
@@ -48,11 +50,13 @@ struct PiWork {
     warming_until: u64,
     pending: std::collections::HashMap<String, PendingCommand>,
     dialogs: std::collections::HashMap<String, (Value, Option<std::time::Instant>)>,
+    interrupt: Option<interrupt::InterruptReplies>,
 }
 
 struct PendingCommand {
     kind: String,
     queue_owner: Option<String>,
+    may_queue: bool,
 }
 
 fn queue_len(event: &Value) -> usize {
@@ -71,10 +75,13 @@ impl PiWork {
             || self.clearing_stalled_queue
             || !self.pending.is_empty()
             || !self.tools.is_empty()
-            || self
-                .dialogs
-                .values()
-                .any(|(_, until)| until.is_none_or(|until| until > std::time::Instant::now()))
+            || self.has_pending_dialogs()
+    }
+
+    fn has_pending_dialogs(&self) -> bool {
+        self.dialogs
+            .values()
+            .any(|(_, until)| until.is_none_or(|until| until > std::time::Instant::now()))
     }
 
     fn has_queued_input(&self) -> bool {
@@ -157,6 +164,14 @@ impl PiWork {
                     && event.get("success").and_then(Value::as_bool) == Some(false)
                 {
                     self.compacting = false;
+                }
+                let idle = !self.active
+                    && !self.compacting
+                    && !self.has_pending_dialogs()
+                    && self.pending.is_empty()
+                    && self.tools.is_empty();
+                if let Some(interrupt) = &mut self.interrupt {
+                    interrupt.observe(command, id, event, idle);
                 }
             }
             Some("extension_ui_request")
@@ -315,6 +330,12 @@ fn ensure_pi_idle(process: Option<&PiProcess>) -> Result<(), String> {
     Ok(())
 }
 
+enum StopMode<'a> {
+    Normal,
+    Idle,
+    Interrupt(Option<&'a str>),
+}
+
 async fn stop_registered_pi(
     processes: &Mutex<std::collections::HashMap<String, PiProcess>>,
     starts: &Mutex<PiStarts>,
@@ -322,13 +343,31 @@ async fn stop_registered_pi(
     outputs: &StdMutex<PiOutputTasks>,
     stream_id: &str,
     expected_stdin: Option<&Weak<Mutex<ChildStdin>>>,
-    only_if_idle: bool,
+    mode: StopMode<'_>,
 ) -> Result<Option<std::process::ExitStatus>, String> {
+    let drain_stdout = matches!(mode, StopMode::Interrupt(_));
     let stopped = {
         let mut processes = processes.lock().await;
         let mut stops = stops.lock().await;
-        if only_if_idle {
-            ensure_pi_idle(processes.get(stream_id))?;
+        match mode {
+            StopMode::Idle => ensure_pi_idle(processes.get(stream_id))?,
+            StopMode::Interrupt(owner) => {
+                if let Some(process) = processes.get(stream_id) {
+                    let work = process
+                        .work
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if (work.has_queued_input() && !interrupt::owns_queue(&work, owner))
+                        || work.pending_chat_input().any(|input| {
+                            input.may_queue
+                                && (owner.is_none() || input.queue_owner.as_deref() != owner)
+                        })
+                    {
+                        return Err("Pi still has queued input not owned by this client".to_owned());
+                    }
+                }
+            }
+            StopMode::Normal => {}
         }
         let output = if let Some(expected_stdin) = expected_stdin {
             // EOF belongs to this process instance, not to a replacement or pending start.
@@ -360,9 +399,21 @@ async fn stop_registered_pi(
                 Some(process) => process.stop().await.map(Some),
                 None => Ok(None),
             };
-            if let Some((_, tasks)) = output {
-                // Join output tasks before ACK, even if EOF cleanup already removed the child.
-                abort_output_tasks(tasks).await;
+            if let Some((_, [mut stdout, stderr])) = output {
+                // Interrupt recovery needs the final queue cut, including lines buffered at exit.
+                if drain_stdout && result.is_ok() {
+                    match tokio::time::timeout(std::time::Duration::from_secs(1), &mut stdout).await
+                    {
+                        Ok(Ok(())) => {
+                            stderr.abort();
+                            let _ = stderr.await;
+                        }
+                        _ => abort_output_tasks([stdout, stderr]).await,
+                    }
+                } else {
+                    // Join before ACK, even if EOF cleanup already removed the child.
+                    abort_output_tasks([stdout, stderr]).await;
+                }
             }
             if let Err(error) = &result {
                 eprintln!("[runtime-diagnostics] Pi stop failed: {error}");
@@ -636,6 +687,11 @@ pub(crate) async fn pi_send(
                 PendingCommand {
                     kind: command.to_owned(),
                     queue_owner: queue_owner.map(str::to_owned),
+                    may_queue: queues_input
+                        && !(command == "prompt"
+                            && params.command["message"]
+                                .as_str()
+                                .is_some_and(|text| text.starts_with('/'))),
                 },
             );
         }
@@ -698,7 +754,11 @@ pub(crate) async fn pi_stop(state: &ServerState, params: PiStopParams) -> Result
         &state.pi_output_tasks,
         &params.stream_id,
         None,
-        params.only_if_idle,
+        if params.only_if_idle {
+            StopMode::Idle
+        } else {
+            StopMode::Normal
+        },
     )
     .await?;
     Ok(Value::Null)

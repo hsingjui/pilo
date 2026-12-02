@@ -86,23 +86,22 @@ impl ChatSessions {
                 closed: Arc::clone(&process.closed),
             },
         };
-        let result = session
-            .spawn(
-                servers,
-                sink,
-                project,
-                PiLaunchOptions {
-                    session_path,
-                    no_session: process.no_session,
-                    extensions: process.extensions.clone(),
-                    builtin_extensions: session.builtin_extensions().to_vec(),
-                    disable_builtin_tools: process.disable_builtin_tools,
-                    disable_extension_discovery: process.disable_extension_discovery,
-                    disable_context_files: process.disable_context_files,
-                    ..PiLaunchOptions::default()
-                },
-            )
-            .await;
+        let options = PiLaunchOptions {
+            session_path,
+            no_session: process.no_session,
+            extensions: process.extensions.clone(),
+            builtin_extensions: session.builtin_extensions().to_vec(),
+            disable_builtin_tools: process.disable_builtin_tools,
+            disable_extension_discovery: process.disable_extension_discovery,
+            disable_context_files: process.disable_context_files,
+            ..PiLaunchOptions::default()
+        };
+        let reader = session.snapshot_reader();
+        let result = tokio::select! {
+            biased;
+            () = reader.wait_for_detach() => Err("Pi session was stopped".to_owned()),
+            result = session.spawn(servers, sink, project, options) => result,
+        };
         match &result {
             Ok(snapshot) => runtime_trace(
                 "chat.spawn.end",

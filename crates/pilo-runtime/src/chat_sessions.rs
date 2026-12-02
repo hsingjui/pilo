@@ -20,7 +20,7 @@ use std::{
 
 use pilo_protocol::BuiltinExtension;
 use serde::Serialize;
-use tokio::sync::{Mutex, RwLock, oneshot};
+use tokio::sync::{Mutex, RwLock, oneshot, watch};
 
 use pilo_domain::Project;
 
@@ -46,6 +46,7 @@ pub struct ChatSessionState {
 
 #[derive(Clone, Debug, Default)]
 pub struct ChatSessionLaunch {
+    pub(crate) start: Option<Arc<watch::Sender<bool>>>,
     pub session_path: Option<String>,
     pub no_session: bool,
     pub extensions: Vec<String>,
@@ -97,6 +98,7 @@ impl ChatProcess {
 #[derive(Default)]
 struct ChatRegistry {
     processes: HashMap<String, Arc<ChatProcess>>,
+    pending_starts: HashMap<String, Weak<watch::Sender<bool>>>,
     snapshots: HashMap<String, SessionSnapshotReader>,
     events: Option<RuntimeEventBus>,
     unavailable_projects: HashMap<String, ProjectAvailability>,
@@ -290,6 +292,22 @@ impl ChatSessions {
         })
     }
 
+    pub(crate) async fn begin_start(&self, session_key: &str) -> Arc<watch::Sender<bool>> {
+        let mut registry = self.registry.lock().await;
+        registry
+            .pending_starts
+            .retain(|_, start| start.strong_count() > 0);
+        let entry = registry
+            .pending_starts
+            .entry(session_key.to_owned())
+            .or_default();
+        entry.upgrade().unwrap_or_else(|| {
+            let start = Arc::new(watch::Sender::new(false));
+            *entry = Arc::downgrade(&start);
+            start
+        })
+    }
+
     async fn process(
         &self,
         project: &Project,
@@ -313,6 +331,10 @@ impl ChatSessions {
         };
         let process = {
             let mut registry = self.registry.lock().await;
+            // Stop invalidates the ticket under this same lock before looking for a process.
+            if launch.start.as_ref().is_some_and(|start| *start.borrow()) {
+                return Err("Pi session startup cancelled".to_owned());
+            }
             if registry.shutting_down || registry.unavailable_projects.contains_key(&project.id) {
                 return Err("project is closing".to_owned());
             }

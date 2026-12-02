@@ -1,3 +1,8 @@
+export type ChatInterruptResult = {
+	queues: Pick<PiloQueueUpdate, "steering" | "followUp">[];
+	error?: string | null;
+};
+
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type {
 	ConnectionHealth,
@@ -23,6 +28,7 @@ import type {
 	PiloClientBootstrap,
 	PiloClientHistoryOptions,
 	PiloClientStartChatInput,
+	PiloQueueUpdate,
 } from "@shared/api/pilo-client";
 import type { Project } from "@shared/api/projects-types";
 import type {
@@ -533,6 +539,10 @@ export type HostApiMethods = {
 		params: { sessionKey: string; reason?: string };
 		result: void;
 	};
+	"chat.interrupt": {
+		params: { sessionKey: string; queueOwner?: string };
+		result: ChatInterruptResult;
+	};
 	"chat.state": {
 		params: { sessionKey: string };
 		result: ChatSessionRuntimeState | null;
@@ -668,6 +678,7 @@ export const HOST_API_METHOD_META: Record<
 	"session.markRead": { scope: "chat", kind: "json" },
 	"chat.start": { scope: "chat", kind: "json" },
 	"chat.stop": { scope: "chat", kind: "json" },
+	"chat.interrupt": { scope: "chat", kind: "json" },
 	"chat.state": { scope: "chat", kind: "json" },
 	"chat.transcript": { scope: "chat", kind: "json" },
 	"chat.rpc": { scope: "chat", kind: "json" },

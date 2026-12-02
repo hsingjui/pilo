@@ -92,13 +92,32 @@ impl ChatSessions {
         .map_err(|_| "cache keep-alive configuration timed out".to_owned())?
     }
 
-    async fn close_process(&self, session_key: &str) -> Option<Arc<ChatProcess>> {
+    async fn close_process(
+        &self,
+        session_key: &str,
+        expected: &Arc<ChatProcess>,
+        generation: Option<u64>,
+    ) -> Option<Arc<ChatProcess>> {
         let (process, events) = {
             let mut registry = self.registry.lock().await;
+            // A delayed Stop must not detach a replacement under the same key.
+            if !Arc::ptr_eq(registry.processes.get(session_key)?, expected)
+                || generation.is_some_and(|generation| {
+                    registry
+                        .snapshots
+                        .get(session_key)
+                        .is_some_and(|reader| reader.snapshot().generation != generation)
+                })
+            {
+                return None;
+            }
             let process = registry.processes.remove(session_key)?;
-            registry.snapshots.remove(session_key);
             registry.idle_since.remove(session_key);
             process.mark_closed(session_key);
+            if let Some(reader) = registry.snapshots.remove(session_key) {
+                // Release startup/dispatch that may be holding the session mutex.
+                reader.detach();
+            }
             (process, registry.events.clone())
         };
         if let Some(events) = events {
@@ -422,6 +441,20 @@ impl ChatSessions {
                 "error": result.as_ref().err(),
             }),
         );
+        if result.is_ok()
+            && command_type == "extension_ui_response"
+            && let Some(id) = command_id.as_deref().filter(|id| !id.is_empty())
+        {
+            // Pi does not acknowledge dialog responses. Share only the ID, not the answer.
+            process.events.send(RuntimeEventEnvelope::session(
+                session_key.to_owned(),
+                process.project_id.clone(),
+                RuntimeEvent::RpcMessage {
+                    generation: session.snapshot().generation,
+                    message: json!({"type": "extension_ui_response", "id": id}),
+                },
+            ));
+        }
         drop(session);
         if !process.no_session
             && result.is_ok()
@@ -479,27 +512,84 @@ impl ChatSessions {
             let mut session = process.session.lock().await;
             if session.uses_ssh_workspace() {
                 session.stop_if_idle().await?;
-                self.close_process(&key).await;
+                self.close_process(&key, &process, None).await;
             }
         }
         Ok(())
     }
 
-    pub async fn stop(&self, session_key: &str, reason: Option<&str>) -> Result<(), String> {
-        let project_id = self
-            .registry
-            .lock()
-            .await
-            .processes
-            .get(session_key)
-            .map(|process| process.project_id.clone());
-        // Explicit stop detaches before awaiting Pi; trash must not race that gap.
-        let _files = if let Some(project_id) = project_id {
-            Some(self.session_file_gate(&project_id).await.read_owned().await)
-        } else {
-            None
+    async fn cancel_start_and_find(&self, session_key: &str) -> Option<Arc<ChatProcess>> {
+        let mut registry = self.registry.lock().await;
+        if let Some(start) = registry
+            .pending_starts
+            .remove(session_key)
+            .and_then(|start| start.upgrade())
+        {
+            start.send_replace(true);
+        }
+        registry.processes.get(session_key).cloned()
+    }
+
+    pub(crate) async fn interrupt(
+        &self,
+        session_key: String,
+        queue_owner: Option<String>,
+    ) -> Result<Value, String> {
+        let Some(process) = self.cancel_start_and_find(&session_key).await else {
+            return Ok(json!({"queues": []}));
         };
-        let process = self.close_process(session_key).await;
+        let sessions = self.clone();
+        // Finish the operation even if the requester switches away or disconnects.
+        tokio::spawn(async move {
+            if !process.initialized.load(Ordering::Acquire) {
+                sessions
+                    .stop_process(&session_key, &process, None, Some("user_stop"))
+                    .await?;
+                return Ok(json!({"queues": []}));
+            }
+            let _files = sessions
+                .session_file_gate(&process.project_id)
+                .await
+                .read_owned()
+                .await;
+            let session = process.session.lock().await;
+            if process.closed.load(Ordering::Acquire) {
+                return Ok(json!({"queues": []}));
+            }
+            let generation = session.snapshot().generation;
+            let result = session.interrupt(queue_owner).await?;
+            if result["stopped"] == true {
+                sessions
+                    .close_process(&session_key, &process, Some(generation))
+                    .await;
+            }
+            Ok(result)
+        })
+        .await
+        .map_err(|error| format!("Pi interrupt task failed: {error}"))?
+    }
+
+    pub async fn stop(&self, session_key: &str, reason: Option<&str>) -> Result<(), String> {
+        match self.cancel_start_and_find(session_key).await {
+            Some(process) => self.stop_process(session_key, &process, None, reason).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn stop_process(
+        &self,
+        session_key: &str,
+        expected: &Arc<ChatProcess>,
+        generation: Option<u64>,
+        reason: Option<&str>,
+    ) -> Result<(), String> {
+        // Explicit stop detaches before awaiting Pi; trash must not race that gap.
+        let _files = self
+            .session_file_gate(&expected.project_id)
+            .await
+            .read_owned()
+            .await;
+        let process = self.close_process(session_key, expected, generation).await;
         let Some(process) = process else {
             runtime_trace(
                 "chat.stop",

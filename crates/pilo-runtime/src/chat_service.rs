@@ -1,6 +1,7 @@
 use std::{sync::Arc, time::Instant};
 
 use serde_json::json;
+use tokio::sync::OwnedRwLockReadGuard;
 
 use pilo_protocol::BuiltinExtension;
 
@@ -81,6 +82,7 @@ async fn resolve_launch(
     Ok((
         profile.project,
         ChatSessionLaunch {
+            start: None,
             session_path: request.session_path.clone(),
             no_session: request.no_session,
             extensions: profile.extensions,
@@ -93,15 +95,37 @@ async fn resolve_launch(
     ))
 }
 
+async fn resolve_pending_launch(
+    paths: &HostPaths,
+    runtime: &PiloRuntime,
+    events: &RuntimeEventBus,
+    request: &ChatSessionRequest,
+) -> Result<(Project, ChatSessionLaunch, String, OwnedRwLockReadGuard<()>), String> {
+    let start = runtime
+        .chat_sessions
+        .begin_start(&request.session_key)
+        .await;
+    let mut stopped = start.subscribe();
+    tokio::select! {
+        biased;
+        _ = stopped.wait_for(|cancelled| *cancelled) => Err("Pi session startup cancelled".to_owned()),
+        result = async {
+            let policy = runtime.pi_resource_policy.clone().read_owned().await;
+            let (project, mut launch, connection_id) = resolve_launch(paths, runtime, events, request).await?;
+            launch.start = Some(start);
+            Ok((project, launch, connection_id, policy))
+        } => result,
+    }
+}
+
 pub(crate) async fn prepare(
     paths: &HostPaths,
     runtime: &PiloRuntime,
     events: RuntimeEventBus,
     request: ChatSessionRequest,
 ) -> Result<PiSessionSnapshot, String> {
-    let policy = runtime.pi_resource_policy.clone().read_owned().await;
-    let (project, launch, connection_id) =
-        resolve_launch(paths, runtime, &events, &request).await?;
+    let (project, launch, connection_id, policy) =
+        resolve_pending_launch(paths, runtime, &events, &request).await?;
     let snapshot = runtime
         .chat_sessions
         .prepare(
@@ -133,9 +157,8 @@ pub(crate) async fn start(
     events: RuntimeEventBus,
     request: ChatSessionRequest,
 ) -> Result<PiSessionSnapshot, String> {
-    let policy = runtime.pi_resource_policy.clone().read_owned().await;
-    let (project, launch, connection_id) =
-        resolve_launch(paths, runtime, &events, &request).await?;
+    let (project, launch, connection_id, policy) =
+        resolve_pending_launch(paths, runtime, &events, &request).await?;
     let snapshot = runtime
         .chat_sessions
         .ensure(

@@ -10,7 +10,7 @@ use tokio::{
 };
 
 use super::trace::{fast_rpc_event_type, trace_pi, trace_pi_rpc_line};
-use super::{PiStartParams, PiWork, stop_registered_pi};
+use super::{PiStartParams, PiWork, StopMode, stop_registered_pi};
 use crate::ServerState;
 use crate::output::ServerWriter;
 
@@ -155,7 +155,16 @@ pub(super) fn spawn_output_tasks(
                         break;
                     }
                 }
-                Ok(None) => break,
+                Ok(None) => {
+                    if let Some(interrupt) = &mut work
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .interrupt
+                    {
+                        interrupt.stdout_drained = true;
+                    }
+                    break;
+                }
                 Err(error) => {
                     let _ = writer
                         .send(Envelope::event(
@@ -175,7 +184,7 @@ pub(super) fn spawn_output_tasks(
             &outputs,
             &stream_id,
             Some(&stdout_identity),
-            false,
+            StopMode::Normal,
         )
         .await
         {

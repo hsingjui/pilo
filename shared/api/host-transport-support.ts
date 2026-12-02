@@ -93,6 +93,8 @@ export interface HostTransport {
 	events(): HostEventStream;
 	readonly closed?: boolean;
 	readonly capabilities?: HostCapabilities | null;
+	/** An in-process transport ships with the same Host method registry. */
+	readonly embedded?: boolean;
 	readonly reconnectsEvents?: boolean;
 	dispose(): void;
 }

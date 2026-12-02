@@ -48,6 +48,7 @@ pub const SERVER_CAPABILITIES: &[&str] = &[
     "terminal.close",
     "pi.start",
     "pi.send",
+    "pi.interrupt",
     "pi.stop",
 ];
 

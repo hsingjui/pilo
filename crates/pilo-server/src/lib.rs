@@ -34,8 +34,8 @@ use pilo_protocol::{
     ServerStatus, read_frame,
 };
 use runtime_streams::{
-    PiProcess, TerminalSession, pi_check_idle, pi_send, pi_start, pi_stop, preview_ports,
-    terminal_close, terminal_open, terminal_resize, terminal_write,
+    PiProcess, TerminalSession, pi_check_idle, pi_interrupt, pi_send, pi_start, pi_stop,
+    preview_ports, terminal_close, terminal_open, terminal_resize, terminal_write,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -238,7 +238,7 @@ async fn serve_connection(
         };
         let slots = if matches!(
             method.as_str(),
-            "pi.stop" | "terminal.close" | "session.watch_stop"
+            "pi.stop" | "pi.interrupt" | "terminal.close" | "session.watch_stop"
         ) {
             &state.control_slots
         } else {
@@ -279,12 +279,15 @@ async fn serve_connection(
         };
         let state = state.clone();
         let response_writer = response_writer.clone();
-        let requests =
-            if state.retain_pi && matches!(method.as_str(), "pi.start" | "pi.send" | "pi.stop") {
-                &mut pi_requests
-            } else {
-                &mut requests
-            };
+        let requests = if state.retain_pi
+            && matches!(
+                method.as_str(),
+                "pi.start" | "pi.send" | "pi.stop" | "pi.interrupt"
+            ) {
+            &mut pi_requests
+        } else {
+            &mut requests
+        };
         requests.spawn(async move {
             let _permit = permit;
             let started = Instant::now();
@@ -582,6 +585,9 @@ async fn dispatch(
             .await
             .map(ServerReply::json),
         "pi.check_idle" => pi_check_idle(state, from_params(params)?)
+            .await
+            .map(ServerReply::json),
+        "pi.interrupt" => pi_interrupt(state, from_params(params)?)
             .await
             .map(ServerReply::json),
         "pi.stop" => pi_stop(state, from_params(params)?)

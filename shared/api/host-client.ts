@@ -614,6 +614,17 @@ export class HostClient implements PiloClient {
 		await this.call("chat.stop", { sessionKey, reason });
 	}
 
+	get supportsChatInterrupt(): boolean {
+		return (
+			this.transport.embedded === true ||
+			(this.capabilities?.methods.includes("chat.interrupt") ?? false)
+		);
+	}
+
+	interruptChat(sessionKey: string, queueOwner?: string) {
+		return this.call("chat.interrupt", { sessionKey, queueOwner });
+	}
+
 	chatState(sessionKey: string): Promise<ChatSessionRuntimeState | null> {
 		return this.call("chat.state", { sessionKey });
 	}
