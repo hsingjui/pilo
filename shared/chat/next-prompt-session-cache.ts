@@ -197,8 +197,11 @@ export function createNextPromptSessionCache() {
 			saving: boolean,
 		) {
 			if (settings) updateSettings(settings, saving);
-			if (!options.sessionKey || options.loading) return;
+			if (!options.sessionKey) return;
 			const previous = sessions.get(options.sessionKey);
+			// Observe live completions on first open, but keep a hydrated context
+			// while a returning view reloads its history.
+			if (options.loading && previous && !previous.options.loading) return;
 			const session: Session = previous ?? {
 				options,
 				settings,

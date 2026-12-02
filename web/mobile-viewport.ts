@@ -421,7 +421,9 @@ export function installMobileViewportSync(): MobileViewportState {
 		} else if (
 			!composer ||
 			!event.target?.closest?.(
-				'[data-testid="chat-composer-send"], [data-testid^="chat-composer-mention-tab:"]',
+				'[data-testid="chat-composer-send"], [data-testid^="chat-composer-mention-tab:"], ' +
+					'[data-testid="chat-composer-adopt-suggestion"], [data-testid="chat-composer-enhance"], ' +
+					'[data-testid="chat-composer-enhance-undo-action"]',
 			)
 		) {
 			return;

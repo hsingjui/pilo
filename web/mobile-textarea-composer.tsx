@@ -47,7 +47,10 @@ import {
 } from "../app/chat/chat-media-actions";
 import { ChatReadingFont } from "../app/chat/chat-reading-font";
 import { ComposerActions } from "../app/composer/composer-actions";
+import type { ComposerAssistance } from "../app/composer/composer-assistance";
+import { ComposerAssistanceNotices } from "../app/composer/composer-assistance-notices";
 import { ComposerContextUsage } from "../app/composer/composer-context-usage";
+import { createComposerEnhancement } from "../app/composer/composer-enhancement";
 import type { ComposerRunConfigProps } from "../app/composer/composer-run-config";
 import type { ComposerStore } from "../app/composer/composer-store";
 import { Button } from "../app/ui/button";
@@ -57,6 +60,7 @@ import { MOTION, tactileTransition } from "../app/ui/motion";
 import { menuPopupClass, menuPopupStyle } from "../app/ui/menu";
 import { menuRowClass } from "../app/ui/menu-row";
 import { Skeleton } from "../app/ui/skeleton";
+import { Spinner } from "../app/ui/spinner";
 import { styleVar } from "../app/ui/theme-style";
 import { MobileRunConfig } from "./mobile-run-config";
 import { MobileViewport } from "./mobile-viewport";
@@ -186,6 +190,8 @@ export function MobileComposerSkeleton(props: { showModel?: boolean }) {
 
 export interface MobileTextareaComposerProps {
 	store: ComposerStore;
+	assistance?: ComposerAssistance;
+	assistanceActive?: () => boolean;
 	sendShortcut?: () => SendMessageShortcut | undefined;
 	runConfig?: ComposerRunConfigProps;
 }
@@ -197,7 +203,7 @@ export interface MobileTextareaComposerProps {
  * menu with touch and keyboard support, image/file attachments, and paste/drop.
  */
 export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
-	const store = props.store;
+	const { store, assistance } = props;
 	const readingFont = ChatReadingFont();
 	const media = ChatMediaActions();
 	const { availableHeight, requestSync } = MobileViewport();
@@ -339,6 +345,35 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 		input?.setSelection(position);
 	};
 
+	const canApplyAssistance = () =>
+		!disabled() &&
+		!state().composing &&
+		!state().sending &&
+		props.assistanceActive?.() !== false;
+	const ghostText = computed(() =>
+		canApplyAssistance() && !blocked() && !hasDraft() && !menuOpen()
+			? (assistance?.result()?.text ?? null)
+			: null,
+	);
+	const adoptWidth = signal(0);
+	const adoptPrediction = () => {
+		const text = ghostText();
+		if (!text) return;
+		assistance?.dismiss();
+		writeBody(text, text.length);
+		focusInputAt(body().length);
+	};
+	const enhancement = createComposerEnhancement(store, assistance, {
+		blocked,
+		canApply: canApplyAssistance,
+		replaceValue: (value) =>
+			batch(() => {
+				store.setValue(value);
+				caret.set(body().length);
+				if (focused()) inputRef()?.setSelection(caret());
+			}),
+	});
+
 	const pickSuggestion = (suggestion: ComposerSuggestion | undefined) => {
 		const active = query();
 		if (!active || !suggestion) return;
@@ -384,6 +419,7 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 			return;
 		}
 		if (blocked()) return;
+		if (hasContent()) assistance?.dismiss();
 		void store.submit();
 	};
 
@@ -432,7 +468,9 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 	const renderInput = () => (
 		<View
 			class={
-				locked() && !hasAttachments() ? "border-t border-border/50" : undefined
+				locked() && !hasAttachments()
+					? "relative border-t border-border/50"
+					: "relative"
 			}
 		>
 			<BaseInput
@@ -443,9 +481,10 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 				disabled={disabled()}
 				readonly={disabled()}
 				placeholder={
-					!hasAttachments() && !locked()
+					ghostText() ??
+					(!hasAttachments() && !locked()
 						? t("chat.composerPlaceholder")
-						: undefined
+						: undefined)
 				}
 				accessibilityLabel={t("chat.composerPlaceholder")}
 				submitBehavior={submitBehavior()}
@@ -460,6 +499,7 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 					fontFamily: readingFont().fontFamily,
 					fontSize: fontSize(),
 					lineHeight: leading(),
+					paddingRight: ghostText() ? (adoptWidth() || 88) + 8 : undefined,
 				}}
 				onChange={({ value }) => {
 					if (disabled()) return;
@@ -521,13 +561,41 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 					if (uris.length > 0) void store.addUris(uris);
 				}}
 			/>
+			{() => {
+				const prediction = ghostText();
+				if (!prediction) return null;
+				return (
+					<Button
+						testID="chat-composer-adopt-suggestion"
+						variant="ghost"
+						size="sm"
+						class="absolute right-0 top-0 z-10 min-h-11 min-w-11 px-2"
+						accessibilityLabel={t("chat.adoptNextPrompt", { text: prediction })}
+						onLayout={({ bounds }) =>
+							adoptWidth.set(Math.ceil(bounds.size.width))
+						}
+						onPress={adoptPrediction}
+					>
+						<Text class="font-sans text-xs text-(length:--pilo-ui-text-xs) text-muted-foreground">
+							{t("chat.acceptNextPrompt")}
+						</Text>
+					</Button>
+				);
+			}}
 		</View>
 	);
 
 	const renderEditableToolbar = () => (
 		<View
 			testID="chat-composer-toolbar"
-			class="-ml-1 min-w-0 flex-row items-center gap-1 pt-0.5"
+			class={`-ml-1 min-w-0 flex-row items-center gap-1 pt-0.5 ${
+				toolbarWidth() < 350 &&
+				running() &&
+				hasContent() &&
+				assistance?.canEnhance()
+					? "flex-wrap"
+					: ""
+			}`}
 			onLayout={({ bounds }) => toolbarWidth.set(bounds.size.width)}
 		>
 			<Button
@@ -568,6 +636,31 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 
 			<ComposerActions
 				toolbarWidth={toolbarWidth}
+				beforeSendMode={() =>
+					assistance?.canEnhance() ? (
+						<Button
+							testID="chat-composer-enhance"
+							variant="ghost"
+							size="icon"
+							class="size-11 shrink-0 rounded-md"
+							disabled={enhancement.disabled()}
+							accessibilityLabel={enhancement.label()}
+							onPress={() => void enhancement.enhance()}
+						>
+							{() =>
+								enhancement.enhancing() ? (
+									<Spinner size={14} color={token("muted-foreground")} />
+								) : (
+									<Icon
+										name="PencilSparkles"
+										size={16}
+										color={token("muted-foreground")}
+									/>
+								)
+							}
+						</Button>
+					) : null
+				}
 				sendMode={() => state().sendMode}
 				onSendModeChange={(mode) => store.setSendMode(mode)}
 				running={running}
@@ -650,6 +743,19 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 					</View>
 				) : null
 			}
+			<ComposerAssistanceNotices
+				enhancement={enhancement}
+				predictionUnavailable={() =>
+					canApplyAssistance() &&
+					!store.status() &&
+					assistance?.result()?.unavailable === true
+				}
+				onDismissPrediction={assistance?.dismiss}
+				onUndo={() => {
+					if (enhancement.undo()) focusInputAt(body().length);
+				}}
+				touch
+			/>
 
 			<View
 				ref={(node) => surface.set(node)}

@@ -338,6 +338,7 @@ function ConnectedWorkspace(props: {
 			onReconnect={props.onReconnect}
 			onSignOut={props.onSignOut}
 			workspaceClient={client}
+			assistanceClient={client}
 			canUseWorkspace={props.canUseWorkspace}
 			onPauseCacheKeepAlive={(sessionKey) =>
 				void client.pauseCacheKeepAlive(sessionKey).catch((error: unknown) => {

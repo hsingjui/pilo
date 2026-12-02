@@ -163,9 +163,11 @@ are not a source for Connection-owned choices.
 - Event handlers read committed options/settings: update the hook ref and cache
   contexts in layout effects, never during render. Distinguish view selection
   (`active`, display only), transport availability (`connected`) and temporary
-  history loading (`loading`). Loading hides cached text without overwriting the
-  retained session context; compare hydrated identity/editor/model changes once
-  loading finishes, so a return to the same Session does not erase its result.
+  history loading (`loading`). Register a newly observed Session even while its
+  history loads so it can receive a live completion. Loading hides cached text
+  without overwriting an already hydrated context; compare identity/editor/model
+  changes once loading finishes, so returning to the same Session does not erase
+  its result.
 - Web passes `chat.identifiedSessionId`, not `chat.chatState.sessionId`: the latter
   is a statistics projection and does not carry the live Pi Session identity.
 - Desktop uses the existing multiplexed runtime channel. Web feeds its existing
@@ -189,14 +191,13 @@ are not a source for Connection-owned choices.
 - Ghost Text uses textarea placeholder, never its value. Empty-draft sizing uses
   the configured rows, not placeholder scrollHeight; predictions must not enlarge
   the composer. The adoption control overlays the top-right with reserved text
-  padding: `→ Tab` on fine pointers, a tap label on coarse pointers. Pure Tab only
-  adopts with no modifiers, no IME composition and no existing completion menu.
-  In the active Session, Tab also focuses the composer and adopts when focus is
-  on the document body (or absent), no text is selected and no dialog/menu/listbox
-  is open. Do not intercept Tab from another focused control or a handled/repeated
-  key event. This shared behavior applies to desktop and WebUI, including hardware
-  keyboards on mobile. Other keyboard behavior is preserved; adoption only fills
-  the draft and never sends it.
+  padding. The mobile WebUI composer uses a labeled adoption button, not Tab or
+  Escape shortcuts for predictions. The native desktop composer supports Tab
+  with no modifiers, no IME composition and no existing completion menu. In the
+  active Session, Tab also focuses the composer and adopts when focus is on the
+  document body (or absent), no text is selected and no dialog/menu/listbox is
+  open. Do not intercept Tab from another focused control or a handled/repeated
+  key event. Adoption only fills the draft and never sends it.
 - Shared settings fields use cached Host catalogs, preserve unknown configured
   identities, and do not spawn a model probe. Desktop has a Connection settings
   tab; desktop and wide WebUI expose the shared session-header settings popover

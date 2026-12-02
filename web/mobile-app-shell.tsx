@@ -78,6 +78,7 @@ import type {
 	WebRemoteConnectionState,
 	WebRemoteRecoveryState,
 } from "./web-host-transport";
+import { createComposerAssistance } from "../app/composer/composer-assistance";
 import type { ComposerStore } from "../app/composer/composer-store";
 import { isTemporarySessionId } from "../app/state/app-state";
 import type { AppStore } from "../app/state/app-store";
@@ -150,6 +151,7 @@ export interface MobileAppShellProps {
 	searchSessions?: Pick<HostClient, "searchSessions">;
 	shell?: Pick<DesktopShell, "openExternal" | "saveImage">;
 	workspaceClient?: HostClient;
+	assistanceClient?: HostClient;
 	canUseWorkspace?: (...methods: HostApiMethodName[]) => boolean;
 	connectionState: Accessor<WebRemoteConnectionState>;
 	recoveryState: Accessor<WebRemoteRecoveryState>;
@@ -316,19 +318,68 @@ export function MobileAppShell(props: MobileAppShellProps) {
 		untracked(() => composer.setTarget(target));
 	});
 
-	composer.followVisibleSendIssue(
-		() =>
-			status() === "ready" &&
-			!drawerOpen() &&
-			!workspaceShowing() &&
-			!previewImage() &&
-			!searchOpen() &&
-			!renamingSession() &&
-			!confirmingHeaderDelete() &&
-			!addProjectOpen() &&
-			!removeProjectTarget() &&
-			!props.extensionUi?.dialog(chatSessionKey() ?? undefined).length,
-	);
+	const modalOpen = () =>
+		Boolean(
+			previewImage() ||
+			searchOpen() ||
+			renamingSession() ||
+			confirmingHeaderDelete() ||
+			addProjectOpen() ||
+			removeProjectTarget() ||
+			props.extensionUi?.dialog(chatSessionKey() ?? undefined).length,
+		);
+	const composerVisible = () =>
+		status() === "ready" &&
+		!drawerOpen() &&
+		!workspaceShowing() &&
+		!modalOpen();
+	composer.followVisibleSendIssue(composerVisible);
+
+	const connected = () => props.connectionState() === "connected";
+	const assistanceActive = () => connected() && composerVisible();
+	const assistanceClient = props.assistanceClient;
+	const assistance =
+		assistanceClient &&
+		createComposerAssistance(
+			assistanceClient,
+			store,
+			() => {
+				const target = composer.target();
+				const sessionKey = target?.sessionKey ?? null;
+				const currentProject = project();
+				const config = props.runConfig?.state();
+				const currentConfig = config?.sessionKey === sessionKey ? config : null;
+				const draft = composer.state();
+				const transcript = chat.state();
+				return {
+					projectId: target?.projectId ?? null,
+					connectionId:
+						currentProject && currentProject.id === target?.projectId
+							? currentProject.connection.id
+							: "",
+					sessionKey,
+					sessionId: currentConfig?.session?.sessionId ?? null,
+					draft: draft.value,
+					hasAttachments: draft.images.length > 0,
+					connected: connected(),
+					active: assistanceActive() && sessionKey === chatSessionKey(),
+					busy:
+						draft.sending ||
+						composer.running() ||
+						Boolean(transcript.conversation?.active),
+					blocked:
+						draft.composing ||
+						composer.readOnly() ||
+						Boolean(currentConfig?.headerMissing) ||
+						modalOpen(),
+					model: currentConfig?.model ?? null,
+					loading:
+						transcript.sessionKey !== sessionKey ||
+						transcript.status !== "ready",
+				};
+			},
+			assistanceClient.eventStream(),
+		);
 
 	// After a refresh, reopen an unsent draft in the restored project, not a saved session.
 	let restoring = true;
@@ -1314,6 +1365,8 @@ export function MobileAppShell(props: MobileAppShellProps) {
 														) : null}
 														<MobileTextareaComposer
 															store={composer}
+															assistance={assistance}
+															assistanceActive={assistanceActive}
 															sendShortcut={() =>
 																store.state().preferences?.values
 																	.sendMessageShortcut

@@ -149,41 +149,54 @@ export function prepareMentionDraftForEnhancement(
 
 /**
  * 将优化后的文本中的占位符还原为原始 `@` 引用；
- * 若模型遗漏了部分占位符，则按原顺序补回末尾，确保绝不丢失引用。
+ * 若模型遗漏占位符，或相邻文字导致还原后的引用无法解析，则将引用补回末尾。
  */
 export function restoreMentionDraftFromEnhancement(
 	enhancedText: string,
-	placeholders: readonly { token: string; raw: string }[],
+	placeholders: MentionEnhancementPayload["placeholders"],
+	sessions: ReadonlyMap<string, SessionMention>,
 ): string {
 	if (placeholders.length === 0) return enhancedText;
-	const byToken = new Map<string, string>();
-	for (const { token, raw } of placeholders) {
-		byToken.set(token, raw);
-	}
-	const restoredRaws = new Set<string>();
+	const byToken = new Map(placeholders.map(({ token, raw }) => [token, raw]));
 	const pattern = new RegExp(
 		Array.from(byToken.keys(), (token) =>
 			token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
 		).join("|"),
 		"g",
 	);
-	const result = enhancedText.replace(pattern, (match) => {
+	const restored: { start: number; raw: string }[] = [];
+	let offset = 0;
+	const result = enhancedText.replace(pattern, (match, index: number) => {
 		const raw = byToken.get(match);
 		if (raw === undefined) return match;
-		restoredRaws.add(raw);
+		restored.push({ start: index + offset, raw });
+		offset += raw.length - match.length;
 		return raw;
 	});
-	const missing: string[] = [];
-	const seenMissing = new Set<string>();
-	for (const { raw } of placeholders) {
-		if (!restoredRaws.has(raw) && !seenMissing.has(raw)) {
-			seenMissing.add(raw);
-			missing.push(raw);
-		}
+	const recognized = new Map(
+		readChatMentionParts(result, sessions)
+			.filter((part) => part.mention)
+			.map(({ start, value }) => [start, value]),
+	);
+	const chunks: string[] = [];
+	let cursor = 0;
+	for (const { start, raw } of restored) {
+		if (recognized.get(start) === raw) continue;
+		chunks.push(result.slice(cursor, start));
+		cursor = start + raw.length;
 	}
-	return missing.length
-		? `${result ? `${result}\n` : ""}${missing.join("\n")}`
-		: result;
+	const body = [...chunks, result.slice(cursor)].join("");
+	const present = new Set(
+		readChatMentionParts(body, sessions)
+			.filter((part) => part.mention)
+			.map((part) => part.value),
+	);
+	const missing = new Set(
+		placeholders.map(({ raw }) => raw).filter((raw) => !present.has(raw)),
+	);
+	return missing.size > 0
+		? [body.trimEnd(), ...missing].filter(Boolean).join("\n")
+		: body;
 }
 
 /**

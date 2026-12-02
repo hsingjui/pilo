@@ -15,13 +15,7 @@ import {
 	token,
 	untracked,
 } from "nsh";
-import { userErrorMessage } from "@shared/app-error";
-import {
-	fileMentionName,
-	fileMentionPath,
-	prepareMentionDraftForEnhancement,
-	restoreMentionDraftFromEnhancement,
-} from "@shared/chat/chat-mentions";
+import { fileMentionName, fileMentionPath } from "@shared/chat/chat-mentions";
 import { formatChatImageSize } from "@shared/chat/chat-submission";
 import {
 	FILE_SUGGESTION_LIMIT,
@@ -34,7 +28,6 @@ import type { SendMessageShortcut } from "@shared/host-preferences-types";
 import { normalizeKeyboardShortcut } from "@shared/keyboard-shortcuts-core";
 import { formatKeyboardShortcutLabels } from "@shared/keyboard-shortcuts-format";
 import type { KeyboardShortcutMap } from "@shared/keyboard-shortcuts-types";
-import { AppToaster, showToast } from "../shell/app-toasts";
 import { t } from "../shell/i18n";
 import {
 	ChatMediaActions,
@@ -60,6 +53,8 @@ import {
 import { ComposerActions } from "./composer-actions";
 import { suggestionMenuAction } from "./composer-suggestion-keys";
 import type { ComposerAssistance } from "./composer-assistance";
+import { ComposerAssistanceNotices } from "./composer-assistance-notices";
+import { createComposerEnhancement } from "./composer-enhancement";
 import { ComposerContextUsage } from "./composer-context-usage";
 import {
 	composerActionsGap,
@@ -561,98 +556,19 @@ export function ChatComposer(props: ChatComposerProps) {
 		if (binding) cleanup(binding.dispose);
 	});
 
-	const toasts = AppToaster();
-	const enhancing = signal(false);
-	const enhancedUndo = signal<{ sessionKey: string; previous: string } | null>(
-		null,
-	);
-	let enhanceSequence = 0;
-	const enhanceLabel = () =>
-		t(enhancing() ? "chat.cancelEnhancePrompt" : "chat.enhancePrompt");
-	const enhanceDisabled = () =>
-		!enhancing() &&
-		(blocked() || state().composing || !store.mentionDraft().text.trim());
-	let disposed = false;
-	cleanup(() => {
-		disposed = true;
-	});
-	// 切换会话时自动隐藏「撤销优化」条并复位进行中的草稿优化态。
-	let lastEnhanceTargetKey: string | null = store.target()?.sessionKey ?? null;
-	effect(() => {
-		const targetKey = store.target()?.sessionKey ?? null;
-		const undo = enhancedUndo();
-		if (undo && undo.sessionKey !== targetKey) enhancedUndo.set(null);
-		if (targetKey !== lastEnhanceTargetKey) {
-			lastEnhanceTargetKey = targetKey;
-			if (untracked(enhancing)) {
-				enhanceSequence += 1;
-				enhancing.set(false);
-			}
-		}
-	});
-	const undoEnhancedDraft = () => {
-		const undo = enhancedUndo();
-		if (!undo || undo.sessionKey !== store.target()?.sessionKey) return;
-		enhancedUndo.set(null);
-		if (inputHandle) {
-			inputHandle.replaceValueWithHistory(undo.previous);
-			inputHandle.focusEnd();
-		} else {
-			store.setValue(undo.previous);
-		}
-	};
-	const enhanceDraft = async () => {
-		if (enhancing()) {
-			enhanceSequence += 1;
-			enhancing.set(false);
-			return;
-		}
-		if (!assistance?.canEnhance() || enhanceDisabled()) return;
-		const targetKey = store.target()?.sessionKey ?? null;
-		if (!targetKey) return;
-		const rawValue = state().value;
-		const prepared = prepareMentionDraftForEnhancement(
-			rawValue,
-			sessionsByValue(),
-		);
-		const revision = store.draftRevision;
-		const requestId = ++enhanceSequence;
-		const stillCurrent = () =>
-			!disposed &&
-			requestId === enhanceSequence &&
-			store.draftRevision === revision &&
-			!state().composing &&
-			!disabled() &&
-			props.shortcuts?.() !== null &&
-			assistance.canEnhance();
-		assistance.dismiss();
-		enhancedUndo.set(null);
-		enhancing.set(true);
-		try {
-			const text = (await assistance.enhance(prepared.text.trim())).trim();
-			if (!text || !stillCurrent()) return;
-			const value = restoreMentionDraftFromEnhancement(
-				text,
-				prepared.placeholders,
-			);
+	const enhancement = createComposerEnhancement(store, assistance, {
+		blocked,
+		canApply: () =>
+			!state().composing && !disabled() && props.shortcuts?.() !== null,
+		replaceValue: (value) => {
 			if (inputHandle) {
 				inputHandle.replaceValueWithHistory(value);
 				inputHandle.focusEnd();
 			} else {
 				store.setValue(value);
 			}
-			enhancedUndo.set({ sessionKey: targetKey, previous: rawValue });
-		} catch (error: unknown) {
-			if (stillCurrent())
-				showToast(toasts, {
-					variant: "error",
-					title: t("chat.enhancePromptFailed"),
-					description: userErrorMessage(error),
-				});
-		} finally {
-			if (!disposed && requestId === enhanceSequence) enhancing.set(false);
-		}
-	};
+		},
+	});
 
 	const placeholder = () =>
 		headerMissing()
@@ -729,76 +645,13 @@ export function ChatComposer(props: ChatComposerProps) {
 					</View>
 				) : null
 			}
-			{() =>
-				enhancedUndo() &&
-				enhancedUndo()?.sessionKey === store.target()?.sessionKey ? (
-					<View
-						testID="chat-composer-enhance-undo"
-						class="mb-2 min-w-0 flex-row items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted px-3 py-1.5"
-					>
-						<View class="flex-row items-center gap-2">
-							<Icon
-								name="PencilSparkles"
-								size={13}
-								color={token("muted-foreground")}
-							/>
-							<Text class="font-sans text-xs text-muted-foreground">
-								{() => t("chat.enhancedDraftNotice")}
-							</Text>
-						</View>
-						<View class="flex-row items-center gap-1">
-							<Button
-								testID="chat-composer-enhance-undo-action"
-								variant="ghost"
-								size="sm"
-								class="h-6 px-2"
-								onPress={undoEnhancedDraft}
-							>
-								<Text class="font-sans text-xs font-medium text-foreground">
-									{() => t("chat.undoEnhancePrompt")}
-								</Text>
-							</Button>
-							<Button
-								variant="ghost"
-								size="icon"
-								class="size-6"
-								accessibilityLabel={t("common.close")}
-								onPress={() => enhancedUndo.set(null)}
-							>
-								<Icon name="X" size={13} color={token("muted-foreground")} />
-							</Button>
-						</View>
-					</View>
-				) : null
-			}
-			{() =>
-				!store.status() && assistance?.result()?.unavailable ? (
-					<View
-						testID="chat-composer-suggestion-unavailable"
-						role="alert"
-						class="mb-2 min-w-0 flex-row items-center gap-2.5 rounded-xl border border-border/60 bg-muted py-0.5 pl-3 pr-1.5"
-					>
-						<Icon
-							name="TriangleAlert"
-							class="shrink-0"
-							size={14}
-							color={token("status-warning")}
-						/>
-						<Text class="min-w-0 flex-1 py-1 font-sans text-xs leading-5 text-muted-foreground">
-							{t("settings.nextPromptUnavailable")}
-						</Text>
-						<Button
-							variant="ghost"
-							size="icon"
-							class="-my-1 size-7 shrink-0"
-							accessibilityLabel={t("common.close")}
-							onPress={assistance.dismiss}
-						>
-							<Icon name="X" size={14} color={token("muted-foreground")} />
-						</Button>
-					</View>
-				) : null
-			}
+			<ComposerAssistanceNotices
+				enhancement={enhancement}
+				predictionUnavailable={() =>
+					!store.status() && assistance?.result()?.unavailable === true
+				}
+				onDismissPrediction={assistance?.dismiss}
+			/>
 			<View
 				ref={(ref) => surface.set(ref)}
 				testID="chat-composer-surface"
@@ -941,7 +794,6 @@ export function ChatComposer(props: ChatComposerProps) {
 						}}
 						onValueChange={(nextValue) => {
 							if (!disabled()) {
-								enhancedUndo.set(null);
 								store.setValue(nextValue);
 							}
 						}}
@@ -1077,17 +929,17 @@ export function ChatComposer(props: ChatComposerProps) {
 									variant="ghost"
 									size="icon"
 									style={composerToolButtonSize()}
-									disabled={enhanceDisabled()}
-									accessibilityLabel={enhanceLabel()}
+									disabled={enhancement.disabled()}
+									accessibilityLabel={enhancement.label()}
 									tooltip={
 										<Tooltip>
-											<Text class="font-sans">{enhanceLabel}</Text>
+											<Text class="font-sans">{enhancement.label}</Text>
 										</Tooltip>
 									}
-									onPress={() => void enhanceDraft()}
+									onPress={() => void enhancement.enhance()}
 								>
 									{() =>
-										enhancing() ? (
+										enhancement.enhancing() ? (
 											<Spinner
 												size={chatPx(14)}
 												color={token("muted-foreground")}
