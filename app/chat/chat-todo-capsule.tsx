@@ -25,12 +25,7 @@ import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
 import { focusRingStyle } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
-import {
-	chevronRotateStyle,
-	collapsibleRevealProps,
-	MOTION,
-	tactileTransition,
-} from "../ui/motion";
+import { chevronRotateStyle, MOTION, tactileTransition } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { ChatTodoList } from "./chat-todo-list";
 
@@ -196,9 +191,9 @@ export function ChatTodoCapsule(props: {
 								<Icon name="X" size={14} color={token("muted-foreground")} />
 							</Button>
 						</View>
+						{/* Resize the chat viewport in the same commit as its bottom anchor. */}
 						<Collapsible
 							open={expanded()}
-							{...collapsibleRevealProps()}
 							content={
 								<Scroll
 									class="min-h-0 border-t border-border/60"
