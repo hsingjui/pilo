@@ -33,7 +33,10 @@ import { ModelCatalogStore } from "../app/state/model-catalog";
 import { Button } from "../app/ui/button";
 import { Spinner } from "../app/ui/spinner";
 import { MobileAppShell } from "./mobile-app-shell";
-import { RemoteChatQueue } from "./remote-chat-queue";
+import {
+	createWebQueuePersistence,
+	RemoteChatQueue,
+} from "./remote-chat-queue";
 import { RemoteExtensionUi } from "./remote-extension-ui";
 import { webDesktopShell } from "./web-desktop-shell";
 import { browserSessionStorage } from "./web-remote-browser";
@@ -122,6 +125,7 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 					<ConnectedWorkspace
 						client={client}
 						hostId={id}
+						deviceId={untracked(hello)?.deviceId}
 						connectionState={connectionState}
 						recoveryState={recoveryState}
 						canUseWorkspace={(...methods) =>
@@ -166,6 +170,7 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 function ConnectedWorkspace(props: {
 	client: HostClient;
 	hostId: string;
+	deviceId?: string;
 	connectionState: () => WebRemoteConnectionState;
 	recoveryState: () => WebRemoteRecoveryState;
 	canUseWorkspace: (...methods: HostApiMethodName[]) => boolean;
@@ -178,9 +183,12 @@ function ConnectedWorkspace(props: {
 	const catalog = new ModelCatalogStore(client);
 	const runConfig = new ChatRunConfigStore(client, catalog.state);
 	const toasts = new AppToasts();
-	const queue = new RemoteChatQueue(client);
-	const extensionUi = new RemoteExtensionUi(client, toasts);
 	const tabStorage = browserSessionStorage();
+	const queue = new RemoteChatQueue(
+		client,
+		createWebQueuePersistence(tabStorage, hostId, props.deviceId),
+	);
+	const extensionUi = new RemoteExtensionUi(client, toasts);
 	const workspaceStorage =
 		tabStorage && createWebWorkspaceStorage(tabStorage, hostId);
 	workspaceStorage?.restoreDrafts((target, text) =>
@@ -272,12 +280,26 @@ function ConnectedWorkspace(props: {
 		});
 	});
 
-	// Requests and queue updates are not included in bootstrap. Read the stream
-	// directly so replayed events at or below the bootstrap cut also reach them.
+	// The socket takes an independent queue snapshot, including updates older
+	// than its replay cursor. Older Hosts still provide only queue events.
+	let hasQueueSnapshot = false;
+	const disconnectQueueSnapshot = client.eventStream().onHello?.((message) => {
+		if (message.hostId !== hostId) return;
+		hasQueueSnapshot = message.queueSnapshot !== undefined;
+		if (message.queueSnapshot) {
+			queue.applySnapshot(message.latestSequence, message.queueSnapshot);
+		}
+	});
 	const liveEvents = client.connectEvents({
 		onStatus: () => {},
 		onMessage: (message) => {
-			if (message.type === "resyncRequired") queue.reset();
+			if (message.type === "resyncRequired") {
+				if (message.queueSnapshot) {
+					queue.applySnapshot(message.latestSequence, message.queueSnapshot);
+				} else if (!hasQueueSnapshot) {
+					queue.reset();
+				}
+			}
 			if (message.type !== "events") return;
 			for (const event of message.events) {
 				extensionUi.receive(event, composer);
@@ -289,6 +311,7 @@ function ConnectedWorkspace(props: {
 	cleanup(() => {
 		alive = false;
 		extensionUi.dispose();
+		disconnectQueueSnapshot?.();
 		void liveEvents.then((disconnect) => disconnect());
 		store.stop();
 	});

@@ -26,7 +26,7 @@ type BrowserGlobal = {
 		readonly length: number;
 		key(index: number): string | null;
 	};
-	parent?: Pick<BrowserGlobal, "location">;
+	parent?: BrowserGlobal;
 	location?: {
 		href?: string;
 		assign?: (url: string) => void;
@@ -43,16 +43,20 @@ export function browserGlobal(): BrowserGlobal {
 	return globalThis as unknown as BrowserGlobal;
 }
 
-function browserPageLocation(): BrowserGlobal["location"] {
+export function browserPage(): BrowserGlobal {
 	const browser = browserGlobal();
 	try {
-		// nsh runs app code in a hidden iframe; use the hosting page's address.
-		const parentLocation = browser.parent?.location;
-		if (parentLocation?.href) return parentLocation;
+		// nsh runs app code in a hidden iframe; use the hosting page when accessible.
+		const parent = browser.parent;
+		if (parent?.location?.href) return parent;
 	} catch {
 		// A cross-origin parent does not expose its address.
 	}
-	return browser.location;
+	return browser;
+}
+
+function browserPageLocation(): BrowserGlobal["location"] {
+	return browserPage().location;
 }
 
 export function readBrowserLocalStorage(

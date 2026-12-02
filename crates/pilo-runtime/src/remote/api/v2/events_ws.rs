@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     TERMINAL_QUEUE_MAX_BYTES, TerminalEvent,
+    events::RuntimeEventBus,
     host_api::{ErrorCode, HostApiError},
     storage,
     terminal::{TerminalAccessError, TerminalManager, TerminalOwner},
@@ -136,7 +137,7 @@ async fn event_socket_v2(
     };
 
     let mut receiver = events.subscribe_web();
-    let snapshot_sequence = events.latest_sequence();
+    let (snapshot_sequence, queue_snapshot) = events.web_chat_queue_snapshot();
     let scopes = auth_session.device.scopes;
     log::info!(
         target: "remote-v2",
@@ -154,6 +155,7 @@ async fn event_socket_v2(
             "protocolVersion": PROTOCOL_VERSION,
             "scopes": scopes.as_str(),
             "latestSequence": snapshot_sequence,
+            "queueSnapshot": queue_snapshot,
             "capabilities": host_capabilities(),
         }),
     )
@@ -365,12 +367,7 @@ async fn event_socket_v2(
                             }
                             EventBatchResult::Lagged => {
                                 log::warn!(target: "remote-v2", "event batch lagged deviceId={} latestSequence={}", auth_session.device.id, events.latest_sequence());
-                                if send_ws_json(
-                                    &mut socket,
-                                    &json!({ "type": "resyncRequired", "latestSequence": events.latest_sequence() }),
-                                )
-                                .await
-                                .is_err()
+                                if send_resync_with_queues(&mut socket, &events).await.is_err()
                                 {
                                     break "resync send failed";
                                 }
@@ -380,12 +377,7 @@ async fn event_socket_v2(
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         log::warn!(target: "remote-v2", "event receiver lagged deviceId={} skipped={skipped} latestSequence={}", auth_session.device.id, events.latest_sequence());
-                        if send_ws_json(
-                            &mut socket,
-                            &json!({ "type": "resyncRequired", "latestSequence": events.latest_sequence() }),
-                        )
-                        .await
-                        .is_err()
+                        if send_resync_with_queues(&mut socket, &events).await.is_err()
                         {
                             break "resync send failed";
                         }
@@ -401,4 +393,16 @@ async fn event_socket_v2(
         auth_session.device.id,
         events.latest_sequence()
     );
+}
+
+async fn send_resync_with_queues(
+    socket: &mut WebSocket,
+    events: &RuntimeEventBus,
+) -> Result<(), axum::Error> {
+    let (sequence, queues) = events.web_chat_queue_snapshot();
+    send_ws_json(
+        socket,
+        &json!({ "type": "resyncRequired", "latestSequence": sequence, "queueSnapshot": queues }),
+    )
+    .await
 }

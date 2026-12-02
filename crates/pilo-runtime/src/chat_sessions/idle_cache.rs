@@ -109,7 +109,7 @@ impl ChatSessions {
                 if let Some(process) = registry.processes.remove(&key) {
                     registry.snapshots.remove(&key);
                     registry.idle_since.remove(&key);
-                    process.mark_closed();
+                    process.mark_closed(&key);
                     evicted.push((key, process));
                     remaining -= 1;
                 }

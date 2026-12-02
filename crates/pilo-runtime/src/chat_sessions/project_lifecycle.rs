@@ -24,10 +24,10 @@ impl ChatSessions {
                 .insert(project_id.to_owned(), ProjectAvailability::Stopping);
             registry
                 .processes
-                .values()
-                .filter(|process| process.project_id == project_id)
-                .map(|process| {
-                    process.mark_closed();
+                .iter()
+                .filter(|(_, process)| process.project_id == project_id)
+                .map(|(key, process)| {
+                    process.mark_closed(key);
                     Arc::clone(process)
                 })
                 .collect::<Vec<_>>()
@@ -71,8 +71,8 @@ impl ChatSessions {
             registry
                 .processes
                 .drain()
-                .map(|(_, process)| {
-                    process.mark_closed();
+                .map(|(key, process)| {
+                    process.mark_closed(&key);
                     process
                 })
                 .collect::<Vec<_>>()

@@ -79,7 +79,7 @@ struct ChatProcess {
 }
 
 impl ChatProcess {
-    fn mark_closed(&self) {
+    fn mark_closed(&self, session_key: &str) {
         let mut reply = self
             .control_reply
             .lock()
@@ -88,6 +88,8 @@ impl ChatProcess {
         if let Some(sender) = reply.take() {
             let _ = sender.send(Err("project is closing".to_owned()));
         }
+        drop(reply);
+        self.events.forget_chat_queue(session_key);
     }
 }
 

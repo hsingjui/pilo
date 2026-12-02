@@ -50,8 +50,36 @@ impl EventReplay {
 #[derive(Default)]
 struct WebEventQueue {
     buffer: EventReplay,
+    // Only the latest nonempty queue per live session; independent of replay eviction.
+    pending_chat_queues: HashMap<String, Arc<SequencedRuntimeEvent>>,
     latest_sequence: u64,
     enabled: bool,
+}
+
+impl WebEventQueue {
+    fn observe_chat_queue(&mut self, event: &Arc<SequencedRuntimeEvent>) {
+        let Some(key) = &event.event.session_key else {
+            return;
+        };
+        match &event.event.event {
+            RuntimeEvent::QueueUpdate {
+                steering,
+                follow_up,
+                ..
+            } => {
+                if steering.is_empty() && follow_up.is_empty() {
+                    self.pending_chat_queues.remove(key);
+                } else {
+                    self.pending_chat_queues
+                        .insert(key.clone(), Arc::clone(event));
+                }
+            }
+            RuntimeEvent::ProcessState { state, .. } if *state != PiProcessState::Running => {
+                self.pending_chat_queues.remove(key);
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(crate) struct WebEventReceiver {
@@ -284,6 +312,30 @@ impl RuntimeEventBus {
         self.sequence.load(Ordering::Acquire)
     }
 
+    pub(crate) fn forget_chat_queue(&self, session_key: &str) {
+        // Serialize with sends that passed the open check just before closing.
+        let _publish_guard = self
+            .replay
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.web_queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending_chat_queues
+            .remove(session_key);
+    }
+
+    pub(crate) fn web_chat_queue_snapshot(&self) -> (u64, Vec<Arc<SequencedRuntimeEvent>>) {
+        let queue = self
+            .web_queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            queue.latest_sequence,
+            queue.pending_chat_queues.values().cloned().collect(),
+        )
+    }
+
     pub(crate) fn replay_after(&self, sequence: u64) -> Option<Vec<Arc<SequencedRuntimeEvent>>> {
         let replay = self
             .replay
@@ -308,12 +360,13 @@ impl RuntimeEventBus {
     }
 
     pub(crate) fn send(&self, event: RuntimeEventEnvelope) {
-        self.send_observed(event, |_| {});
+        self.send_observed(event, || true, |_| {});
     }
 
     pub(crate) fn send_observed(
         &self,
         mut event: RuntimeEventEnvelope,
+        is_open: impl FnOnce() -> bool,
         observe: impl FnOnce(&SequencedRuntimeEvent),
     ) {
         // Stamp before buffering so live delivery and reconnect replay share the same clock.
@@ -345,6 +398,9 @@ impl RuntimeEventBus {
                 .replay
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !is_open() {
+                return;
+            }
             let sequence = self.sequence.fetch_add(1, Ordering::AcqRel) + 1;
             let bytes = match envelope_bytes {
                 Some(base) => base.saturating_add(12 + decimal_digits(sequence)),
@@ -363,6 +419,7 @@ impl RuntimeEventBus {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             queue.latest_sequence = sequence;
+            queue.observe_chat_queue(&sequenced);
             if queue.enabled {
                 // Events above the replay limit leave a gap; the live queue has its own limit.
                 if bytes > WEB_EVENT_REPLAY_MAX_BYTES {

@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 
-import type { PiloClientEvent } from "@shared/api/pilo-client";
+import type { PiloClientEvent, PiloQueueUpdate } from "@shared/api/pilo-client";
 import type { PiPromptResult } from "@shared/api/pi-runtime-types";
 import { userErrorMessage } from "@shared/app-error";
 import { retainChatFiles } from "@shared/chat/chat-file-lifecycle";
@@ -35,10 +35,18 @@ type LocalQueuedMessage = {
 	observedByPi: boolean;
 };
 
-type PiQueue = Pick<
-	Extract<PiloClientEvent, { type: "queue_update" }>,
-	"steering" | "followUp"
+type PiQueue = Pick<PiloQueueUpdate, "steering" | "followUp">;
+
+export type RetainedQueueEntry = Pick<
+	LocalQueuedMessage,
+	"kind" | "submission"
 >;
+
+export type ChatQueuePersistence = {
+	owner: string;
+	read(): Iterable<[string, RetainedQueueEntry[]]>;
+	write(sessionKey: string, entries: RetainedQueueEntry[]): void;
+};
 
 type SessionQueue = {
 	observed: PiQueue | null;
@@ -98,7 +106,8 @@ function sortByQueueKind<T extends { kind: ComposerQueueKind }>(
  */
 export class ChatQueueStore implements ComposerQueue {
 	private sequence = 0;
-	readonly queueOwner = randomId();
+	readonly queueOwner: string;
+	private snapshotSequence = -1;
 	private readonly sessions = new Map<string, SessionQueue>();
 	private readonly sendChains = new Map<string, Promise<void>>();
 	private readonly stopEpochs = new Map<string, number>();
@@ -107,7 +116,24 @@ export class ChatQueueStore implements ComposerQueue {
 		new Map(),
 	);
 
-	constructor(private readonly client: PiCommandClient) {}
+	constructor(
+		private readonly client: PiCommandClient,
+		private readonly persistence?: ChatQueuePersistence,
+	) {
+		this.queueOwner = persistence?.owner ?? randomId();
+		for (const [key, entries] of persistence?.read() ?? []) {
+			this.sessions.set(key, {
+				observed: null,
+				// Restored submissions are hidden until a Host snapshot confirms them.
+				local: entries.map((entry) => ({
+					...entry,
+					id: ++this.sequence,
+					inFlight: false,
+					observedByPi: true,
+				})),
+			});
+		}
+	}
 
 	busy(sessionKey: string) {
 		return this.changing().has(sessionKey);
@@ -176,18 +202,29 @@ export class ChatQueueStore implements ComposerQueue {
 		);
 	}
 
-	receive(event: PiloClientEvent) {
-		if (!event.sessionKey) return;
-		if (event.type === "process_state" && event.state !== "running") {
-			if (this.sessions.delete(event.sessionKey)) {
-				this.revision.update((n) => n + 1);
-			}
-			return;
+	applySnapshot(sequence: number, queues: readonly PiloQueueUpdate[]) {
+		this.snapshotSequence = sequence;
+		const absent = new Set(this.sessions.keys());
+		for (const queue of queues) {
+			if (!queue.sessionKey) continue;
+			absent.delete(queue.sessionKey);
+			this.observe(queue.sessionKey, queue);
 		}
-		if (event.type !== "queue_update") return;
+		for (const key of absent) this.observe(key, { steering: [], followUp: [] });
+	}
 
-		const state = this.sessions.get(event.sessionKey);
-		const matched = matchQueue(event, state?.local ?? []);
+	receive(event: PiloClientEvent) {
+		if (!event.sessionKey || event.sequence <= this.snapshotSequence) return;
+		if (event.type === "process_state" && event.state !== "running") {
+			this.deleteSession(event.sessionKey);
+		} else if (event.type === "queue_update") {
+			this.observe(event.sessionKey, event);
+		}
+	}
+
+	private observe(sessionKey: string, observed: PiQueue) {
+		const state = this.sessions.get(sessionKey);
+		const matched = matchQueue(observed, state?.local ?? []);
 		const matchedIds = new Set<number>();
 		const nextLocal: LocalQueuedMessage[] = [];
 		for (const { entry } of matched) {
@@ -204,27 +241,27 @@ export class ChatQueueStore implements ComposerQueue {
 		}
 
 		if (
-			event.steering.length === 0 &&
-			event.followUp.length === 0 &&
+			observed.steering.length === 0 &&
+			observed.followUp.length === 0 &&
 			nextLocal.length === 0
 		) {
-			if (this.sessions.delete(event.sessionKey)) {
-				this.revision.update((n) => n + 1);
-			}
+			this.deleteSession(sessionKey);
 			return;
 		}
 
-		this.set(event.sessionKey, {
+		this.set(sessionKey, {
 			observed: {
-				steering: [...event.steering],
-				followUp: [...event.followUp],
+				steering: [...observed.steering],
+				followUp: [...observed.followUp],
 			},
 			local: nextLocal,
 		});
 	}
 
 	reset() {
+		this.snapshotSequence = -1;
 		if (this.sessions.size === 0) return;
+		for (const key of this.sessions.keys()) this.persistence?.write(key, []);
 		this.sessions.clear();
 		this.revision.update((n) => n + 1);
 	}
@@ -626,8 +663,7 @@ export class ChatQueueStore implements ComposerQueue {
 			observed.followUp.length === 0 &&
 			nextLocal.length === 0
 		) {
-			this.sessions.delete(sessionKey);
-			this.revision.update((n) => n + 1);
+			this.deleteSession(sessionKey);
 			return;
 		}
 		this.set(sessionKey, { observed, local: nextLocal });
@@ -643,8 +679,7 @@ export class ChatQueueStore implements ComposerQueue {
 			(state.observed.steering.length === 0 &&
 				state.observed.followUp.length === 0);
 		if (observedEmpty && nextLocal.length === 0) {
-			this.sessions.delete(sessionKey);
-			this.revision.update((n) => n + 1);
+			this.deleteSession(sessionKey);
 			return;
 		}
 		this.set(sessionKey, { observed: state.observed, local: nextLocal });
@@ -664,8 +699,20 @@ export class ChatQueueStore implements ComposerQueue {
 		});
 	}
 
+	private deleteSession(sessionKey: string) {
+		if (!this.sessions.delete(sessionKey)) return;
+		this.persistence?.write(sessionKey, []);
+		this.revision.update((n) => n + 1);
+	}
+
 	private set(sessionKey: string, state: SessionQueue) {
 		this.sessions.set(sessionKey, state);
+		this.persistence?.write(
+			sessionKey,
+			state.local
+				.filter((entry) => entry.observedByPi || !entry.inFlight)
+				.map(({ kind, submission }) => ({ kind, submission })),
+		);
 		this.revision.update((n) => n + 1);
 	}
 

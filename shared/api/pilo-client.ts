@@ -60,11 +60,20 @@ export type PiloClientHistoryOptions = {
 };
 
 export type PiloClientEvent = PiloRuntimeEvent & { sequence: number };
+export type PiloQueueUpdate = Extract<
+	PiloClientEvent,
+	{ type: "queue_update" }
+>;
 
 export type PiloClientEventMessage =
 	| { type: "hello"; latestSequence: number; deviceId?: string }
 	| { type: "events"; events: PiloClientEvent[] }
-	| { type: "resyncRequired"; latestSequence: number; replayPending?: true };
+	| {
+			type: "resyncRequired";
+			latestSequence: number;
+			replayPending?: true;
+			queueSnapshot?: PiloQueueUpdate[];
+	  };
 
 export type PiloClientEventOptions = {
 	after?: number;

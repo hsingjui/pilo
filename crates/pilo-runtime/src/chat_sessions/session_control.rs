@@ -98,7 +98,7 @@ impl ChatSessions {
             let process = registry.processes.remove(session_key)?;
             registry.snapshots.remove(session_key);
             registry.idle_since.remove(session_key);
-            process.mark_closed();
+            process.mark_closed(session_key);
             (process, registry.events.clone())
         };
         if let Some(events) = events {

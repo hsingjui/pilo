@@ -62,6 +62,41 @@ enum EventBatch {
 - Desktop consumes an independent sequenced stream via `Pilo.nextEvents(max)`.
   WebUI keeps its separate live/replay queues and gap/replay behavior.
 
+### Pending chat queues (`/api/v2/events`)
+
+- `hello` and live-gap `resyncRequired` can carry `queueSnapshot?: PiloQueueUpdate[]`.
+  It is the latest nonempty `queue_update` envelope observed by the Host for
+  each live chat session, captured at `latestSequence`. `[]` is an empty
+  snapshot, not an unsupported field. An initial replay-gap notice reuses the
+  cut already sent in `hello` and does not repeat the snapshot.
+- Subscribe before capturing the cut. Keep the latest queue independently of
+  replay eviction, and remove it when the queue drains or the process closes.
+  Replace the observed queue state at the cut; ignore `queue_update` and
+  `process_state` events at or below it **for queue state only**, not for the
+  transcript or other consumers. This snapshot does not query Pi directly. On
+  SSH reattach the Host publishes the queue from [the Server's attach cut](./runtime-lifecycle.md#2-signatures)
+  as a fresh `queue_update`, replacing the pre-disconnect projection.
+- WebUI keeps the owner and matching submissions in `sessionStorage`, scoped to
+  the Host and paired device. Storage alone does not prove tab identity: a new
+  document can reclaim the owner only from a `resume:` marker written by the
+  hosting page's non-persisted `pagehide`. A duplicate of a live page receives
+  a new owner and discards the copied submissions. Missing storage or a missed
+  handoff must not grant editing rights. Restored entries stay hidden until
+  matched to a Host queue. The existing server-side `clear_queue` owner check
+  remains mandatory. If the Host omits the snapshot, keep the legacy replay path.
+- Treat a dispatched enqueue with a lost reply as queued only if its local
+  entry is still confirmed by `queue_update` or a Host snapshot. Settle that
+  entry without restoring a duplicate draft. Rejection, a command not sent,
+  and an unconfirmed enqueue without queue evidence keep their failure paths.
+- Regression scenarios when authorized: reload with two queued messages and
+  cancel one without submitting again; duplicate the live tab and confirm it
+  can see but cannot cancel the original queue, including after reloading the
+  duplicate. Lose the RPC reply after `queue_update` and check that the payload
+  remains editable with no duplicate draft. Repeat with an explicit rejection
+  and no observed entry. Reattach after SSH has consumed all or part of a queue
+  and check both connected and freshly loaded clients, even if Pi is still
+  active. Do not substitute the bootstrap or transcript cursor for the queue cut.
+
 ### Chat transcript snapshots (`runtime/transcript.rs`)
 
 ```rust

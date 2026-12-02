@@ -218,8 +218,11 @@ impl ChatEventSink {
             RuntimeEventEnvelope::session(self.session_key.clone(), self.project_id.clone(), event);
         envelope.timestamp_ms = timestamp_ms;
         envelope.images = images;
-        self.events
-            .send_observed(envelope, |event| self.turn.observe(event));
+        self.events.send_observed(
+            envelope,
+            || !self.closed.load(Ordering::Acquire),
+            |event| self.turn.observe(event),
+        );
     }
 
     fn fail_pending_initialization(&self, fallback: &str) {

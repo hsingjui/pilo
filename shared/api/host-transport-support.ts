@@ -5,7 +5,10 @@ import {
 	type HostApiErrorPayload,
 	type TerminalEvent,
 } from "@shared/api/host-methods";
-import type { PiloClientEventOptions } from "@shared/api/pilo-client";
+import type {
+	PiloClientEventOptions,
+	PiloQueueUpdate,
+} from "@shared/api/pilo-client";
 import type { RemoteScopes } from "@shared/api/remote-types";
 
 export type HostCapabilities = {
@@ -23,6 +26,7 @@ export type HostHelloMessage = {
 	protocolVersion: string;
 	scopes: RemoteScopes;
 	latestSequence: number;
+	queueSnapshot?: PiloQueueUpdate[];
 	capabilities: HostCapabilities;
 };
 
