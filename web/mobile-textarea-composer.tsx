@@ -1,11 +1,13 @@
 import { suggestionMenuAction } from "../app/composer/composer-suggestion-keys";
 import {
+	batch,
 	cleanup,
 	computed,
 	createMotion,
 	effect,
 	Image,
 	type InputRef,
+	type JSX,
 	Overlay,
 	Picker,
 	platform,
@@ -20,8 +22,12 @@ import {
 } from "nsh";
 import { Button as BaseButton, Input as BaseInput } from "nsh/base";
 
-import { fileMentionName } from "@shared/chat/chat-mentions";
-import { formatChatImageSize } from "@shared/chat/chat-submission";
+import {
+	fileMentionName,
+	fileMentionPath,
+	writeChatMentionDraft,
+	type ChatMention,
+} from "@shared/chat/chat-mentions";
 import {
 	activeSuggestionQuery,
 	FILE_SUGGESTION_LIMIT,
@@ -57,6 +63,43 @@ import { MobileViewport } from "./mobile-viewport";
 
 const MAX_ROWS = 10;
 const MIN_INPUT_HEIGHT = 48;
+
+function MobileAttachmentChip(props: {
+	testID?: string;
+	label: string;
+	leading: JSX.Element;
+	disabled: boolean;
+	onPress?: () => void;
+	onRemove: () => void;
+}) {
+	return (
+		<View
+			testID={props.testID}
+			class="h-11 min-w-0 max-w-48 flex-row items-center rounded-md bg-muted/70"
+		>
+			<BaseButton
+				class="h-full min-w-11 flex-1 flex-row items-center gap-1.5 rounded-l-md pl-2 pr-1 active:bg-hover"
+				accessibilityLabel={props.label}
+				onPress={props.onPress}
+			>
+				{props.leading}
+				<Text class="min-w-0 shrink truncate font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-foreground">
+					{() => props.label}
+				</Text>
+			</BaseButton>
+			<Button
+				variant="ghost"
+				size="icon"
+				class="size-11 shrink-0 rounded-l-none rounded-r-md"
+				disabled={props.disabled}
+				accessibilityLabel={t("chat.removeAttachment", { name: props.label })}
+				onPress={props.onRemove}
+			>
+				<Icon name="X" size={14} color={token("muted-foreground")} />
+			</Button>
+		</View>
+	);
+}
 
 const SUGGESTION_ICONS: Record<ComposerSuggestion["kind"], IconName> = {
 	file: "FileCode2",
@@ -191,11 +234,21 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 	});
 
 	const images = computed(() => state().images);
+	const body = computed(() => store.mentionDraft().text);
 	const references = computed(() => store.mentionDraft().references);
 	const hasAttachments = computed(
 		() => images().length > 0 || references().length > 0,
 	);
-	const hasDraftText = computed(() => state().value.trim().length > 0);
+	const hasDraftText = computed(() => body().trim().length > 0);
+	const writeBody = (
+		text: string,
+		nextCaret: number,
+		nextReferences = references(),
+	) =>
+		batch(() => {
+			store.setValue(writeChatMentionDraft(nextReferences, text), nextCaret);
+			caret.set(Math.min(nextCaret, body().length));
+		});
 	const hasDraft = computed(() => hasDraftText() || hasAttachments());
 	const showInput = computed(() => !locked() || hasDraftText());
 
@@ -207,14 +260,14 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 			contentHeight.set(0);
 			dismissedQuery.set(null);
 			selectedIndex.set(0);
-			caret.set(store.state().value.length);
+			caret.set(body().length);
 		});
 	});
 
-	// Track active `@` / `/` mention trigger from plain text + caret.
+	// Suggestion offsets are relative to the visible body, not the saved draft.
 	const query = computed(() => {
 		if (disabled()) return null;
-		const value = state().value;
+		const value = body();
 		const pos = Math.min(caret(), value.length);
 		return activeSuggestionQuery(value, pos);
 	});
@@ -280,17 +333,48 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 		selectedIndex.set(0);
 	});
 
+	const focusInputAt = (position: number) => {
+		const input = inputRef();
+		input?.focus();
+		input?.setSelection(position);
+	};
+
 	const pickSuggestion = (suggestion: ComposerSuggestion | undefined) => {
 		const active = query();
 		if (!active || !suggestion) return;
-		const current = state().value;
-		const inserted = `${suggestion.value} `;
+		const current = body();
+		const session =
+			suggestion.kind === "session"
+				? store.sessionsByValue().get(suggestion.value)
+				: undefined;
+		const path =
+			suggestion.kind === "file" ? fileMentionPath(suggestion.value) : null;
+		const reference: ChatMention | undefined = session
+			? { kind: "session", path: session.path, session }
+			: path
+				? { kind: "file", path }
+				: undefined;
+		const inserted = reference ? "" : `${suggestion.value} `;
 		const next = `${current.slice(0, active.start)}${inserted}${current.slice(active.end)}`;
 		const nextCaret = active.start + inserted.length;
-		store.setValue(next, nextCaret);
-		caret.set(nextCaret);
+		writeBody(
+			next,
+			nextCaret,
+			reference ? [...references(), reference] : undefined,
+		);
 		dismissedQuery.set(null);
-		inputRef()?.focus();
+		focusInputAt(nextCaret);
+	};
+
+	const removeReference = ({ kind, path }: ChatMention) => {
+		if (disabled()) return;
+		const next = references().filter(
+			(ref) => ref.kind !== kind || ref.path !== path,
+		);
+		const text = body();
+		const pos = Math.min(caret(), text.length);
+		writeBody(text, pos, next);
+		focusInputAt(pos);
 	};
 
 	const submit = () => {
@@ -333,7 +417,7 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 		locked()
 			? clampLockedDraftHeight(contentHeight(), leading(), availableHeight())
 			: clampInputHeight(
-					state().value ? contentHeight() : 0,
+					body() ? contentHeight() : 0,
 					leading(),
 					availableHeight(),
 				);
@@ -355,7 +439,7 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 				ref={(node) => inputRef.set(node)}
 				testID="mobile-textarea-input"
 				multiline
-				value={state().value}
+				value={body()}
 				disabled={disabled()}
 				readonly={disabled()}
 				placeholder={
@@ -379,14 +463,12 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 				}}
 				onChange={({ value }) => {
 					if (disabled()) return;
-					const prev = state().value;
-					const delta = value.length - prev.length;
+					const delta = value.length - body().length;
 					const nextCaret = Math.max(
 						0,
 						Math.min(value.length, caret() + delta),
 					);
-					caret.set(nextCaret);
-					store.setValue(value, nextCaret);
+					writeBody(value, nextCaret);
 				}}
 				onSelectionChange={({ end }) => {
 					caret.set(end);
@@ -635,62 +717,46 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 						</View>
 					) : null
 				}
-				{/* Attachment chips */}
 				{() =>
 					hasAttachments() ? (
-						<View
+						<Scroll
 							testID="chat-composer-attachments"
 							class={
+								locked() ? "shrink-0 border-t border-border/50" : "shrink-0"
+							}
+							style={{ maxHeight: Math.min(128, availableHeight() * 0.25) }}
+							bounces={false}
+							keyboardDismissMode="none"
+							contentClass={
 								locked()
-									? "min-w-0 flex-row flex-wrap items-center gap-1.5 border-t border-border/50 px-2.5 py-2"
+									? "min-w-0 flex-row flex-wrap items-center gap-1.5 px-2.5 py-2"
 									: "min-w-0 flex-row flex-wrap items-center gap-1.5 p-1"
 							}
 						>
 							<Each of={images()} key={(image) => image.id}>
 								{(image) => (
-									<View
+									<MobileAttachmentChip
 										testID="chat-composer-image"
-										class="min-h-10 max-w-full flex-row items-center gap-1 rounded-md border border-border/70 bg-muted/70 pl-2 pr-0.5"
-									>
-										<BaseButton
-											class="min-h-10 min-w-0 flex-row items-center gap-1.5 py-1"
-											accessibilityLabel={image().name}
-											onPress={() =>
-												media.openImage?.(chatAttachmentImage(image()))
-											}
-										>
+										label={image().name}
+										leading={
 											<Image
 												src={`data:${image().mimeType};base64,${image().data}`}
 												class="size-4 shrink-0 overflow-hidden rounded-[3px] border border-foreground/10"
 												style={{ objectFit: "cover" }}
 											/>
-											<Text class="max-w-36 truncate font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-foreground">
-												{`${image().name} · ${formatChatImageSize(image().size)}`}
-											</Text>
-										</BaseButton>
-										<Button
-											variant="ghost"
-											size="icon"
-											class="size-10 shrink-0"
-											disabled={disabled()}
-											accessibilityLabel={t("chat.removeAttachment", {
-												name: image().name,
-											})}
-											onPress={() => {
-												if (!disabled()) store.removeImage(image().id);
-											}}
-										>
-											<Icon
-												name="X"
-												size={14}
-												color={token("muted-foreground")}
-											/>
-										</Button>
-									</View>
+										}
+										disabled={disabled()}
+										onPress={() =>
+											media.openImage?.(chatAttachmentImage(image()))
+										}
+										onRemove={() => {
+											if (!disabled()) store.removeImage(image().id);
+										}}
+									/>
 								)}
 							</Each>
 							<Each of={references()} key={(ref) => `${ref.kind}:${ref.path}`}>
-								{(reference, index) => {
+								{(reference) => {
 									const label = () => {
 										const ref = reference();
 										return ref.kind === "session"
@@ -698,16 +764,11 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 											: fileMentionName(ref.path);
 									};
 									return (
-										<View class="min-h-10 max-w-full flex-row items-center gap-1 rounded-md border border-border/70 bg-muted/70 pl-2 pr-0.5">
-											<BaseButton
-												class="min-h-10 min-w-0 flex-row items-center gap-1.5"
-												onPress={
-													reference().kind === "file" && media.openFile
-														? () => media.openFile?.(reference().path)
-														: undefined
-												}
-											>
-												{reference().kind === "session" ? (
+										<MobileAttachmentChip
+											testID={`chat-composer-attachment:${reference().kind}`}
+											label={label()}
+											leading={
+												reference().kind === "session" ? (
 													<Icon
 														name="MessageSquare"
 														size={13}
@@ -715,34 +776,20 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 													/>
 												) : (
 													<FileTypeIcon path={reference().path} size={13} />
-												)}
-												<Text class="max-w-36 truncate font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-foreground">
-													{label}
-												</Text>
-											</BaseButton>
-											<Button
-												variant="ghost"
-												size="icon"
-												class="size-10 shrink-0"
-												disabled={disabled()}
-												accessibilityLabel={t("chat.removeAttachment", {
-													name: label(),
-												})}
-												onPress={() => {
-													if (!disabled()) store.removeReference(index());
-												}}
-											>
-												<Icon
-													name="X"
-													size={14}
-													color={token("muted-foreground")}
-												/>
-											</Button>
-										</View>
+												)
+											}
+											disabled={disabled()}
+											onPress={
+												reference().kind === "file" && media.openFile
+													? () => media.openFile?.(reference().path)
+													: undefined
+											}
+											onRemove={() => removeReference(reference())}
+										/>
 									);
 								}}
 							</Each>
-						</View>
+						</Scroll>
 					) : null
 				}
 
