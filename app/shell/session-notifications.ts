@@ -2,9 +2,18 @@ import { effect, lifecycle, signal, untracked } from "nsh";
 
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import type { SessionIndexEntry } from "@shared/api/sessions-types";
-import { runtimeSessionPathKey } from "@shared/chat/chat-session-runtime-model";
+import {
+	runtimeSessionIdFromKey,
+	runtimeSessionPathKey,
+} from "@shared/chat/chat-session-runtime-model";
 import { LOCAL_HOST_ID } from "@shared/host-id";
 import type { HostClient } from "@shared/api/host-client";
+import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
+import {
+	indexedDraftSession,
+	isDraftSessionId,
+	isTemporarySessionId,
+} from "../state/app-state";
 import type { AppStore } from "../state/app-store";
 import {
 	defaultDesktopNotifications,
@@ -14,6 +23,7 @@ import type { DesktopWindowShell } from "./desktop-shell";
 import { t } from "./i18n";
 
 const SESSION_PREFIX = "pilo-session:";
+const PROMPT_PREFIX = "pilo-prompt:";
 
 function sessionNotificationName(
 	session: SessionIndexEntry | undefined,
@@ -28,21 +38,30 @@ function sessionNotificationName(
 }
 
 function decodeTarget(id: string) {
-	if (!id.startsWith(SESSION_PREFIX)) return null;
+	const prompt = id.startsWith(PROMPT_PREFIX);
+	const prefix = prompt ? PROMPT_PREFIX : SESSION_PREFIX;
+	if (!id.startsWith(prefix)) return null;
 	try {
-		const target: unknown = JSON.parse(id.slice(SESSION_PREFIX.length));
-		if (!Array.isArray(target) || (target.length !== 2 && target.length !== 3))
+		const target: unknown = JSON.parse(id.slice(prefix.length));
+		if (
+			!Array.isArray(target) ||
+			(target.length !== 3 && (prompt || target.length !== 2))
+		)
 			return null;
-		const [hostId, projectId, sessionPath]: unknown[] =
+		const [hostId, projectId, locator]: unknown[] =
 			target.length === 2 ? [LOCAL_HOST_ID, ...target] : target;
-		return typeof hostId === "string" &&
-			hostId &&
-			typeof projectId === "string" &&
-			projectId &&
-			typeof sessionPath === "string" &&
-			sessionPath
-			? { hostId, projectId, sessionPath }
-			: null;
+		if (
+			typeof hostId !== "string" ||
+			!hostId ||
+			typeof projectId !== "string" ||
+			!projectId ||
+			typeof locator !== "string" ||
+			!locator
+		)
+			return null;
+		return prompt
+			? { kind: "prompt" as const, hostId, projectId, sessionKey: locator }
+			: { kind: "saved" as const, hostId, projectId, sessionPath: locator };
 	} catch {
 		return null;
 	}
@@ -59,6 +78,8 @@ export function connectSessionNotifications(
 		isHostHiddenInHome?: () => boolean;
 		/** 当用户前台正停留在目标会话聊天视图时返回 true，以静默抑制打扰通知。 */
 		isViewingSession?: (projectId: string, sessionPath: string) => boolean;
+		extensionUi?: Pick<ChatExtensionUi, "hasPending" | "isPendingRequest">;
+		isViewingPrompt?: (projectId: string, sessionKey: string) => boolean;
 		/** Brings this Host to the front before the pressed notification opens its chat. */
 		onActivate?: () => void;
 		onSelectTarget?: (projectId: string) => void;
@@ -80,27 +101,45 @@ export function connectSessionNotifications(
 		if (!target || desktop.isQuitting()) return;
 		const state = store.state();
 		if (state.status.type !== "ready") return;
-		const { projectId, sessionPath } = target;
+		const { projectId } = target;
 		if (!state.projects.some((project) => project.id === projectId)) {
 			requested.set(null);
 			return;
 		}
-		const pathKey = runtimeSessionPathKey(sessionPath);
 		const index = state.sessionIndexes[projectId];
+		const sessionId =
+			target.kind === "prompt"
+				? runtimeSessionIdFromKey(target.sessionKey, projectId)
+				: null;
 		// 命中已有索引直接秒跳，无需等待全量重扫。
+		let session: SessionIndexEntry | undefined;
 		if (index?.status === "loaded") {
-			const cached = index.sessions.find(
-				(entry) => runtimeSessionPathKey(entry.sessionPath) === pathKey,
-			);
-			if (cached) {
-				requested.set(null);
-				loading = null;
-				untracked(() => {
-					options?.onSelectTarget?.(projectId);
-					store.selectSession(projectId, cached.sessionPath);
-				});
-				return;
+			if (target.kind === "prompt") {
+				session =
+					indexedDraftSession(state, projectId, target.sessionKey) ??
+					index.sessions.find((entry) => entry.piSessionId === sessionId);
+			} else {
+				const pathKey = runtimeSessionPathKey(target.sessionPath);
+				session = index.sessions.find(
+					(entry) => runtimeSessionPathKey(entry.sessionPath) === pathKey,
+				);
 			}
+		}
+		const openDraft =
+			target.kind === "prompt" &&
+			sessionId &&
+			(isDraftSessionId(sessionId) || isTemporarySessionId(sessionId)) &&
+			options?.extensionUi?.hasPending(target.sessionKey);
+		if (session || openDraft) {
+			const sessionPath = session?.sessionPath;
+			requested.set(null);
+			loading = null;
+			untracked(() => {
+				options?.onSelectTarget?.(projectId);
+				if (sessionPath) store.selectSession(projectId, sessionPath);
+				else if (sessionId) store.selectDraft(projectId, sessionId);
+			});
+			return;
 		}
 		if (loading !== target) {
 			loading = target;
@@ -108,18 +147,7 @@ export function connectSessionNotifications(
 			return;
 		}
 		// Another index refresh can supersede our load. Wait for its result too.
-		if (index?.status === "loading") return;
-		requested.set(null);
-		if (index?.status !== "loaded") return;
-		const session = index.sessions.find(
-			(entry) => runtimeSessionPathKey(entry.sessionPath) === pathKey,
-		);
-		if (session) {
-			untracked(() => {
-				options?.onSelectTarget?.(projectId);
-				store.selectSession(projectId, session.sessionPath);
-			});
-		}
+		if (index?.status !== "loading") requested.set(null);
 	});
 
 	const canNotify = (projectId: string) => {
@@ -139,7 +167,45 @@ export function connectSessionNotifications(
 					)))
 		);
 	};
+	const waitForProjectRefresh = async () => {
+		for (
+			let refresh = store.pendingProjectRefresh;
+			refresh;
+			refresh = store.pendingProjectRefresh
+		) {
+			// oxlint-disable-next-line no-await-in-loop -- A newer catalog refresh can supersede this one.
+			await refresh;
+		}
+	};
 	const notify = async (event: PiloClientEvent) => {
+		if (event.type === "extension_ui_request") {
+			const { projectId, sessionKey } = event;
+			const extensionUi = options?.extensionUi;
+			if (
+				!projectId ||
+				!sessionKey ||
+				!canNotify(projectId) ||
+				!extensionUi?.isPendingRequest(event)
+			)
+				return;
+			if (store.pendingProjectRefresh) {
+				await waitForProjectRefresh();
+				if (!canNotify(projectId) || !extensionUi.isPendingRequest(event))
+					return;
+			}
+			if (
+				lifecycle() === "active" &&
+				options?.isViewingPrompt?.(projectId, sessionKey)
+			)
+				return;
+			await notifications.show({
+				id: PROMPT_PREFIX + JSON.stringify([hostId, projectId, sessionKey]),
+				title: t("notifications.inputRequired"),
+				body: t("notifications.inputRequiredBody"),
+				waitForClick: true,
+			});
+			return;
+		}
 		if (
 			event.type !== "assistant_message_end" ||
 			event.stopReason === "aborted"
@@ -198,14 +264,7 @@ export function connectSessionNotifications(
 			session = findSession(scanned) ?? session;
 			name = resolveName(session);
 		}
-		for (
-			let refresh = store.pendingProjectRefresh;
-			refresh;
-			refresh = store.pendingProjectRefresh
-		) {
-			// oxlint-disable-next-line no-await-in-loop -- A newer catalog refresh can supersede this one.
-			await refresh;
-		}
+		if (store.pendingProjectRefresh) await waitForProjectRefresh();
 		if (!canNotify(projectId) || isViewing()) return;
 		const failed =
 			event.stopReason === "error" || Boolean(event.errorMessage?.trim());

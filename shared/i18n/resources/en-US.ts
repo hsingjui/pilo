@@ -1196,7 +1196,9 @@ const enUS = {
 	notifications: {
 		testTitle: "Pilo test notification",
 		testBody:
-			"Notifications are working. You will be notified when an Agent completes or fails.",
+			"Notifications are working. You’ll be notified when an Agent needs your input, completes, or fails.",
+		inputRequired: "Agent needs your input",
+		inputRequiredBody: "Open the session to respond.",
 		completed: "Completed",
 		error: "Failed",
 		agentCompleted: "Agent completed",

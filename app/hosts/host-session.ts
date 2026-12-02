@@ -86,6 +86,11 @@ export class HostSession {
 	private notify: SessionNotifier | undefined;
 	private disposed = false;
 
+	private readonly showsChat = (projectId: string) =>
+		this.terminals.activeTab(projectId) === null &&
+		!this.workspace.isGitActive(projectId) &&
+		this.workspace.activeFile(projectId) === null;
+
 	constructor(private readonly options: HostSessionOptions) {
 		const { hostId, kind, client, shell } = options;
 		this.hostId = hostId;
@@ -93,8 +98,6 @@ export class HostSession {
 		this.client = client;
 		this.chat = new ChatTranscriptStore(client, conversationContext());
 		this.terminals = new TerminalStore(client);
-		const workspace = this.workspace;
-		const terminals = this.terminals;
 		this.store = new AppStore(
 			client,
 			this.chat,
@@ -104,10 +107,7 @@ export class HostSession {
 					console.warn("Failed to send Pilo session notification", error);
 				});
 			},
-			(projectId) =>
-				terminals.activeTab(projectId) === null &&
-				!workspace.isGitActive(projectId) &&
-				workspace.activeFile(projectId) === null,
+			this.showsChat,
 		);
 		const store = this.store;
 		this.catalog = new ModelCatalogStore(client);
@@ -128,8 +128,8 @@ export class HostSession {
 			toasts: this.toasts,
 			extensionUi,
 			onNewChat: (projectId) => {
-				terminals.select(null);
-				workspace.selectChat(projectId);
+				this.terminals.select(null);
+				this.workspace.selectChat(projectId);
 			},
 		});
 		store.subscribeEventMessages((message) => {
@@ -217,6 +217,11 @@ export class HostSession {
 					isViewingSession: (projectId, sessionPath) =>
 						context.isActive() &&
 						store.isViewingSession(projectId, sessionPath),
+					extensionUi: this.extensionUi,
+					isViewingPrompt: (projectId, sessionKey) =>
+						context.isActive() &&
+						this.showsChat(projectId) &&
+						openChatTarget(store.state())?.sessionKey === sessionKey,
 					onActivate: context.onActivate,
 					onSelectTarget: (projectId) => {
 						this.terminals.select(null);

@@ -83,6 +83,11 @@ export class ChatExtensionUi {
 		);
 	}
 
+	/** Only the accepted event can notify; replays of the same pending dialog cannot. */
+	isPendingRequest(request: Request) {
+		return this.pending().some((dialog) => dialog.request === request);
+	}
+
 	beginStartup(sessionKey: string) {
 		this.stoppedStartup.delete(sessionKey);
 	}
@@ -302,6 +307,11 @@ function ExtensionPrompt(props: {
 	const { request, id, expiresAtMs } = props.dialog;
 	const [heading, ...titleLines] = (request.title ?? "").trim().split(/\r?\n/);
 	const title = () => heading || t("chat.extensionPromptTitle");
+	// The ask-user-question RPC fallback combines the short header and question.
+	const promptHeading =
+		request.method === "select" || request.method === "input"
+			? /^\[([^\]]+)\]\s+(.+)$/.exec(heading)
+			: null;
 	const titleBody = titleLines.join("\n").trim();
 	// The ask-user-question RPC fallback appends plain-text previews to the select title.
 	const [details, ...previewParts] =
@@ -322,6 +332,13 @@ function ExtensionPrompt(props: {
 				text: fence?.[2] ?? text,
 			},
 		];
+	});
+	// The RPC fallback flattens each option into "N. label — description".
+	const optionRows = request.options.map((value, index) => {
+		const parts = value.startsWith(`${index + 1}. `)
+			? /^(.+?) — ([\s\S]+)$/.exec(value)
+			: null;
+		return { value, label: parts?.[1] ?? value, description: parts?.[2] };
 	});
 	const splitPreview = signal(false);
 	const previewOption = signal(previews[0]?.index ?? 0);
@@ -365,14 +382,18 @@ function ExtensionPrompt(props: {
 			}
 			class="mb-1 w-full min-w-0 shrink-0 overflow-hidden rounded-(--pilo-composer-radius) border border-(--pilo-composer-border) bg-(--pilo-composer-background)"
 		>
-			<View class="min-w-0 flex-row items-center gap-2 border-b border-(--pilo-composer-border) py-1 pl-3 pr-1">
-				<View
-					class="w-0 min-w-0 flex-1 flex-row items-center gap-2"
-					role="alert"
-				>
-					<Icon name="MessageSquare" color={token("muted-foreground")} />
-					<Text class="w-0 min-w-0 flex-1 font-sans text-sm text-(length:--pilo-ui-text-sm) font-medium text-foreground">
-						{title}
+			<View class="min-w-0 flex-row items-start gap-2 pl-4 pr-1 pt-1">
+				<View class="w-0 min-w-0 flex-1 gap-1 pt-2 pb-1" role="alert">
+					{promptHeading ? (
+						<Text class="font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-muted-foreground">
+							{promptHeading[1]}
+						</Text>
+					) : null}
+					<Text
+						class="font-sans text-sm text-(length:--pilo-ui-text-sm) font-semibold leading-snug text-foreground"
+						style={{ numberOfLines: 0 }}
+					>
+						{promptHeading ? promptHeading[2] : title}
 					</Text>
 				</View>
 				<Button
@@ -403,17 +424,17 @@ function ExtensionPrompt(props: {
 					scrollbar={{ vertical: scrollbarLook() }}
 				>
 					{details ? (
-						<Text class="px-1 font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-muted-foreground">
+						<Text class="px-2 font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-muted-foreground">
 							{details.trimEnd()}
 						</Text>
 					) : null}
 					{request.message ? (
-						<Text class="px-1 font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-muted-foreground">
+						<Text class="px-2 font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-muted-foreground">
 							{request.message}
 						</Text>
 					) : null}
 					{request.method === "select"
-						? request.options.map((option, index) => (
+						? optionRows.map(({ value, label, description }, index) => (
 								<View onFocusIn={() => previewOption.set(index)}>
 									<Button
 										variant="ghost"
@@ -423,16 +444,30 @@ function ExtensionPrompt(props: {
 											actionClass,
 											splitPreview() && previewOption() === index && "bg-hover",
 										)}
+										accessibilityLabel={value}
 										disabled={disabled()}
 										onMouseEnter={() => previewOption.set(index)}
-										onPress={() => respond({ value: option })}
+										onPress={() => respond({ value })}
 									>
-										<Text
-											class="min-w-0 flex-1 whitespace-normal text-left font-normal leading-snug"
-											style={{ numberOfLines: 0 }}
-										>
-											{option}
-										</Text>
+										<View class="min-w-0 flex-1 gap-0.5">
+											<Text
+												class={classNames(
+													"whitespace-normal text-left leading-snug",
+													description ? "font-medium" : "font-normal",
+												)}
+												style={{ numberOfLines: 0 }}
+											>
+												{label}
+											</Text>
+											{description ? (
+												<Text
+													class="whitespace-normal text-left font-normal leading-snug text-muted-foreground"
+													style={{ numberOfLines: 0 }}
+												>
+													{description}
+												</Text>
+											) : null}
+										</View>
 									</Button>
 								</View>
 							))

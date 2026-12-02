@@ -1139,7 +1139,9 @@ const zhCN = {
 	notifications: {
 		...enUS.notifications,
 		testTitle: "Pilo 测试通知",
-		testBody: "通知正常，任务完成或出错时会提醒。",
+		testBody: "通知正常，需要你回答、任务完成或出错时会提醒。",
+		inputRequired: "Agent 需要你回答",
+		inputRequiredBody: "打开会话回答。",
 		completed: "已完成",
 		error: "运行出错",
 		agentCompleted: "Agent 已完成",
