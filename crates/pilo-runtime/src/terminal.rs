@@ -363,6 +363,20 @@ impl TerminalManager {
     }
 
     #[cfg(test)]
+    pub(crate) fn disconnect_timer_abort_handle(
+        &self,
+        terminal_id: &str,
+    ) -> Option<tokio::task::AbortHandle> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sessions
+            .get(terminal_id)
+            .and_then(|session| session.disconnect_timer.as_ref())
+            .map(JoinHandle::abort_handle)
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_open_barrier(&self, barrier: Option<Arc<tokio::sync::Barrier>>) {
         *self
             .open_barrier

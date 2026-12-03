@@ -16,7 +16,7 @@ use crate::{
     host_api::{self, ErrorCode},
     host_paths::HostPaths,
     initialize_local_server_binary, storage,
-    terminal::TerminalOwner,
+    terminal::{TERMINAL_DISCONNECT_RETENTION, TerminalOwner},
 };
 
 struct TestHost {
@@ -937,10 +937,9 @@ async fn v2_terminal_open_rejects_downgraded_revoked_disabled_and_expires_headle
     assert_eq!(status, 404);
     assert_eq!(err["error"]["code"], "not_found");
 
-    // 2. Opening without WS and subscribing via WS before retention cancels the timer.
-    host.runtime
-        .terminals
-        .set_disconnect_retention(Duration::from_millis(200));
+    // 2. Use normal retention so the handshake does not race a short test timer.
+    let terminals = &host.runtime.terminals;
+    terminals.set_disconnect_retention(TERMINAL_DISCONNECT_RETENTION);
     let (status, opened_sub) = http_json(
         host.port,
         "POST",
@@ -951,18 +950,31 @@ async fn v2_terminal_open_rejects_downgraded_revoked_disabled_and_expires_headle
     )
     .await;
     assert_eq!(status, 200);
-    let sub_id = opened_sub["result"]["id"].as_str().unwrap().to_owned();
+    let sub_id = opened_sub["result"]["id"].as_str().unwrap();
+    let timer = terminals
+        .disconnect_timer_abort_handle(sub_id)
+        .expect("opening without a WS must arm the retention timer");
     let mut ws1 = WsClient::connect(host.port, "/api/v2/events", &token_dev1).await;
     let _hello = ws1.recv_json().await;
-    ws1.send_text(&json!({ "type": "terminal.subscribe", "terminalId": sub_id }))
+    ws1.send_text(&json!({ "type": "terminal.subscribe", "terminalId": sub_id, "ack": true }))
         .await;
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    let ack = ws1.recv_json().await;
+    assert_eq!(ack["type"], "terminal.subscribed");
+    assert_eq!(ack["terminalId"], sub_id);
     assert!(
-        host.runtime
-            .terminals
-            .owns(&TerminalOwner::Device(dev1_id.clone()), &sub_id),
-        "subscribing via WS must cancel the headless retention timer"
+        ack["offset"].is_u64(),
+        "terminal subscription failed: {ack}"
     );
+    // Dropping a JoinHandle would detach the task, not cancel it.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !timer.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("subscribing via WS must stop the headless retention task");
+    assert!(terminals.disconnect_timer_abort_handle(sub_id).is_none());
+    assert!(terminals.owns(&TerminalOwner::Device(dev1_id.clone()), sub_id));
     drop(ws1);
 
     // 3. Re-validation at commit_if rejects downgraded, revoked, and disabled remote access.
