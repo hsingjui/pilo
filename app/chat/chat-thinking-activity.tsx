@@ -8,7 +8,6 @@ import { t } from "../shell/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { collapsibleRevealProps } from "../ui/motion";
-import { Tooltip } from "../ui/tooltip";
 import { workDurationText } from "./chat-activity-labels";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
@@ -87,22 +86,7 @@ export function ChatThinkingActivity(props: {
 				expanded={hasDetails() ? open() : undefined}
 				disabled={!hasDetails()}
 				class={open() ? "bg-hover" : undefined}
-				tooltip={
-					showPreview() ? (
-						<Tooltip class="max-w-80" delay={600} margin={16}>
-							<Text class="line-clamp-24 font-sans">
-								{() => {
-									const text = activity()
-										.text.replace(/^\s*[\r\n]/, "")
-										.replace(/(\S[^\S\r\n]*)[\r\n]\s*$/, "$1");
-									return text.length > THINKING_REVEAL_CHARS
-										? `${text.slice(0, THINKING_REVEAL_CHARS)}\n…`
-										: text;
-								}}
-							</Text>
-						</Tooltip>
-					) : undefined
-				}
+				previewText={() => (showPreview() ? activity().text : null)}
 				onPress={() => props.expansion.setOpen(props.expansionKey(), !open())}
 			>
 				<Icon name="Sparkles" size={14} style={iconAlignment.style()} />
