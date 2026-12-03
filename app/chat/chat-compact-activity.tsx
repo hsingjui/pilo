@@ -52,7 +52,11 @@ import {
 } from "./chat-activity-labels";
 import { ChatActivityDot } from "./chat-agent-activity";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
-import { type ChatExpansion, chatToolExpansionKey } from "./chat-expansion";
+import {
+	type ChatExpansion,
+	chatThinkingExpansionKey,
+	chatToolExpansionKey,
+} from "./chat-expansion";
 import type {
 	AssistantChatMessage,
 	ChatWorkPreferences,
@@ -207,7 +211,9 @@ export function ChatCompactActivityItems(props: {
 						<ChatThinkingActivity
 							activity={item as () => ThinkingActivity}
 							expansion={props.expansion}
-							expansionKey={() => `${props.messageId()}:thinking:${item().id}`}
+							expansionKey={() =>
+								chatThinkingExpansionKey(props.messageId(), item().id)
+							}
 							showDuration={props.showDuration}
 						/>
 					) : (
@@ -253,7 +259,12 @@ export function ChatCompactActivityGroup(props: {
 			(!props.live() && !collapse()) || hasExpandedTool(),
 		),
 	);
-	const toggleOpen = () => expansion.setOpen(groupKey(), !open());
+	const toggleOpen = () => {
+		const wasOpen = open();
+		expansion.setOpen(groupKey(), !wasOpen);
+		if (!wasOpen) return;
+		expansion.collapseActivityDetails(props.messageId(), props.activities());
+	};
 	let previous: { key: string; eligible: boolean } | undefined;
 	effect(() => {
 		const key = groupKey();
