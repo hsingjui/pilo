@@ -5,12 +5,12 @@ use std::{
 };
 
 use pilo_protocol::Envelope;
+use pilo_shared::paths::strip_verbatim;
 use portable_pty::{Child as PtyChild, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::environment::{default_shell_in_path, process_launch_path};
-use crate::session::windows_verbatim_path;
 use crate::{ServerState, blocking};
 
 pub(crate) struct TerminalSession {
@@ -202,7 +202,7 @@ fn windows_shell_args(shell: &str) -> &'static [&'static str] {
 /// 回退到 Windows 目录，终端就在错误的目录里启动。PTY 的 cwd 必须先去掉 verbatim
 /// 前缀；UNC 形式还原为 `\\server\share`，普通路径（含 POSIX 路径）原样保留。
 fn set_project_cwd(command: &mut CommandBuilder, project: &str) {
-    command.cwd(Path::new(&*windows_verbatim_path(project)));
+    command.cwd(Path::new(strip_verbatim(project).as_ref()));
 }
 
 pub(crate) async fn terminal_write(

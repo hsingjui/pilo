@@ -2111,6 +2111,7 @@ dependencies = [
  "objc2",
  "pilo-domain",
  "pilo-runtime",
+ "pilo-shared",
  "proxy-watch",
  "reqwest",
  "reqwest-websocket",
