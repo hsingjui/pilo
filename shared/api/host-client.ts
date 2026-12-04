@@ -15,6 +15,7 @@ import type {
 	HostApiMethodName,
 	HostApiMethods,
 	HostBootstrap,
+	RunConfigPartial,
 	TerminalEvent,
 	TerminalInfo,
 	TerminalSnapshot,
@@ -644,6 +645,23 @@ export class HostClient implements PiloClient {
 
 	chatState(sessionKey: string) {
 		return this.call("chat.state", { sessionKey });
+	}
+
+	getRunConfig(sessionKey: string) {
+		return this.call("chat.runConfig.get", { sessionKey });
+	}
+
+	setRunConfig(sessionKey: string, partial: RunConfigPartial) {
+		return this.call("chat.runConfig.set", { sessionKey, partial });
+	}
+
+	syncSession(
+		sessionKey: string,
+		since: number,
+		waitMs: number,
+		opts?: HostCallOptions,
+	) {
+		return this.call("session.sync", { sessionKey, since, waitMs }, opts);
 	}
 
 	chatTranscriptSnapshot(

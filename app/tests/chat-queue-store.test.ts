@@ -693,7 +693,7 @@ test("queued steer and follow-up still send after switching sessions immediately
 	});
 	const client: ComposerClient & {
 		loadHistory: () => Promise<never>;
-	} = {
+	} & Pick<typeof runtime, "getRunConfig" | "setRunConfig"> = {
 		startChat: runtime.startChat,
 		chatState: async (sessionKey) => runningFor(sessionKey),
 		sendChatCommand: runtime.sendChatCommand,
@@ -702,9 +702,11 @@ test("queued steer and follow-up still send after switching sessions immediately
 		uploadChatFile: async (_p, name) => `/attachments/a/${name}`,
 		removeChatFile: async () => {},
 		loadHistory: () => Promise.reject(new Error("unused")),
+		getRunConfig: runtime.getRunConfig,
+		setRunConfig: runtime.setRunConfig,
 	};
 	const catalog = signal<ModelCatalogState | null>(null);
-	const runConfig = new ChatRunConfigStore(client as never, catalog);
+	const runConfig = new ChatRunConfigStore(client, catalog);
 	const queue = new ChatQueueStore(client);
 	const app = {
 		...createAppState(),
@@ -715,8 +717,6 @@ test("queued steer and follow-up still send after switching sessions immediately
 		client,
 		app: () => app,
 		queue,
-		captureBeforeSend: (sessionKey, inBackground) =>
-			runConfig.captureSend(sessionKey, inBackground),
 	});
 	const targetA: ComposerTarget = {
 		sessionKey: "sa",
@@ -741,7 +741,7 @@ test("queued steer and follow-up still send after switching sessions immediately
 	await submitSteer;
 
 	const forSa = sent.filter((entry) => entry.sessionKey === "sa");
-	expect(forSa.map((entry) => entry.command.type)).toContain("set_model");
+	expect(forSa.map((entry) => entry.command.type)).not.toContain("set_model");
 	expect(forSa.map((entry) => entry.command.type)).toContain("steer");
 	expect(
 		forSa.find((entry) => entry.command.type === "steer")?.command.message,
@@ -771,7 +771,7 @@ test("first prompt and immediate follow-up on a saved session both send after sw
 	});
 	const client: ComposerClient & {
 		loadHistory: () => Promise<never>;
-	} = {
+	} & Pick<typeof runtime, "getRunConfig" | "setRunConfig"> = {
 		startChat: async (options) => {
 			await startReady;
 			return runtime.startChat(options);
@@ -783,9 +783,11 @@ test("first prompt and immediate follow-up on a saved session both send after sw
 		uploadChatFile: async (_p, name) => `/attachments/a/${name}`,
 		removeChatFile: async () => {},
 		loadHistory: () => Promise.reject(new Error("unused")),
+		getRunConfig: runtime.getRunConfig,
+		setRunConfig: runtime.setRunConfig,
 	};
 	const catalog = signal<ModelCatalogState | null>(null);
-	const runConfig = new ChatRunConfigStore(client as never, catalog);
+	const runConfig = new ChatRunConfigStore(client, catalog);
 	const queue = new ChatQueueStore(client);
 	const app = {
 		...createAppState(),
@@ -796,8 +798,6 @@ test("first prompt and immediate follow-up on a saved session both send after sw
 		client,
 		app: () => app,
 		queue,
-		captureBeforeSend: (sessionKey, inBackground) =>
-			runConfig.captureSend(sessionKey, inBackground),
 	});
 	const targetA: ComposerTarget = {
 		sessionKey: "sa",

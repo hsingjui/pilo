@@ -64,43 +64,49 @@ import type {
 } from "@shared/theme-settings-types";
 import type { PiCommandClient } from "../client/chat-rpc";
 import type { HostClient } from "@shared/api/host-client";
-import type { HostBootstrap as DesktopHostBootstrap } from "@shared/api/host-methods";
+import type {
+	HostBootstrap as DesktopHostBootstrap,
+	RunConfig,
+	RunConfigIntent,
+	RunConfigPartial,
+} from "@shared/api/host-methods";
 import type { DesktopShell } from "../shell/desktop-shell";
 import type { AppStoreClient } from "../state/app-store";
 import type { ChatTranscriptClient } from "../state/chat-transcript-store";
 
 /** The native calls the scripted client answers beyond the app stores. */
-export type ScriptedChatClient = PiCommandClient & {
-	listConnections: () => Promise<Connection[]>;
-	addProject: (connectionId: string, path: string) => Promise<Project>;
-	readConnectionDir: (
-		connectionId: string,
-		path?: string,
-	) => Promise<FsEntry[]>;
-	startChat: (input: PiloClientStartChatInput) => Promise<PiSessionSnapshot>;
-	stopChat: (sessionKey: string, reason?: string) => Promise<void>;
-	loadModels: (projectId: string) => Promise<ProjectPiModels | null>;
-	saveModels: (snapshot: ProjectPiModels) => Promise<ProjectPiModels>;
-	loadModelScope: (projectId: string) => Promise<ProjectModelScope>;
-	saveModelScope: (
-		projectId: string,
-		models: ProjectScopedModel[] | null,
-	) => Promise<ProjectModelScope>;
-	updateSessionUiState: (
-		sessionPath: string,
-		update: SessionUiStateUpdate,
-		projectId?: string,
-	) => Promise<SessionIndexEntry>;
-	searchSessions: (
-		projectId: string,
-		query: string,
-		limit?: number,
-	) => Promise<SessionSearchMatch[]>;
-	deleteSession: (
-		projectId: string,
-		sessionPath: string,
-	) => Promise<SessionDeleteResult>;
-};
+export type ScriptedChatClient = PiCommandClient &
+	Pick<HostClient, "getRunConfig" | "setRunConfig"> & {
+		listConnections: () => Promise<Connection[]>;
+		addProject: (connectionId: string, path: string) => Promise<Project>;
+		readConnectionDir: (
+			connectionId: string,
+			path?: string,
+		) => Promise<FsEntry[]>;
+		startChat: (input: PiloClientStartChatInput) => Promise<PiSessionSnapshot>;
+		stopChat: (sessionKey: string, reason?: string) => Promise<void>;
+		loadModels: (projectId: string) => Promise<ProjectPiModels | null>;
+		saveModels: (snapshot: ProjectPiModels) => Promise<ProjectPiModels>;
+		loadModelScope: (projectId: string) => Promise<ProjectModelScope>;
+		saveModelScope: (
+			projectId: string,
+			models: ProjectScopedModel[] | null,
+		) => Promise<ProjectModelScope>;
+		updateSessionUiState: (
+			sessionPath: string,
+			update: SessionUiStateUpdate,
+			projectId?: string,
+		) => Promise<SessionIndexEntry>;
+		searchSessions: (
+			projectId: string,
+			query: string,
+			limit?: number,
+		) => Promise<SessionSearchMatch[]>;
+		deleteSession: (
+			projectId: string,
+			sessionPath: string,
+		) => Promise<SessionDeleteResult>;
+	};
 
 /** The native calls the settings panes make; the script answers them. */
 export type ScriptedSettingsClient = Pick<
@@ -155,6 +161,8 @@ export type AppScript = {
 	/** A project's saved sessions; none when left out. */
 	sessions?: (projectId: string) => Promise<SessionIndexEntry[]>;
 	chatSessions?: ChatSessionRuntimeState[];
+	runConfig?: Record<string, RunConfig>;
+	onRunConfigSet?: (sessionKey: string, partial: RunConfigPartial) => void;
 	/** A saved session's settled history; no events when left out. */
 	history?: (sessionPath: string) => Promise<ConversationEvent[]>;
 	/** Metadata merged into the `loadHistory` answer's `history`. */
@@ -311,6 +319,19 @@ export function scriptedClient(script: AppScript = {}) {
 		Object.entries(script.promptEnhancement ?? {}),
 	);
 	const running = new Set<string>();
+	const runConfigs = new Map(Object.entries(script.runConfig ?? {}));
+	const emptyIntent: RunConfigIntent = {
+		model: null,
+		thinking: null,
+		sendMode: "steer",
+		version: 0,
+	};
+	const emptyRunConfig = {
+		desired: emptyIntent,
+		applied: emptyIntent,
+		pending: false,
+		error: null,
+	};
 	const removed: string[] = [];
 	const uiState = new Map<
 		string,
@@ -370,6 +391,34 @@ export function scriptedClient(script: AppScript = {}) {
 				script.chatSessions?.find((chat) => chat.sessionKey === sessionKey) ??
 					null,
 			),
+		getRunConfig: async (sessionKey) =>
+			runConfigs.get(sessionKey) ?? emptyRunConfig,
+		setRunConfig: async (sessionKey, partial) => {
+			script.onRunConfigSet?.(sessionKey, partial);
+			const previous = runConfigs.get(sessionKey) ?? emptyRunConfig;
+			const desired = {
+				...previous.desired,
+				...partial,
+				version: previous.desired.version + 1,
+			};
+			const config = { ...previous, desired, pending: true, error: null };
+			runConfigs.set(sessionKey, config);
+			for (const listener of listeners) {
+				listener.onMessage({
+					type: "events",
+					events: [],
+					sessionPatches: [
+						{
+							kind: "run_config",
+							sessionKey,
+							version: ++sequence,
+							body: config,
+						},
+					],
+				});
+			}
+			return { version: desired.version };
+		},
 		// No Pi runs for a scripted chat unless the script says otherwise.
 		chatTranscriptSnapshot: (sessionKey) => {
 			const snapshot = script.onSnapshot?.(sessionKey);

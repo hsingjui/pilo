@@ -1,6 +1,11 @@
 import { type Accessor, signal } from "@pilo-reactive";
 
-import type { ProjectPiModels } from "@shared/api/pi-models-types";
+import type { RunConfig, RunConfigPartial } from "@shared/api/host-methods";
+import {
+	defaultCreateAbortController,
+	type AbortControllerLike,
+} from "@shared/api/host-transport-support";
+import type { PersistedComposerSendMode } from "@shared/chat/send-mode";
 import type {
 	PiAgentState,
 	PiModel,
@@ -23,8 +28,6 @@ import {
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import { requestPiRpcReply, type PiCommandClient } from "../client/chat-rpc";
 import type { HostClient } from "@shared/api/host-client";
-import { t } from "../shell/i18n";
-import { isTemporarySessionKey } from "./app-state";
 import type { ChatTranscriptTarget } from "./chat-transcript-store";
 import type { ModelCatalogState } from "./model-catalog";
 
@@ -34,18 +37,16 @@ export type SessionHistoryMetadata = Pick<
 >;
 
 export type ChatRunConfigClient = PiCommandClient &
-	Pick<HostClient, "startChat" | "chatState" | "loadHistory">;
-
-type InitialSelectionSource = "pending" | "pi" | "scope";
+	Pick<
+		HostClient,
+		"chatState" | "loadHistory" | "getRunConfig" | "setRunConfig"
+	> &
+	Partial<Pick<HostClient, "syncSession" | "reconnectsEvents">>;
 
 export type ChatRunConfigOptions = {
-	/** A new chat's scope-resolved defaults; absent while a scope is pending. */
+	/** A catalog preview for a fresh session before Pi initializes. */
 	initialModel?: PiModel;
 	initialThinkingLevel?: PiThinkingLevel;
-	/** Pending defaults block startup; a Pi preview never overrides live Pi. */
-	initialSource?: InitialSelectionSource;
-	/** This unindexed draft already has an initialized Pi; read its live selection. */
-	readLiveDraft?: boolean;
 	/** Skip a separate `loadHistory` call when the transcript store supplies history metadata. */
 	skipHistoryLoad?: boolean;
 };
@@ -57,7 +58,7 @@ export type ChatRunConfigState = {
 	model: PiModel | null;
 	thinkingLevel: PiThinkingLevel | null;
 	thinkingLevels: PiThinkingLevel[];
-	/** A manual pick wins over scope defaults and catalog loads. */
+	/** Whether the Host has an explicit intent for each field. */
 	modelDirty: boolean;
 	thinkingDirty: boolean;
 	/** Session overlay: name, token/cost and context usage. */
@@ -70,42 +71,10 @@ export type ChatRunConfigState = {
 	error: string | null;
 };
 
-type InitialSelection = {
-	model: PiModel | null;
-	level: PiThinkingLevel | null;
-	source: InitialSelectionSource;
-};
-
-type BackgroundSend = {
-	open: number;
-	state: ChatRunConfigState;
-	initial: InitialSelection | null;
-	ready: Promise<void>;
-};
-
-type BackgroundBatch = {
-	sends: BackgroundSend[];
-	applied?: BackgroundSend;
-	refreshOpen?: number;
-};
-type SelectionWrite = {
-	promise: Promise<boolean>;
-	open: number;
-	pick: boolean;
-};
-
 const RPC_TIMEOUT_MS = 10_000;
+const SYNC_WAIT_MS = 15_000;
 
-/**
- * The open chat's runtime configuration — model, thinking level and session
- * overlay — driven by Pi RPCs and session events. Compaction is runtime work
- * state: read it from the chat runtime (`ComposerStore.compacting`).
- *
- * Saved sessions (`sessionPath` set) seed from history metadata and keep the
- * selection local until Pi runs, when a dirty selection is pushed. A chat
- * without `sessionPath` is live: picks reach Pi immediately, and a new chat
- * applies its scope default once on the first agent state.
- */
+/** Projects the Host's selection alongside read-only Pi and history metadata. */
 export class ChatRunConfigStore {
 	private readonly current = signal<ChatRunConfigState | null>(null);
 	readonly state: Accessor<ChatRunConfigState | null> = this.current;
@@ -116,10 +85,11 @@ export class ChatRunConfigStore {
 	private opens = 0;
 	private requests = 0;
 	private statsRequests = 0;
-	private readonly applying = new Map<string, SelectionWrite>();
-	private readonly backgroundSends = new Map<string, BackgroundBatch>();
-	/** A new chat's initial config, pushed on the first agent state. */
-	private pendingInitial: InitialSelection | null = null;
+	private config: RunConfig | null = null;
+	private sync: AbortControllerLike | null = null;
+	private revision = 0;
+	private patchVersion = 0;
+	readonly sendMode = signal<PersistedComposerSendMode>("steer");
 
 	constructor(
 		client: ChatRunConfigClient,
@@ -134,106 +104,156 @@ export class ChatRunConfigStore {
 		target: ChatTranscriptTarget,
 		options: ChatRunConfigOptions = {},
 	): Promise<void> {
-		const open = ++this.opens;
-		this.disconnect?.();
-		this.disconnect = undefined;
-		let batch = this.backgroundSends.get(target.sessionKey);
-		let background = batch?.sends.at(-1);
-		const hadBackground = !!background;
-		const model = background
-			? background.state.model
-			: (options.initialModel ?? null);
-		this.pendingInitial =
-			target.sessionPath || background || options.readLiveDraft
-				? null
-				: {
-						model: options.initialModel ?? null,
-						level: options.initialThinkingLevel ?? null,
-						source: options.initialSource ?? "scope",
-					};
+		this.close();
+		const open = this.opens;
+		const model = options.initialModel ?? null;
 		this.current.set({
 			sessionKey: target.sessionKey,
 			projectId: target.projectId,
 			sessionPath: target.sessionPath ?? undefined,
 			model,
-			thinkingLevel: background
-				? background.state.thinkingLevel
-				: (options.initialThinkingLevel ?? null),
+			thinkingLevel: options.initialThinkingLevel ?? null,
 			thinkingLevels: [...getPiModelThinkingLevels(model)],
 			modelDirty: false,
 			thinkingDirty: false,
 			session: null,
 			headerMissing: false,
-			changing: !!background,
+			changing: false,
 			ready: false,
 			error: null,
 		});
 		const disconnect = await this.client.connectEvents({
 			onMessage: (message) => {
-				if (open !== this.opens || message.type !== "events") return;
+				if (open !== this.opens) return;
+				if (
+					message.type === "resyncRequired" ||
+					(message.type === "events" && message.sessionResync)
+				) {
+					void this.readConfig(target.sessionKey, open);
+					this.followPatches(target.sessionKey, open);
+				}
+				if (message.type !== "events") return;
+				for (const patch of message.sessionPatches ?? []) {
+					if (
+						patch.sessionKey !== target.sessionKey ||
+						patch.kind !== "run_config"
+					)
+						continue;
+					if (patch.truncated) {
+						void this.readConfig(target.sessionKey, open);
+					} else {
+						this.receivePatch(patch.version, patch.body);
+					}
+				}
 				for (const event of message.events) {
 					if (event.sessionKey === target.sessionKey) this.applyEvent(event);
 				}
 			},
-			onStatus: () => {},
+			onStatus: (connected) => {
+				if (connected && open === this.opens)
+					this.followPatches(target.sessionKey, open);
+			},
 		});
 		if (open !== this.opens) {
 			disconnect();
 			return;
 		}
 		this.disconnect = disconnect;
+		this.followPatches(target.sessionKey, open);
 		if (target.sessionPath && !options.skipHistoryLoad) {
 			void this.applyHistoryMetadata(open, target);
 		}
-		let applied: BackgroundSend | undefined;
-		while (batch && background) {
-			// A later cancelled send must not hide a selection that already reached Pi.
-			// oxlint-disable-next-line no-await-in-loop -- More sends may join while a batch settles.
-			await background.ready;
-			if (open !== this.opens) return;
-			applied = batch.applied ?? applied;
-			batch = this.backgroundSends.get(target.sessionKey);
-			const next = batch?.sends.at(-1);
-			if (next) {
-				background = next;
-				continue;
-			}
-			const { state, initial } = applied ?? background;
-			const current = this.current();
-			this.pendingInitial =
-				applied && initial?.source === "scope" ? null : initial;
-			this.update({
-				...((applied && state.model) || state.modelDirty || !current?.model
-					? { model: state.model, thinkingLevels: state.thinkingLevels }
-					: {}),
-				...((applied && state.thinkingLevel) ||
-				state.thinkingDirty ||
-				!current?.thinkingLevel
-					? { thinkingLevel: state.thinkingLevel }
-					: {}),
-				modelDirty:
-					state.modelDirty ||
-					Boolean(applied && initial?.source === "scope" && initial.model),
-				thinkingDirty:
-					state.thinkingDirty ||
-					Boolean(applied && initial?.source === "scope" && initial.level),
-				changing: false,
-			});
-			break;
-		}
-		await this.refresh(open, !hadBackground);
+		await Promise.all([
+			this.readConfig(target.sessionKey, open),
+			this.refresh(),
+		]);
 	}
 
-	/** A late catalog can update the defaults until Pi or a manual pick takes over. */
-	adoptInitial(
-		model: PiModel | null,
-		level: PiThinkingLevel | null,
-		source: InitialSelectionSource = "scope",
-	): void {
-		const initial = this.pendingInitial;
+	private async readConfig(key: string, open: number) {
+		const revision = this.revision;
+		const config = await this.client.getRunConfig(key).catch(() => null);
+		if (config && open === this.opens && revision === this.revision) {
+			this.applyConfig(config);
+		}
+	}
+
+	private followPatches(key: string, open: number) {
+		if (!this.client.reconnectsEvents || !this.client.syncSession || this.sync)
+			return;
+		const controller = defaultCreateAbortController()();
+		this.sync = controller;
+		void this.pollPatches(key, open, controller).finally(() => {
+			if (this.sync === controller) this.sync = null;
+		});
+	}
+
+	private async pollPatches(
+		key: string,
+		open: number,
+		controller: AbortControllerLike,
+	) {
+		if (!this.client.syncSession) return;
+		let since = 0;
+		for (;;) {
+			// oxlint-disable-next-line no-await-in-loop -- Each long poll acknowledges the previous version.
+			const reply = await this.client
+				.syncSession(key, since, SYNC_WAIT_MS, {
+					signal: controller.signal,
+				})
+				.catch(() => null);
+			if (!reply || open !== this.opens) return;
+			if (reply.type === "session.snapshot") {
+				since = reply.snapshot.version;
+				this.receivePatch(since, reply.snapshot.state.run_config);
+			} else {
+				for (const patch of reply.patches) {
+					since = patch.version;
+					if (patch.kind === "run_config") this.receivePatch(since, patch.body);
+				}
+			}
+		}
+	}
+
+	private receivePatch(version: number, body: unknown) {
+		if (!body || version <= this.patchVersion) return;
+		this.patchVersion = version;
+		this.applyConfig(body as RunConfig);
+	}
+
+	private applyConfig(config: RunConfig) {
 		const state = this.current();
-		if (!initial || !state || state.changing || state.modelDirty) return;
-		this.pendingInitial = { model, level, source };
+		if (!state || config.desired.version < (this.config?.desired.version ?? 0))
+			return;
+		this.revision++;
+		this.config = config;
+		const { model: selected, thinking, sendMode } = config.desired;
+		this.sendMode.set(sendMode);
+		const model = selected
+			? (findMatchingPiModel(this.catalogModels(state.projectId), selected) ??
+				(state.model?.id === selected.id &&
+				state.model.provider === selected.provider
+					? state.model
+					: {
+							...selected,
+							name: selected.id,
+							reasoning: thinking !== "off" && thinking !== null,
+						}))
+			: state.model;
+		this.update({
+			model,
+			modelDirty: selected !== null,
+			thinkingLevel: thinking ?? state.thinkingLevel,
+			thinkingDirty: thinking !== null,
+			thinkingLevels: [...getPiModelThinkingLevels(model)],
+			changing: false,
+			error: config.error,
+		});
+	}
+
+	/** Updates the display preview only; the Host uses its stored project scope. */
+	adoptInitial(model: PiModel | null, level: PiThinkingLevel | null): void {
+		const state = this.current();
+		if (!state || state.session?.sessionId || state.modelDirty) return;
 		this.update({
 			model,
 			thinkingLevel: state.thinkingDirty ? state.thinkingLevel : level,
@@ -269,7 +289,11 @@ export class ChatRunConfigStore {
 		this.opens += 1;
 		this.disconnect?.();
 		this.disconnect = undefined;
-		this.pendingInitial = null;
+		this.sync?.abort();
+		this.sync = null;
+		this.config = null;
+		this.patchVersion = 0;
+		this.sendMode.set("steer");
 		this.current.set(null);
 	}
 
@@ -381,19 +405,11 @@ export class ChatRunConfigStore {
 	 * Re-reads Pi's state and stats and merges them. A dirty selection is
 	 * pushed to a running Pi; otherwise the live values are adopted.
 	 */
-	async refresh(open = this.opens, apply = true): Promise<void> {
+	async refresh(): Promise<void> {
 		const state = this.current();
-		if (!state || open !== this.opens) return;
+		if (!state) return;
+		const open = this.opens;
 		const { sessionKey } = state;
-		const background = this.backgroundSends.get(sessionKey);
-		if (background) {
-			// Reopened chats already refresh after the batch in open().
-			if (background.sends.some((send) => send.open !== open)) return;
-			if (apply) {
-				background.refreshOpen = open;
-				return;
-			}
-		}
 		const request = ++this.requests;
 		const runtime = await this.client
 			.chatState(state.sessionKey)
@@ -402,10 +418,6 @@ export class ChatRunConfigStore {
 		if (!runtime || runtime.snapshot.state !== "running") {
 			this.update({ ready: true });
 			return;
-		}
-		if (apply && runtime.initialized) {
-			await this.applySelection().catch(() => {});
-			if (request !== this.requests || open !== this.opens) return;
 		}
 		const agentState = await this.rpc<PiAgentState>(sessionKey, {
 			type: "get_state",
@@ -427,32 +439,15 @@ export class ChatRunConfigStore {
 				name: agentState.sessionName,
 			},
 		};
-		// Only a resolved Pi preview yields to live Pi. Keep unresolved defaults pending.
-		const followsPi = this.pendingInitial?.source === "pi";
-		if (followsPi) this.pendingInitial = null;
-		const initial = this.pendingInitial;
-		const defaultsPending = initial?.source === "pending";
-		if (
-			!defaultsPending &&
-			!current.modelDirty &&
-			!initial?.model &&
-			(followsPi || agentState.model)
-		) {
+		if (!current.modelDirty) {
 			patch.model = agentState.model ?? null;
 			patch.thinkingLevels = [...getPiModelThinkingLevels(agentState.model)];
 		}
-		if (
-			!defaultsPending &&
-			!current.thinkingDirty &&
-			!initial?.level &&
-			!current.changing
-		) {
-			patch.thinkingLevel = agentState.thinkingLevel;
-		}
+		if (!current.thinkingDirty) patch.thinkingLevel = agentState.thinkingLevel;
 		this.update(patch);
 		const [, thinking] = await Promise.all([
 			this.refreshStats(),
-			defaultsPending || initial?.model
+			current.modelDirty
 				? undefined
 				: this.rpc<{ levels: PiThinkingLevel[] }>(sessionKey, {
 						type: "get_available_thinking_levels",
@@ -462,8 +457,7 @@ export class ChatRunConfigStore {
 			request === this.requests &&
 			open === this.opens &&
 			thinking?.levels &&
-			!this.pendingInitial?.model &&
-			this.pendingInitial?.source !== "pending" &&
+			!this.current()?.modelDirty &&
 			!this.current()?.changing
 		) {
 			this.update({ thinkingLevels: thinking.levels });
@@ -491,8 +485,7 @@ export class ChatRunConfigStore {
 				return;
 			case "rpc_message":
 				// The header shows Pi's new session name, as from automatic naming.
-				if (chatRpcRenamesSession(event.message))
-					void this.refresh(this.opens, false);
+				if (chatRpcRenamesSession(event.message)) void this.refresh();
 				return;
 		}
 	}
@@ -512,271 +505,53 @@ export class ChatRunConfigStore {
 		});
 	}
 
-	/**
-	 * Captures the open chat's selection synchronously so a send can still apply
-	 * it after waiting on startup, a previous turn, or queue order, even if the
-	 * user switches sessions in the meantime.
-	 */
-	captureSend(sessionKey: string, inBackground = false) {
-		const open = this.opens;
-		const capturedState = this.current();
-		if (capturedState?.sessionKey !== sessionKey) return async () => false;
-		const capturedInitial = this.pendingInitial;
-		const requireDefaults = (
-			state: ChatRunConfigState,
-			initial: InitialSelection | null,
-		) => {
-			if (initial?.source !== "pending") return;
-			const catalog = this.catalog();
-			const projectCatalog =
-				catalog?.projectId === state.projectId ? catalog : null;
-			throw new Error(
-				projectCatalog?.error ??
-					(projectCatalog?.loaded && !projectCatalog.scope
-						? t("chat.modelScopeLoadFailed")
-						: t("chat.modelDefaultsPending")),
-			);
-		};
-		if (!inBackground) {
-			return async (
-				ensureReady?: () => Promise<boolean>,
-				canContinue: () => boolean = () => true,
-			) => {
-				const canApply = () => open === this.opens && canContinue();
-				if (!canApply()) return false;
-				requireDefaults(this.current() ?? capturedState, this.pendingInitial);
-				if (ensureReady && !(await ensureReady())) return false;
-				if (!canApply()) return false;
-				requireDefaults(this.current() ?? capturedState, this.pendingInitial);
-				return this.applySelection(false, undefined, canApply);
-			};
-		}
-
-		// Register before the queue gets a chance to defer the actual preparation.
-		let resolveReady: () => void;
-		const ready = new Promise<void>((resolve) => {
-			resolveReady = resolve;
-		});
-		const background: BackgroundSend = {
-			open,
-			state: capturedState,
-			initial: capturedInitial,
-			ready,
-		};
-		const batch: BackgroundBatch = this.backgroundSends.get(sessionKey) ?? {
-			sends: [],
-		};
-		batch.sends.push(background);
-		this.backgroundSends.set(sessionKey, batch);
-		let finished = false;
-		const finish = (applied: boolean) => {
-			if (finished) return;
-			finished = true;
-			if (applied) batch.applied = background;
-			batch.sends.splice(batch.sends.indexOf(background), 1);
-			if (!batch.sends.length) this.backgroundSends.delete(sessionKey);
-			const refreshOpen = batch.refreshOpen;
-			if (refreshOpen === this.opens && (applied || !batch.sends.length)) {
-				batch.refreshOpen = undefined;
-				void this.refresh(refreshOpen, false);
-			}
-			resolveReady();
-		};
-		return Object.assign(
-			async (
-				ensureReady?: () => Promise<boolean>,
-				canContinue: () => boolean = () => true,
-			) => {
-				const canApply = () => !finished && canContinue();
-				let applied = false;
-				try {
-					if (!canApply()) return false;
-					requireDefaults(background.state, background.initial);
-					if (ensureReady && !(await ensureReady())) return false;
-					if (!canApply()) return false;
-					requireDefaults(background.state, background.initial);
-					applied = await this.applySelection(false, background, canApply);
-					return applied;
-				} finally {
-					finish(applied);
-				}
-			},
-			{ cancel: () => finish(false) },
-		);
-	}
-
-	/** Waits for the target Pi to confirm the selection before sending. */
-	prepareToSend(
-		sessionKey: string,
-		ensureReady?: () => Promise<boolean>,
-		inBackground = false,
-	): Promise<boolean> {
-		return this.captureSend(sessionKey, inBackground)(ensureReady);
-	}
-
-	/** Picks a model; pushed to a live chat, kept local for a saved session. */
 	async setModel(model: PiModel): Promise<void> {
 		await this.choose({
-			model,
-			modelDirty: true,
-			thinkingDirty: false,
-			thinkingLevels: [...getPiModelThinkingLevels(model)],
-			thinkingLevel:
-				model.defaultThinkingLevel ?? this.current()?.thinkingLevel ?? null,
+			model: { provider: model.provider, id: model.id },
+			thinking: model.defaultThinkingLevel ?? null,
 		});
 	}
 
-	async setThinkingLevel(level: PiThinkingLevel): Promise<void> {
-		await this.choose({ thinkingDirty: true, thinkingLevel: level });
+	async setThinkingLevel(thinking: PiThinkingLevel): Promise<void> {
+		await this.choose({ thinking });
 	}
 
-	/** Cycles to the next model and thinking level in the resolved Scope. */
+	async setSendMode(sendMode: PersistedComposerSendMode): Promise<void> {
+		this.sendMode.set(sendMode);
+		await this.choose({ sendMode });
+	}
+
 	async cycleScopeModel(): Promise<void> {
-		if (!this.catalogReady || !this.catalog()?.scope) return;
+		if (!this.catalogReady) return;
 		const next = getNextPiScopeModel(
 			this.scopeModels,
 			this.current()?.model ?? null,
 		);
 		if (!next) return;
-		const level = getPiQuickCycleThinkingLevel(next);
 		await this.choose({
-			model: next,
-			modelDirty: true,
-			thinkingDirty: level != null,
-			thinkingLevels: [...getPiModelThinkingLevels(next)],
-			...(level != null ? { thinkingLevel: level } : {}),
+			model: { provider: next.provider, id: next.id },
+			thinking: getPiQuickCycleThinkingLevel(next) ?? undefined,
 		});
 	}
 
-	private async choose(patch: Partial<ChatRunConfigState>): Promise<void> {
+	private async choose(partial: RunConfigPartial): Promise<void> {
 		const state = this.current();
-		// A send owns Pi's selection; only an earlier pick's write (such as a
-		// new chat's Pi starting) lets another pick follow it.
 		if (!state) return;
 		const open = this.opens;
-		const application = this.applying.get(state.sessionKey);
-		if (state.changing && (!application?.pick || application.open !== open))
-			return;
-		this.requests += 1;
-		if (patch.modelDirty) this.pendingInitial = null;
-		// Keep explicit picks made during startup even if the user subsequently leaves.
-		for (const send of this.backgroundSends.get(state.sessionKey)?.sends ??
-			[]) {
-			send.state = { ...send.state, ...patch };
-			if (patch.modelDirty) send.initial = null;
-		}
-		this.update({ ...patch, error: null });
-		if (state.sessionPath) return;
+		this.update({ changing: true, error: null });
 		try {
-			await this.applySelection(true);
-			await this.refresh(open, false);
-		} catch {
-			// The selection stays pending and sending reports a failed write.
+			await this.client.setRunConfig(state.sessionKey, partial);
+			if (open !== this.opens) return;
+			await this.readConfig(state.sessionKey, open);
+		} catch (error) {
+			if (open === this.opens) {
+				if (partial.sendMode && this.sendMode() === partial.sendMode)
+					this.sendMode.set(this.config?.desired.sendMode ?? "steer");
+				this.update({ error: String(error) });
+			}
+		} finally {
+			if (open === this.opens) this.update({ changing: false });
 		}
-	}
-
-	/** Serialize Pi config writes by target session, not by the visible chat. */
-	private async applySelection(
-		start = false,
-		background?: BackgroundSend,
-		canContinue = () => true,
-	): Promise<boolean> {
-		const open = background?.open ?? this.opens;
-		const isOpen = () => open === this.opens;
-		const canApply = () =>
-			(background !== undefined || isOpen()) && canContinue();
-		const sessionKey = (background?.state ?? this.current())?.sessionKey;
-		if (!sessionKey) return false;
-		for (
-			let earlier = this.applying.get(sessionKey);
-			earlier;
-			earlier = this.applying.get(sessionKey)
-		) {
-			if (!canApply()) return false;
-			// oxlint-disable-next-line no-await-in-loop -- Each write must own Pi's selection until its replies settle.
-			await earlier.promise.catch(() => {});
-		}
-		const state = background?.state ?? this.current();
-		if (!state || !canApply()) return false;
-		const pending = background ? background.initial : this.pendingInitial;
-		if (pending?.source === "pending") return false;
-		const initial = pending?.source === "scope" ? pending : null;
-		const model = state.modelDirty ? state.model : initial?.model;
-		const level = state.thinkingDirty ? state.thinkingLevel : initial?.level;
-		if (!model && !level) return true;
-		const { projectId, sessionPath } = state;
-		const promise = Promise.resolve()
-			.then(async () => {
-				if (!canApply()) return false;
-				if (start)
-					await this.client.startChat({
-						projectId,
-						sessionKey,
-						sessionPath,
-						...(isTemporarySessionKey(sessionKey) ? { noSession: true } : {}),
-					});
-				if (!canApply()) return false;
-				const agent = await this.rpc<PiAgentState>(
-					sessionKey,
-					{ type: "get_state" },
-					canApply,
-				);
-				if (!canApply()) return false;
-				if (!agent) throw new Error("Pi did not return its run configuration");
-				const modelChanged =
-					model &&
-					(agent.model?.provider !== model.provider ||
-						agent.model.id !== model.id);
-				if (modelChanged) {
-					await this.rpcOrThrow(
-						sessionKey,
-						{
-							type: "set_model",
-							provider: model.provider,
-							modelId: model.id,
-						},
-						canApply,
-					);
-					if (!canApply()) return false;
-				}
-				if (level && (modelChanged || agent.thinkingLevel !== level)) {
-					await this.rpcOrThrow(
-						sessionKey,
-						{
-							type: "set_thinking_level",
-							level,
-						},
-						canApply,
-					);
-				}
-				if (!canApply()) return false;
-				if (initial && isOpen() && this.pendingInitial === initial) {
-					this.pendingInitial = null;
-					this.update({
-						modelDirty: state.modelDirty || initial.model !== null,
-						thinkingDirty: state.thinkingDirty || initial.level !== null,
-					});
-				}
-				return true;
-			})
-			.catch((error: unknown) => {
-				if (!canApply()) return false;
-				if (isOpen()) {
-					this.update({
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}
-				throw error;
-			})
-			.finally(() => {
-				this.applying.delete(sessionKey);
-				if (isOpen()) this.update({ changing: false });
-			});
-		this.applying.set(sessionKey, { promise, open, pick: start });
-		if (isOpen()) {
-			this.update({ changing: true, error: null });
-		}
-		return promise;
 	}
 
 	private rpc<T>(
@@ -794,22 +569,6 @@ export class ChatRunConfigStore {
 			(reply) => reply?.data,
 			() => undefined,
 		);
-	}
-
-	private async rpcOrThrow(
-		sessionKey: string,
-		command: Record<string, unknown>,
-		canDispatch: () => boolean,
-	): Promise<void> {
-		const reply = await requestPiRpcReply(
-			this.client,
-			sessionKey,
-			command,
-			RPC_TIMEOUT_MS,
-			canDispatch,
-		);
-		if (reply === null && canDispatch())
-			throw new Error("Pi command timed out");
 	}
 
 	private update(patch: Partial<ChatRunConfigState>): void {

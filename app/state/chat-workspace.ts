@@ -43,8 +43,10 @@ export function createWorkspaceComposer(deps: {
 		extensionUi: deps.extensionUi,
 		catalog,
 		activeModel: () => runConfig.state()?.model ?? null,
-		captureBeforeSend: (sessionKey, inBackground) =>
-			runConfig.captureSend(sessionKey, inBackground),
+		sendMode: {
+			read: runConfig.sendMode,
+			write: (mode) => void runConfig.setSendMode(mode),
+		},
 		transcript: chat,
 		onPendingDraft: (target, text) => store.setPendingDraft(target, text),
 		onUnsentDraft: (target, text) => store.setUnsentDraft(target, text),
