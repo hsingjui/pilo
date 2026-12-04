@@ -307,10 +307,20 @@ export class ChatTranscriptStore {
 	 * starts after the chat was opened, so each of its events arrives here.
 	 */
 	private fresh = false;
-	/** The prompt sent from this app that Pi has not echoed yet. */
-	private local: LocalTurn | undefined;
-	/** Unconfirmed prompts of chats switched away from before Pi could replay them. */
-	private readonly parkedLocalTurns = new Map<string, LocalTurn>();
+	/** The unacknowledged submission for each session, regardless of navigation. */
+	private readonly localTurns = new Map<string, LocalTurn>();
+
+	private get local() {
+		const key = this.target?.sessionKey;
+		return key === undefined ? undefined : this.localTurns.get(key);
+	}
+
+	private set local(turn: LocalTurn | undefined) {
+		const key = this.target?.sessionKey;
+		if (key === undefined) return;
+		if (turn) this.rememberLocal(turn);
+		else this.localTurns.delete(key);
+	}
 	/** Retain local images and the submit clock if a snapshot rebuilds this turn. */
 	private localPromptEcho:
 		| (LocalPromptEcho & { generation: number })
@@ -365,8 +375,6 @@ export class ChatTranscriptStore {
 		this.target = target;
 		this.fresh = !!freshDraft;
 		this.external = options?.external ?? false;
-		this.local = this.parkedLocalTurns.get(target.sessionKey);
-		this.parkedLocalTurns.delete(target.sessionKey);
 		if (
 			!freshDraft &&
 			!this.local &&
@@ -509,7 +517,8 @@ export class ChatTranscriptStore {
 		const temporary = this.temporary.get(sessionKey);
 		if (temporary) return temporary.hasLiveTurn(sessionKey);
 		return (
-			this.parkedLocalTurns.has(sessionKey) ||
+			(this.target?.sessionKey !== sessionKey &&
+				this.localTurns.has(sessionKey)) ||
 			(this.current().sessionKey === sessionKey &&
 				this.idleThrough() === null &&
 				this.liveTurnSignal())
@@ -534,10 +543,8 @@ export class ChatTranscriptStore {
 		const target = open ?? submittedTarget;
 		if (
 			target?.sessionKey !== sessionKey ||
-			(open
-				? this.local
-				: isTemporarySessionKey(sessionKey) ||
-					this.parkedLocalTurns.has(sessionKey))
+			this.localTurns.has(sessionKey) ||
+			(!open && isTemporarySessionKey(sessionKey))
 		)
 			return null;
 		if (open && this.idleThrough() !== null) this.finishTemporaryRecovery();
@@ -571,12 +578,10 @@ export class ChatTranscriptStore {
 				{ type: "local_assistant_pending", timestampMs, pendingStatus: null },
 			],
 		};
+		this.rememberLocal(local);
 		if (open) {
-			this.local = local;
 			this.applyLocal(local.actions);
 			this.liveTurnSignal.set(true);
-		} else {
-			this.parkLocal(local);
 		}
 		return clientMessageId;
 	}
@@ -608,10 +613,10 @@ export class ChatTranscriptStore {
 				void this.read();
 			return;
 		}
-		for (const parked of this.parkedLocalTurns.values()) {
-			if (parked.prompt.clientMessageId !== clientMessageId) continue;
-			if (status === undefined) parked.acceptedAt = performance.now();
-			parked.actions.push(action);
+		for (const pending of this.localTurns.values()) {
+			if (pending.prompt.clientMessageId !== clientMessageId) continue;
+			if (status === undefined) pending.acceptedAt = performance.now();
+			pending.actions.push(action);
 			break;
 		}
 	}
@@ -622,9 +627,9 @@ export class ChatTranscriptStore {
 			transcript.dropLocal(clientMessageId);
 		}
 		if (this.local?.prompt.clientMessageId !== clientMessageId) {
-			for (const [sessionKey, parked] of this.parkedLocalTurns) {
-				if (parked.prompt.clientMessageId !== clientMessageId) continue;
-				this.parkedLocalTurns.delete(sessionKey);
+			for (const [sessionKey, pending] of this.localTurns) {
+				if (pending.prompt.clientMessageId !== clientMessageId) continue;
+				this.localTurns.delete(sessionKey);
 				break;
 			}
 			return;
@@ -702,13 +707,13 @@ export class ChatTranscriptStore {
 			: conversation;
 	}
 
-	private parkLocal(local: LocalTurn) {
+	private rememberLocal(local: LocalTurn) {
 		const key = local.target.sessionKey;
-		this.parkedLocalTurns.delete(key);
-		this.parkedLocalTurns.set(key, local);
-		if (this.parkedLocalTurns.size > TRANSCRIPT_CACHE_CAPACITY) {
-			const oldest = this.parkedLocalTurns.keys().next();
-			if (!oldest.done) this.parkedLocalTurns.delete(oldest.value);
+		this.localTurns.delete(key);
+		this.localTurns.set(key, local);
+		if (this.localTurns.size > TRANSCRIPT_CACHE_CAPACITY) {
+			const oldest = this.localTurns.keys().next();
+			if (!oldest.done) this.localTurns.delete(oldest.value);
 		}
 	}
 
@@ -727,23 +732,15 @@ export class ChatTranscriptStore {
 				target.sessionKey === sessionKey ||
 				(!!target.sessionPath &&
 					runtimeSessionPathKey(target.sessionPath) === pathKey));
-		for (const [key, local] of this.parkedLocalTurns) {
-			if (matches(local.target)) this.parkedLocalTurns.delete(key);
-		}
 		if (this.local && this.target && matches(this.target))
 			this.dropLocal(this.local.prompt.clientMessageId);
+		for (const [key, local] of this.localTurns) {
+			if (matches(local.target)) this.localTurns.delete(key);
+		}
 	}
 
 	/** Forgets the open chat's view, and drops a read of it in flight. */
 	private reset() {
-		if (
-			this.local &&
-			this.target &&
-			!isTemporarySessionKey(this.target.sessionKey)
-		) {
-			this.local.target = this.target;
-			this.parkLocal(this.local);
-		}
 		this.reads += 1;
 		this.historyRead = undefined;
 		this.older = createChatHistoryWindowStore();
@@ -762,7 +759,6 @@ export class ChatTranscriptStore {
 		this.running = false;
 		this.tried = false;
 		this.fresh = false;
-		this.local = undefined;
 		this.localPromptEcho = undefined;
 		this.external = false;
 		this.failedPageStarts.set(new Set());
@@ -781,17 +777,18 @@ export class ChatTranscriptStore {
 	}
 
 	/** Drops accepted background echoes proven idle by a bootstrap after an event gap. */
-	reconcileParkedLocalTurns(
+	reconcileBackgroundLocalTurns(
 		chatSessions: PiloClientBootstrap["chatSessions"],
 		requestedAt: number,
 	) {
-		for (const [key, local] of this.parkedLocalTurns) {
+		for (const [key, local] of this.localTurns) {
+			if (key === this.target?.sessionKey) continue;
 			if (local.acceptedAt === undefined || local.acceptedAt > requestedAt)
 				continue;
 			if (
 				!chatRuntimeBusy(chatSessions.find((chat) => chat.sessionKey === key))
 			)
-				this.parkedLocalTurns.delete(key);
+				this.localTurns.delete(key);
 		}
 	}
 
@@ -854,7 +851,7 @@ export class ChatTranscriptStore {
 		for (const transcript of this.temporary.values())
 			transcript.receive(events);
 		const sessionKey = this.target?.sessionKey;
-		if (sessionKey === undefined && this.parkedLocalTurns.size === 0) return;
+		if (sessionKey === undefined && this.localTurns.size === 0) return;
 		const temporary =
 			sessionKey !== undefined &&
 			!this.target?.sessionPath &&
@@ -865,7 +862,7 @@ export class ChatTranscriptStore {
 		for (const event of events) {
 			if (sessionKey === undefined || event.sessionKey !== sessionKey) {
 				if (event.sessionKey !== undefined) {
-					const local = this.parkedLocalTurns.get(event.sessionKey);
+					const local = this.localTurns.get(event.sessionKey);
 					if (
 						local &&
 						((event.type === "user_message_start" &&
@@ -873,7 +870,7 @@ export class ChatTranscriptStore {
 							(event.type === "assistant_message_end" &&
 								local.acceptedAt !== undefined))
 					)
-						this.parkedLocalTurns.delete(event.sessionKey);
+						this.localTurns.delete(event.sessionKey);
 				}
 				continue;
 			}

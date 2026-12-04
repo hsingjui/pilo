@@ -1,6 +1,10 @@
-import { chatSessionKey } from "@shared/api/chat-session-key";
+import {
+	chatSessionKey,
+	parseChatSessionKey,
+} from "@shared/api/chat-session-key";
 import type { ChatImageAttachment } from "@shared/chat/chat-submission";
 import { runtimeSessionPathKey } from "@shared/chat/chat-session-runtime-model";
+import { isDraftSessionId } from "../state/app-state";
 
 /** The open chat the composer talks to. */
 export type ComposerTarget = {
@@ -37,33 +41,23 @@ export class ComposerDraftRepository {
 	) {}
 
 	key({ sessionKey, projectId, sessionPath }: ComposerTarget) {
-		return sessionPath
+		const id = parseChatSessionKey(sessionKey)?.[1];
+		return sessionPath && !(id && isDraftSessionId(id))
 			? `file:${chatSessionKey(projectId, runtimeSessionPathKey(sessionPath))}`
 			: sessionKey;
 	}
 
-	/** Moves a new-chat draft onto its persisted session path once known. */
-	adoptPath(previous: ComposerTarget, saved: ComposerTarget) {
-		const key = this.key(previous);
-		const draft = this.for(previous);
-		if (draft !== EMPTY_DRAFT) {
-			this.drafts.set(this.key(saved), draft);
-			this.drafts.delete(key);
-			if (
-				draft.value &&
-				this.deps.draftTextStorage?.write(saved, draft.value)
-			) {
-				this.deps.draftTextStorage.write(previous, "");
-			}
-		}
-		this.deps.onUnsentDraft?.(saved, null);
+	private storageTarget(target: ComposerTarget) {
+		return this.key(target) === target.sessionKey
+			? { ...target, sessionPath: undefined }
+			: target;
 	}
 
 	for(target: ComposerTarget): ComposerDraft {
 		const key = this.key(target);
 		const cached = this.drafts.get(key);
 		if (cached) return cached;
-		const value = this.deps.draftTextStorage?.read(target);
+		const value = this.deps.draftTextStorage?.read(this.storageTarget(target));
 		if (!value) return EMPTY_DRAFT;
 		const restored = { ...EMPTY_DRAFT, value };
 		this.drafts.set(key, restored);
@@ -77,7 +71,8 @@ export class ComposerDraftRepository {
 		if (value || images.length || this.deps.draftTextStorage)
 			this.drafts.set(key, { value, images });
 		else this.drafts.delete(key);
-		if (value !== previous) this.deps.draftTextStorage?.write(target, value);
+		if (value !== previous)
+			this.deps.draftTextStorage?.write(this.storageTarget(target), value);
 		if (!target.sessionPath)
 			this.deps.onUnsentDraft?.(
 				target,

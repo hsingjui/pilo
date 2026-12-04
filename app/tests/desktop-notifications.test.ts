@@ -282,7 +282,7 @@ test("connectSessionNotifications sends on completion and navigates on click", a
 		projectId: "p1",
 		sessionPath,
 	});
-	store.selectProject("p1");
+	await store.selectProject("p1");
 	pressHandlers[0]?.({
 		id: `pilo-session:${JSON.stringify(["p1", sessionPath])}`,
 	});

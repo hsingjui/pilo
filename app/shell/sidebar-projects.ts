@@ -10,6 +10,7 @@ import {
 } from "@shared/chat/chat-session-runtime-model";
 import {
 	type AppState,
+	draftBindingForPath,
 	indexedDraftSession,
 	isDraftSessionId,
 	isSessionUnread,
@@ -118,8 +119,11 @@ export function sidebarSessions(
 			untitled,
 			running.get(runtimeSessionPathKey(entry.sessionPath)),
 			isSessionUnread(state, projectId, entry.sessionPath),
-			state.sendIssues?.get(readStateKey(projectId, entry.sessionPath))
-				?.seen === false,
+			!!state.sendIssues?.size &&
+				state.sendIssues.get(
+					draftBindingForPath(state, projectId, entry.sessionPath)
+						?.sessionKey ?? readStateKey(projectId, entry.sessionPath),
+				)?.seen === false,
 		),
 	);
 	if (scope === "archived") return saved;

@@ -1131,6 +1131,7 @@ function fakeApp() {
 	const bootstraps: Reply<DesktopHostBootstrap>[] = [];
 	const { store: chatStore, snapshots, texts } = fakeClient();
 	const client: AppStoreClient = {
+		createDraft: () => Promise.reject(new Error("unused")),
 		closed: false,
 		bootstrap: () =>
 			new Promise((resolve, reject) => bootstraps.push({ resolve, reject })),

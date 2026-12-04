@@ -1,5 +1,5 @@
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
-import type { HostBootstrap } from "@shared/api/host-methods";
+import type { HostBootstrap, SessionBinding } from "@shared/api/host-methods";
 import {
 	chatSessionKey,
 	parseChatSessionKey,
@@ -38,44 +38,26 @@ export type SessionIndexState = {
 };
 
 /**
- * The open session: a saved one by its session file, or a chat that was
- * never saved by the session id the app made for it.
+ * The open session. A Host draft retains its original id when it gets a file.
  */
 export type SessionSelection = {
 	projectId: string;
 	/** The saved session's file; unset for a chat that was never saved. */
 	sessionPath?: string;
-	/** A never-saved chat's app-made session id. */
+	/** The Host draft id, retained after binding. */
 	sessionId?: string;
 };
 
-let draftSessionSequence = 0;
 const DRAFT_SESSION_PREFIX = "draft-session-";
 
-/** The session id a new chat holds until Pi saves it to a file. */
-export function createDraftSessionId() {
-	draftSessionSequence += 1;
-	return `${DRAFT_SESSION_PREFIX}${Date.now()}-${draftSessionSequence}`;
-}
-
-/** Whether the session id is one `createDraftSessionId` made. */
+/** Whether the session id is a Host draft id. */
 export function isDraftSessionId(sessionId: string) {
 	return sessionId.startsWith(DRAFT_SESSION_PREFIX);
 }
 
 const TEMPORARY_SESSION_PREFIX = "temporary-session-";
 
-/**
- * The session id of a temporary chat: Pi runs it without a session file
- * (`noSession`), the sidebar never lists it, and leaving it ends it, as the
- * WebUI app's temporary chat.
- */
-export function createTemporarySessionId() {
-	draftSessionSequence += 1;
-	return `${TEMPORARY_SESSION_PREFIX}${Date.now()}-${draftSessionSequence}`;
-}
-
-/** Whether the session id is one `createTemporarySessionId` made. */
+/** Whether Pi runs the chat without a session file. */
 export function isTemporarySessionId(sessionId: string | undefined) {
 	return !!sessionId?.startsWith(TEMPORARY_SESSION_PREFIX);
 }
@@ -116,6 +98,7 @@ export type AppState = {
 	latestSequence: number;
 	projects: Project[];
 	chatSessions: ChatSessionRuntimeState[];
+	sessionBindings?: ReadonlyMap<string, SessionBinding>;
 	/** Drafts whose first prompt is still being sent, keyed by session key. */
 	pendingDrafts: ReadonlyMap<string, DraftSummary>;
 	/** New chats with unsent text or attachments, keyed by session key. */
@@ -149,6 +132,7 @@ export type AppSnapshot = Pick<
 	| "latestSequence"
 	| "preferences"
 	| "startedDrafts"
+	| "sessionBindings"
 >;
 
 export type AppAction =
@@ -172,6 +156,7 @@ export type AppAction =
 	  }
 	| { type: "project_selected"; projectId: string; sessionId?: string }
 	| { type: "draft_sent"; sessionKey: string; text: string }
+	| { type: "session_bound"; binding: SessionBinding }
 	| { type: "session_selected"; projectId: string; sessionPath: string }
 	| {
 			type: "session_archive_changed";
@@ -227,7 +212,50 @@ export function chatSendIssueKey({
 	sessionKey,
 	sessionPath,
 }: ChatTranscriptTarget) {
-	return sessionPath ? readStateKey(projectId, sessionPath) : sessionKey;
+	const id = parseChatSessionKey(sessionKey)?.[1];
+	return sessionPath && !(id && isDraftSessionId(id))
+		? readStateKey(projectId, sessionPath)
+		: sessionKey;
+}
+
+export function draftBindingForPath(
+	state: AppState,
+	projectId: string,
+	sessionPath: string,
+) {
+	const pathKey = runtimeSessionPathKey(sessionPath);
+	return [...(state.sessionBindings?.values() ?? [])].find(
+		(binding) =>
+			parseChatSessionKey(binding.sessionKey)?.[0] === projectId &&
+			runtimeSessionPathKey(binding.sessionPath) === pathKey,
+	);
+}
+
+function withSessionBinding(
+	state: AppState,
+	binding: SessionBinding,
+): AppState {
+	if (state.sessionBindings?.has(binding.sessionKey)) return state;
+	const sessionBindings = new Map(state.sessionBindings).set(
+		binding.sessionKey,
+		binding,
+	);
+	const unsentDrafts = new Map(state.unsentDrafts);
+	unsentDrafts.delete(binding.sessionKey);
+	const next = { ...state, sessionBindings, unsentDrafts };
+	const open = state.navigation.session;
+	if (
+		!open?.sessionId ||
+		chatSessionKey(open.projectId, open.sessionId) !== binding.sessionKey
+	)
+		return next;
+	return {
+		...next,
+		navigation: {
+			...state.navigation,
+			session: { ...open, sessionPath: binding.sessionPath },
+		},
+	};
 }
 
 export function isSessionUnread(
@@ -481,15 +509,13 @@ function withRunningSince(
 	return { ...state, chatSessions, runningSince };
 }
 
-/** Pi allocates a path before writing it. Only an indexed file promotes a draft. */
+/** The bound file owns the sidebar row once indexed. */
 export function indexedDraftSession(
 	state: AppState,
 	projectId: string,
 	key: string,
 ) {
-	const path = state.chatSessions.find(
-		(chat) => chat.sessionKey === key,
-	)?.sessionPath;
+	const path = state.sessionBindings?.get(key)?.sessionPath;
 	if (!path) return undefined;
 	const pathKey = runtimeSessionPathKey(path);
 	return state.sessionIndexes[projectId]?.sessions.find(
@@ -522,7 +548,7 @@ function withSentDraft(
 	return { ...state, sentDrafts };
 }
 
-function reconcileDrafts(
+function pruneSentDrafts(
 	state: AppState,
 	runtimeMissing?: (sessionKey: string) => boolean,
 ): AppState {
@@ -537,31 +563,7 @@ function reconcileDrafts(
 			sentDrafts.delete(key);
 		}
 	}
-	let sendIssues: Map<string, ChatSendIssue> | undefined;
-	for (const [key, issue] of state.sendIssues ?? []) {
-		const indexed = indexedDraftSession(state, issue.projectId, key);
-		if (!indexed) continue;
-		sendIssues ??= new Map(state.sendIssues);
-		const savedKey = readStateKey(issue.projectId, indexed.sessionPath);
-		const saved = sendIssues.get(savedKey);
-		if (!saved || saved.createdAt < issue.createdAt)
-			sendIssues.set(savedKey, issue);
-		sendIssues.delete(key);
-	}
-	let next = sentDrafts ? { ...state, sentDrafts } : state;
-	if (sendIssues) next = { ...next, sendIssues };
-	const open = next.navigation.session;
-	if (!open?.sessionId) return next;
-	const key = chatSessionKey(open.projectId, open.sessionId);
-	const indexed = indexedDraftSession(next, open.projectId, key);
-	if (!indexed) return next;
-	return {
-		...next,
-		navigation: {
-			projectId: open.projectId,
-			session: { projectId: open.projectId, sessionPath: indexed.sessionPath },
-		},
-	};
+	return sentDrafts ? { ...state, sentDrafts } : state;
 }
 
 /**
@@ -671,11 +673,14 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 				),
 				navigation: withKnownSelection(state.navigation, snapshot.projects),
 			};
+			for (const binding of snapshot.sessionBindings ?? []) {
+				next = withSessionBinding(next, binding);
+			}
 			// A fresh page may resume after the first user event without replaying it.
 			for (const [key, draft] of Object.entries(snapshot.startedDrafts ?? {})) {
 				next = withSentDraft(next, key, draft.title, draft.startedAt);
 			}
-			return reconcileDrafts(
+			return pruneSentDrafts(
 				next,
 				(key) => !snapshot.chatSessions.some((chat) => chat.sessionKey === key),
 			);
@@ -734,7 +739,7 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 			if (current?.status === "loaded" && sessions === current.sessions) {
 				return state;
 			}
-			return reconcileDrafts(
+			return pruneSentDrafts(
 				withSessionIndex(state, action.projectId, () => ({
 					status: "loaded",
 					sessions,
@@ -749,8 +754,13 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 			}));
 		case "external_activity_loaded":
 			return withExternalActivity(state, action.projectId, action.activities);
-		case "project_selected":
+		case "project_selected": {
 			if (!hasProject(state.projects, action.projectId)) return state;
+			const binding = action.sessionId
+				? state.sessionBindings?.get(
+						chatSessionKey(action.projectId, action.sessionId),
+					)
+				: undefined;
 			// Choosing a project opens a new chat in it, as the WebUI does;
 			// without a draft session id it only lands on the project picker.
 			return {
@@ -762,12 +772,16 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 							? {
 									projectId: action.projectId,
 									sessionId: action.sessionId,
+									...(binding ? { sessionPath: binding.sessionPath } : {}),
 								}
 							: null,
 				},
 			};
+		}
 		case "draft_sent":
 			return withSentDraft(state, action.sessionKey, action.text);
+		case "session_bound":
+			return pruneSentDrafts(withSessionBinding(state, action.binding));
 		case "session_selected": {
 			const { projectId, sessionPath } = action;
 			if (!hasProject(state.projects, projectId)) return state;
@@ -805,8 +819,18 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 			const key = readStateKey(action.projectId, action.sessionPath);
 			const sendIssues = new Map(next.sendIssues);
 			sendIssues.delete(key);
+			const binding = draftBindingForPath(
+				state,
+				action.projectId,
+				action.sessionPath,
+			);
+			const sessionBindings = new Map(state.sessionBindings);
+			if (binding) {
+				sendIssues.delete(binding.sessionKey);
+				sessionBindings.delete(binding.sessionKey);
+			}
 			return closeSelectedSession(
-				{ ...next, sendIssues },
+				{ ...next, sendIssues, sessionBindings },
 				action.projectId,
 				action.sessionPath,
 			);
@@ -822,8 +846,8 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 				chatSessions === state.chatSessions
 					? state
 					: withRunningSince(state, chatSessions);
-			if (!chat) return reconcileDrafts(next, (key) => key === sessionKey);
-			return reconcileDrafts(next);
+			if (!chat) return pruneSentDrafts(next, (key) => key === sessionKey);
+			return next;
 		}
 		case "event":
 			return reduceEvent(state, action.event);

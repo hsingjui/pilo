@@ -9,7 +9,7 @@ import { ChatExtensionUi } from "../chat/chat-extension-ui";
 import { AppToasts } from "../shell/app-toasts";
 import type { DesktopShell } from "../shell/desktop-shell";
 import type { AppState } from "../state/app-state";
-import { createAppState, createTemporarySessionId } from "../state/app-state";
+import { createAppState } from "../state/app-state";
 import type { ModelCatalogState } from "../state/model-catalog";
 import type {
 	ComposerClient,
@@ -143,6 +143,23 @@ test("draft text is isolated per session key", () => {
 	expect(store.state().value).toBe("other project");
 });
 
+test("binding a draft does not move or clear its composer text", () => {
+	const { client } = fakeClient();
+	const { store } = storeFor(client);
+	const draft = {
+		projectId: "p1",
+		sessionKey: chatSessionKey("p1", "draft-session-1-1"),
+	};
+	const bound = { ...draft, sessionPath: "/sessions/save.jsonl" };
+	store.setTarget(draft);
+	store.setValue("a follow-up");
+	store.setTarget(bound);
+	expect(store.state().value).toBe("a follow-up");
+	store.setTarget(targetB);
+	store.setTarget(bound);
+	expect(store.state().value).toBe("a follow-up");
+});
+
 test("submit prompts an idle chat and clears the draft", async () => {
 	const { client, sent, started } = fakeClient();
 	const { store } = storeFor(client);
@@ -250,7 +267,7 @@ test("switching away from a temporary session before dispatch cancels and restor
 	const { client, sent } = fakeClient();
 	const { store } = storeFor(client);
 	const tempTarget: ComposerTarget = {
-		sessionKey: chatSessionKey("p1", createTemporarySessionId()),
+		sessionKey: chatSessionKey("p1", "temporary-session-1-1"),
 		projectId: "p1",
 	};
 	store.setTarget(tempTarget);

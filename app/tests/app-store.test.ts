@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { chatSessionKey } from "@shared/api/chat-session-key";
 
 import type {
 	PiloClientEvent,
@@ -82,6 +83,12 @@ function fakeClient() {
 		get closed() {
 			return answers.closed;
 		},
+		createDraft: async (projectId, temporary) => ({
+			sessionKey: chatSessionKey(
+				projectId,
+				temporary ? "temporary-session-1-1" : "draft-session-1-1",
+			),
+		}),
 		bootstrap: () =>
 			new Promise((resolve, reject) => bootstraps.push({ resolve, reject })),
 		chatState: (sessionKey) =>
@@ -636,11 +643,41 @@ test("opening an unread session acknowledges its completed turns once", async ()
 	store.selectSession("p1", "unread");
 	expect(fake.marked.length).toBe(1);
 
-	store.selectProject("p2");
+	await store.selectProject("p2");
 	const selected = store.state().navigation.session;
 	expect(selected?.projectId).toBe("p2");
 	expect(selected?.sessionPath).toBeUndefined();
 	expect(typeof selected?.sessionId).toBe("string");
+});
+
+test("a Host binding adds the file without changing the open draft key", async () => {
+	const { store, emit, sessionLists } = await startedStore();
+	await store.selectProject("p1");
+	const sessionKey = chatSessionKey("p1", "draft-session-1-1");
+	expect(openChatTarget(store.state())).toEqual({
+		projectId: "p1",
+		sessionKey,
+	});
+	const sessionPath = "/sessions/first.jsonl";
+	const binding = { sessionKey, sessionPath, piSessionId: "pi-first" };
+	emit({
+		type: "events",
+		events: [],
+		sessionPatches: [
+			{ sessionKey, version: 1, kind: "binding", body: binding },
+		],
+	});
+	const target = { projectId: "p1", sessionKey, sessionPath };
+	expect(openChatTarget(store.state())).toEqual(target);
+
+	const loaded = store.loadSessions("p1");
+	sessionLists[0]?.resolve([
+		{ ...session("p1", sessionPath), piSessionId: "pi-first" },
+	]);
+	await loaded;
+	await store.selectProject("p2");
+	store.selectSession("p1", sessionPath);
+	expect(openChatTarget(store.state())).toEqual(target);
 });
 
 test("a turn completed in the open session is acknowledged when asked", async () => {

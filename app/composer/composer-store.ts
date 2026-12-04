@@ -61,7 +61,6 @@ import {
 	chatRuntimeBusy,
 	chatRuntimeProcessLive,
 	chatRuntimeHasOpenTurn,
-	runtimeSessionPathKey,
 } from "@shared/chat/chat-session-runtime-model";
 import { ChatSubmitAttempt } from "@shared/chat/chat-submit-attempt";
 import { appLocale, t } from "../shell/i18n";
@@ -447,12 +446,7 @@ export class ComposerStore {
 		const previous = this.targetSignal();
 		if (previous?.sessionKey === target?.sessionKey) {
 			if (previous && target && previous.sessionPath !== target.sessionPath) {
-				batch(() => {
-					this.targetSignal.set(target);
-					if (!previous.sessionPath && target.sessionPath) {
-						this.draftRepo.adoptPath(previous, target);
-					}
-				});
+				this.targetSignal.set(target);
 			}
 			return;
 		}
@@ -657,23 +651,8 @@ export class ComposerStore {
 		await this.executeCompact(target, customInstructions);
 	}
 
-	/** Keeps draft promotion and scheduled work independent of the visible composer. */
+	/** Keeps scheduled work independent of the visible composer. */
 	followBackgroundSessions() {
-		effect(() => {
-			const { unsentDrafts, chatSessions, sessionIndexes } = this.app();
-			if (!unsentDrafts?.size) return;
-			for (const { sessionKey, projectId, sessionPath } of chatSessions) {
-				if (!sessionPath || !unsentDrafts.has(sessionKey)) continue;
-				if (this.isIndexedDraftPath(sessionIndexes, projectId, sessionPath)) {
-					untracked(() =>
-						this.draftRepo.adoptPath(
-							{ sessionKey, projectId },
-							{ sessionKey, projectId, sessionPath },
-						),
-					);
-				}
-			}
-		});
 		effect(() => {
 			const pending = this.pendingCompactMap();
 			if (!pending.size || this.app().status.type !== "ready") return;
@@ -965,25 +944,10 @@ export class ComposerStore {
 		const current = this.targetSignal();
 		if (current?.sessionKey === target.sessionKey) return current;
 		if (target.sessionPath) return target;
-		const path = this.chatState(target.sessionKey)?.sessionPath;
-		if (
-			path &&
-			this.isIndexedDraftPath(this.app().sessionIndexes, target.projectId, path)
-		) {
-			return { ...target, sessionPath: path };
-		}
-		return target;
-	}
-
-	private isIndexedDraftPath(
-		indexes: AppState["sessionIndexes"],
-		projectId: string,
-		path: string,
-	) {
-		const key = runtimeSessionPathKey(path);
-		return indexes[projectId]?.sessions.some(
-			(entry) => runtimeSessionPathKey(entry.sessionPath) === key,
-		);
+		const path = this.app().sessionBindings?.get(
+			target.sessionKey,
+		)?.sessionPath;
+		return path ? { ...target, sessionPath: path } : target;
 	}
 
 	removeImage(id: string) {

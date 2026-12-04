@@ -296,6 +296,7 @@ function RecentSection(
 	const pendingDrafts = computed(() => store.state().pendingDrafts);
 	const sentDrafts = computed(() => store.state().sentDrafts);
 	const sendIssues = computed(() => store.state().sendIssues);
+	const sessionBindings = computed(() => store.state().sessionBindings);
 	const sessions = computed(
 		() => {
 			props.projects();
@@ -307,6 +308,7 @@ function RecentSection(
 			pendingDrafts();
 			sentDrafts();
 			sendIssues();
+			sessionBindings();
 			return recentSessions(untracked(store.state), t("app.newChat"));
 		},
 		{
@@ -922,6 +924,7 @@ function AllProjectSessions(
 	const pendingDrafts = computed(() => store.state().pendingDrafts);
 	const sentDrafts = computed(() => store.state().sentDrafts);
 	const sendIssues = computed(() => store.state().sendIssues);
+	const sessionBindings = computed(() => store.state().sessionBindings);
 	const rows = computed(
 		() => {
 			projectIndex();
@@ -932,6 +935,7 @@ function AllProjectSessions(
 			pendingDrafts();
 			sentDrafts();
 			sendIssues();
+			sessionBindings();
 			return sidebarSessions(
 				untracked(store.state),
 				props.projectId,
