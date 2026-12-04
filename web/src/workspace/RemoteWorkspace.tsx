@@ -177,6 +177,7 @@ function createWorkspaceRuntime(
 			stopWatchingTranscripts();
 			transcripts.dispose();
 			extensionUi.dispose();
+			composer.dispose();
 			queue.dispose();
 			toasts.dispose();
 			store.stop();
