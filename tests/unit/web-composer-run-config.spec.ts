@@ -27,8 +27,13 @@ const unused = () => {
 async function setup(
 	t: TestContext,
 	failStart = false,
-	promptError?: HostApiError,
+	promptError?: HostApiError | (() => Error | undefined),
 	sessionScoped = false,
+	setupOptions?: {
+		running?: boolean;
+		enqueueError?: () => Error | undefined;
+		retryDelaysMs?: readonly number[];
+	},
 ) {
 	const calls: { method: string; params: unknown }[] = [];
 	const initial = {
@@ -76,10 +81,21 @@ async function setup(
 					if (failStart) throw new Error("Host could not start chat");
 					break;
 				case "chat.rpc": {
-					if (promptError) throw promptError;
+					const error =
+						typeof promptError === "function" ? promptError() : promptError;
+					if (error) throw error;
 					reply = { response: { disposition: "started" } };
 					break;
 				}
+				case "chat.queue.enqueue": {
+					const error = setupOptions?.enqueueError?.();
+					if (error) throw error;
+					reply = { entryId: "q-1", version: 1 };
+					break;
+				}
+				case "chat.queue.get":
+					reply = { entries: [], version: 1 };
+					break;
 				default:
 					throw new Error(`Unexpected call: ${method}`);
 			}
@@ -116,9 +132,30 @@ async function setup(
 		runConfig,
 		queue,
 		toasts,
-		chatSessions: () => [],
+		chatSessions: () =>
+			setupOptions?.running
+				? [
+						{
+							sessionKey: target.sessionKey,
+							projectId: target.projectId,
+							prepared: true,
+							initialized: true,
+							activeTurn: true,
+							snapshot: {
+								state: "running",
+								connectionKey: "local",
+								projectPath: "/tmp/p",
+								model: null,
+								thinkingLevel: null,
+								lastError: null,
+							},
+						},
+					]
+				: [],
+		retryDelaysMs: setupOptions?.retryDelaysMs ?? [0, 0],
 	});
 	t.after(() => {
+		composer.dispose();
 		runConfig.close();
 		queue.dispose();
 		toasts.dispose();
@@ -326,7 +363,7 @@ test("a Host start error restores the React composer draft without sending a pro
 
 test("React restores a refused prompt but not one with an unknown outcome", async (t) => {
 	const check = async (code: "conflict" | "outcome_unknown", value: string) => {
-		const { composer } = await setup(
+		const { composer, calls } = await setup(
 			t,
 			false,
 			new HostApiError(code, "prompt refused"),
@@ -340,9 +377,122 @@ test("React restores a refused prompt but not one with an unknown outcome", asyn
 				? "prompt refused"
 				: translate("chat.promptOutcomeUnknown"),
 		);
+		assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 1);
 	};
 	await Promise.all([
 		check("conflict", "retry me"),
 		check("outcome_unknown", ""),
 	]);
+});
+
+test("React composer retries a lost HTTP reply with the same clientRequestId", async (t) => {
+	let attempts = 0;
+	const { composer, calls } = await setup(t, false, () => {
+		attempts += 1;
+		return attempts === 1 ? new TypeError("Failed to fetch") : undefined;
+	});
+	composer.setValue("hello after drop");
+	await composer.send();
+	assert.equal(composer.state().value, "");
+	assert.equal(composer.state().status, null);
+	const rpcCalls = calls.filter(({ method }) => method === "chat.rpc");
+	assert.equal(rpcCalls.length, 2);
+	const first = rpcCalls[0].params as { clientRequestId: string };
+	const second = rpcCalls[1].params as { clientRequestId: string };
+	assert.ok(first.clientRequestId);
+	assert.equal(second.clientRequestId, first.clientRequestId);
+});
+
+test("disposing the React workspace cancels a send waiting in retry backoff", async (t) => {
+	const { composer, calls } = await setup(
+		t,
+		false,
+		() => new TypeError("Failed to fetch"),
+		false,
+		{ retryDelaysMs: [250] },
+	);
+	composer.setValue("pending at unmount");
+	const sending = composer.send();
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 1);
+	assert.equal(composer.state().sending, true);
+
+	composer.dispose();
+	await sending;
+	assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 1);
+	assert.equal(composer.state().status, null);
+});
+
+test("React composer ends an exhausted send without offering a replay", async (t) => {
+	let attempts = 0;
+	const { composer, calls } = await setup(t, false, () => {
+		attempts += 1;
+		return attempts <= 3
+			? new HostApiError("timeout", "Host request timed out: chat.rpc", true)
+			: undefined;
+	});
+	composer.setValue("survive outage");
+	await composer.send();
+	assert.equal(composer.state().value, "");
+	assert.equal(composer.state().status, translate("chat.promptOutcomeUnknown"));
+	assert.equal(composer.state().sending, false);
+	assert.equal("retrySend" in composer, false);
+
+	const requestIds = () =>
+		calls
+			.filter(({ method }) => method === "chat.rpc")
+			.map(
+				({ params }) => (params as { clientRequestId: string }).clientRequestId,
+			);
+	const [exhaustedId] = requestIds();
+	assert.ok(exhaustedId);
+	assert.deepEqual(requestIds(), [exhaustedId, exhaustedId, exhaustedId]);
+
+	composer.dismissStatus();
+	await composer.send();
+	assert.equal(requestIds().length, 3);
+
+	composer.setValue("new submission");
+	await composer.send();
+	const newId = requestIds()[3];
+	assert.ok(newId);
+	assert.notEqual(newId, exhaustedId);
+});
+
+test("React composer restores the draft and stops when an automatic retry is definitively rejected", async (t) => {
+	let attempts = 0;
+	const { composer, calls } = await setup(t, false, () => {
+		attempts += 1;
+		return attempts === 1
+			? new TypeError("Failed to fetch")
+			: new HostApiError("conflict", "session busy");
+	});
+	composer.setValue("rejected on retry");
+	await composer.send();
+	assert.equal(composer.state().value, "rejected on retry");
+	assert.equal(composer.state().status, "session busy");
+	assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 2);
+});
+
+test("React composer retries a queued send with the same clientRequestId after a lost HTTP reply", async (t) => {
+	let attempts = 0;
+	const { composer, calls } = await setup(t, false, undefined, false, {
+		running: true,
+		enqueueError: () => {
+			attempts += 1;
+			return attempts === 1 ? new TypeError("Failed to fetch") : undefined;
+		},
+	});
+	composer.setValue("queued follow up");
+	await composer.send();
+	assert.equal(composer.state().value, "");
+	assert.equal(composer.state().status, null);
+	const enqueueCalls = calls.filter(
+		({ method }) => method === "chat.queue.enqueue",
+	);
+	assert.equal(enqueueCalls.length, 2);
+	const first = enqueueCalls[0].params as { clientRequestId: string };
+	const second = enqueueCalls[1].params as { clientRequestId: string };
+	assert.ok(first.clientRequestId);
+	assert.equal(second.clientRequestId, first.clientRequestId);
 });

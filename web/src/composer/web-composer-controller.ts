@@ -39,6 +39,53 @@ export interface WebComposerState {
 	status: string | null;
 }
 
+interface DraftSnapshot {
+	value: string;
+	images: WebComposerImage[];
+	mentions: string[];
+}
+
+interface SendAttempt {
+	sessionKey: string;
+	draft: DraftSnapshot;
+	refreshRunConfig: boolean;
+	submit: () => Promise<void>;
+}
+
+const DEFAULT_SEND_RETRY_DELAYS_MS: readonly number[] = [250, 750];
+
+function isRejectedSendError(error: unknown): boolean {
+	return (
+		error instanceof HostApiError &&
+		(error.code === "conflict" ||
+			error.code === "invalid_params" ||
+			error.code === "unauthorized" ||
+			error.code === "forbidden" ||
+			error.code === "not_found")
+	);
+}
+
+function isRetryableSendError(error: unknown): boolean {
+	if (error instanceof HostApiError) {
+		if (error.retryable) return true;
+		return error.code === "internal";
+	}
+	return true;
+}
+
+function waitMs(ms: number, signal: AbortSignal): Promise<void> {
+	if (ms <= 0) return Promise.resolve();
+	return new Promise((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		};
+		const timer = setTimeout(done, ms);
+		signal.addEventListener("abort", done, { once: true });
+	});
+}
+
 function readFileAsBase64(file: File): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const reader = new FileReader();
@@ -75,6 +122,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 	>();
 	private readonly localImageUrls = new Map<string, string>();
+	private readonly retryDelaysMs: readonly number[];
+	private readonly lifetime = new AbortController();
 	private readonly targetSignal = signal<HostQueueTarget | null>(null);
 	private readonly current = signal<Omit<WebComposerState, "sendMode">>({
 		value: "",
@@ -100,16 +149,22 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		runConfig: ChatRunConfigStore;
 		toasts: WebAppToasts;
 		chatSessions: Accessor<readonly ChatSessionRuntimeState[]>;
+		retryDelaysMs?: readonly number[];
 	}) {
 		this.client = deps.client;
 		this.queue = deps.queue;
 		this.runConfig = deps.runConfig;
 		this.toasts = deps.toasts;
 		this.chatSessions = deps.chatSessions;
+		this.retryDelaysMs = deps.retryDelaysMs ?? DEFAULT_SEND_RETRY_DELAYS_MS;
 	}
 
 	resolveLocalImageUrl = (imageId: string): string | undefined =>
 		this.localImageUrls.get(imageId);
+
+	dispose(): void {
+		this.lifetime.abort();
+	}
 
 	setTarget(target: HostQueueTarget | null): void {
 		const prev = this.targetSignal();
@@ -343,13 +398,91 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 	}
 
+	private restoreDraft(sessionKey: string, draft: DraftSnapshot): void {
+		const active = this.targetSignal();
+		if (active?.sessionKey === sessionKey) {
+			this.current.update((s) => ({
+				...s,
+				value: [draft.value, s.value].filter(Boolean).join("\n\n"),
+				images: [...draft.images, ...s.images],
+				mentions: [...draft.mentions, ...s.mentions],
+			}));
+		} else {
+			const prev = this.drafts.get(sessionKey);
+			this.drafts.set(sessionKey, {
+				value: [draft.value, prev?.value].filter(Boolean).join("\n\n"),
+				images: [...draft.images, ...(prev?.images ?? [])],
+				mentions: [...draft.mentions, ...(prev?.mentions ?? [])],
+				suggestion: prev?.suggestion ?? null,
+			});
+		}
+	}
+
+	private setSessionStatus(sessionKey: string, status: string | null): void {
+		if (this.targetSignal()?.sessionKey === sessionKey) {
+			this.current.update((s) => ({ ...s, status }));
+		}
+	}
+
+	private async submitWithRetry({
+		sessionKey,
+		draft,
+		refreshRunConfig,
+		submit,
+	}: SendAttempt): Promise<void> {
+		const { signal } = this.lifetime;
+		for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt += 1) {
+			if (attempt > 0) {
+				// oxlint-disable-next-line no-await-in-loop -- Bounded sequential backoff for idempotent retry.
+				await waitMs(this.retryDelaysMs[attempt - 1], signal);
+			}
+			if (signal.aborted) return;
+			try {
+				// oxlint-disable-next-line no-await-in-loop -- Bounded sequential retry with the same clientRequestId.
+				await submit();
+				if (signal.aborted) return;
+				this.setSessionStatus(sessionKey, null);
+				if (
+					refreshRunConfig &&
+					this.targetSignal()?.sessionKey === sessionKey
+				) {
+					void this.runConfig.refresh();
+				}
+				return;
+			} catch (error) {
+				if (signal.aborted) return;
+				if (isRejectedSendError(error)) {
+					const message =
+						error instanceof Error ? error.message : String(error);
+					this.restoreDraft(sessionKey, draft);
+					this.setSessionStatus(sessionKey, message);
+					this.toasts.show({
+						variant: "error",
+						title: t("common.unknownError"),
+						description: message,
+					});
+					return;
+				}
+				if (!isRetryableSendError(error)) break;
+			}
+		}
+
+		this.setSessionStatus(sessionKey, t("chat.promptOutcomeUnknown"));
+	}
+
 	async send(): Promise<void> {
 		const target = this.targetSignal();
-		if (!target) return;
+		if (!target || this.current().sending || this.lifetime.signal.aborted)
+			return;
 		const cur = this.state();
 		const text = formatOutgoingText(cur.value, cur.mentions);
 		if (!text && cur.images.length === 0) return;
 
+		const draft: DraftSnapshot = {
+			value: cur.value,
+			images: cur.images,
+			mentions: cur.mentions,
+		};
 		const wireImages: ChatImageAttachment[] = cur.images.map((img) => ({
 			id: img.id,
 			name: img.name,
@@ -371,8 +504,23 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}));
 
 		try {
+			const clientRequestId = randomId();
 			if (this.running()) {
-				await this.queue.enqueue(target, cur.sendMode, submission);
+				await this.submitWithRetry({
+					sessionKey: target.sessionKey,
+					draft,
+					refreshRunConfig: false,
+					submit: async () => {
+						await this.queue.enqueue(
+							target,
+							cur.sendMode,
+							submission,
+							undefined,
+							undefined,
+							clientRequestId,
+						);
+					},
+				});
 				return;
 			}
 
@@ -382,7 +530,6 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				sessionPath: target.sessionPath,
 			});
 
-			const clientRequestId = randomId();
 			const command: Record<string, unknown> = {
 				type: "prompt",
 				message: submission.message ?? submission.text,
@@ -396,34 +543,23 @@ export class WebComposerController implements HostQueueDraftRestorer {
 						}
 					: {}),
 			};
-			try {
-				await this.client.sendChatRpc(
-					target.sessionKey,
-					command,
-					clientRequestId,
-				);
-			} catch (error) {
-				if (
-					error instanceof HostApiError &&
-					(error.code === "conflict" || error.code === "invalid_params")
-				) {
-					throw error;
-				}
-				this.current.update((s) => ({
-					...s,
-					status: t("chat.promptOutcomeUnknown"),
-				}));
-			}
-			void this.runConfig.refresh();
+			await this.submitWithRetry({
+				sessionKey: target.sessionKey,
+				draft,
+				refreshRunConfig: true,
+				submit: async () => {
+					await this.client.sendChatRpc(
+						target.sessionKey,
+						command,
+						clientRequestId,
+					);
+				},
+			});
 		} catch (error) {
+			if (this.lifetime.signal.aborted) return;
 			const message = error instanceof Error ? error.message : String(error);
-			this.current.update((s) => ({
-				...s,
-				value: [cur.value, s.value].filter(Boolean).join("\n\n"),
-				images: [...cur.images, ...s.images],
-				mentions: [...cur.mentions, ...s.mentions],
-				status: message,
-			}));
+			this.restoreDraft(target.sessionKey, draft);
+			this.setSessionStatus(target.sessionKey, message);
 			this.toasts.show({
 				variant: "error",
 				title: t("common.unknownError"),
