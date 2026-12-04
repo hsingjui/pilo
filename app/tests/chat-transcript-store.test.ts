@@ -203,7 +203,8 @@ function fakeClient() {
 			Promise.resolve({ type: "session.patch", patches: [] }),
 	};
 	const client: ChatTranscriptClient = {
-		syncSession: (...args) => answers.sync(...args),
+		syncSession: (sessionKey, since, waitMs) =>
+			answers.sync(sessionKey, since, waitMs),
 		chatState() {
 			answers.reads += 1;
 			return Promise.resolve(answers.runtime);
