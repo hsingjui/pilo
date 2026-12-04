@@ -83,7 +83,7 @@ export class ChatRunConfigStore {
 	private requests = 0;
 	private statsRequests = 0;
 	private config: RunConfig | null = null;
-	private syncing = false;
+	private syncing: { through: number } | null = null;
 	private revision = 0;
 	private streamVersion = 0;
 	private patchVersion = 0;
@@ -189,7 +189,12 @@ export class ChatRunConfigStore {
 			this.receivePatch(message.version, message.state.run_config);
 		} else if (message.version > this.streamVersion) {
 			if (message.truncated || message.version > this.streamVersion + 1) {
-				void this.resyncSession(key, open);
+				void this.resyncSession(
+					key,
+					open,
+					this.streamVersion,
+					message.truncated ? message.version : message.version - 1,
+				);
 			}
 			this.streamVersion = message.version;
 			// A full RunConfig body supersedes missing patches, even if recovery fails.
@@ -199,18 +204,31 @@ export class ChatRunConfigStore {
 		}
 	}
 
-	private async resyncSession(key: string, open: number) {
-		if (!this.client.syncSession || this.syncing) return;
-		this.syncing = true;
+	private async resyncSession(
+		key: string,
+		open: number,
+		since = this.streamVersion,
+		through = since,
+	) {
+		if (!this.client.syncSession) return;
+		if (this.syncing) {
+			this.syncing.through = Math.max(this.syncing.through, through);
+			return;
+		}
+		const sync = { through: since };
+		this.syncing = sync;
+		let covered = since;
 		try {
-			const reply = await this.client.syncSession(key, this.streamVersion);
+			const reply = await this.client.syncSession(key, since);
 			if (open !== this.opens) return;
 			if (reply.type === "session.snapshot") {
 				const { version, state } = reply.snapshot;
+				covered = version;
 				this.streamVersion = Math.max(this.streamVersion, version);
 				this.receivePatch(version, state.run_config);
 			} else {
 				for (const patch of reply.patches) {
+					covered = Math.max(covered, patch.version);
 					this.streamVersion = Math.max(this.streamVersion, patch.version);
 					if (patch.kind === "run_config" && !patch.truncated) {
 						this.receivePatch(patch.version, patch.body);
@@ -220,7 +238,12 @@ export class ChatRunConfigStore {
 		} catch {
 			// A failed catch-up does not interrupt the live subscription.
 		} finally {
-			if (open === this.opens) this.syncing = false;
+			if (open === this.opens) {
+				this.syncing = null;
+				if (sync.through > Math.max(since, covered)) {
+					void this.resyncSession(key, open, covered);
+				}
+			}
 		}
 	}
 
@@ -301,7 +324,7 @@ export class ChatRunConfigStore {
 		this.disconnect = undefined;
 		this.unsubscribeSession?.();
 		this.unsubscribeSession = undefined;
-		this.syncing = false;
+		this.syncing = null;
 		this.config = null;
 		this.streamVersion = 0;
 		this.patchVersion = 0;
