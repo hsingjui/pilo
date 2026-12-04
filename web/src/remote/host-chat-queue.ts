@@ -9,13 +9,31 @@ import type {
 	SessionPatch,
 } from "@shared/api/host-methods";
 import type { SessionStreamMessage } from "@shared/api/host-transport";
+import { userErrorMessage } from "@shared/app-error";
 import { retainChatFiles } from "@shared/chat/chat-file-lifecycle";
 import {
 	createChatSubmission,
 	type ChatImageAttachment,
 	type ChatSubmission,
 } from "@shared/chat/chat-submission";
+import { t as sharedTranslate } from "@shared/i18n/translate";
 import { randomId } from "@shared/random-id";
+
+export function formatPendingQueueHeader(
+	count: number,
+	translate: typeof sharedTranslate = sharedTranslate,
+): string {
+	return translate("chat.pendingMessageCount", { count });
+}
+
+export function formatPendingQueueError(
+	error: string | null | undefined,
+	translate: typeof sharedTranslate = sharedTranslate,
+): string {
+	const trimmed = error?.trim();
+	if (!trimmed) return translate("common.unknownError");
+	return userErrorMessage(trimmed);
+}
 
 export type HostQueueClient = Pick<
 	HostClient,

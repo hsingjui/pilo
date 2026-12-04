@@ -4,6 +4,10 @@ import { useState } from "react";
 import type { ChatQueueEntry } from "@shared/api/host-methods";
 
 import { t } from "../../../app/shell/i18n";
+import {
+	formatPendingQueueError,
+	formatPendingQueueHeader,
+} from "../remote/host-chat-queue";
 
 export interface PendingQueuePanelProps {
 	entries: readonly ChatQueueEntry[];
@@ -27,7 +31,7 @@ function statusBadge(entry: ChatQueueEntry): {
 			};
 		case "failed":
 			return {
-				label: entry.state.error || t("common.unknownError"),
+				label: formatPendingQueueError(entry.state.error, t),
 				tone: "bg-destructive/15 text-destructive border-destructive/30",
 				isWarning: true,
 			};
@@ -78,9 +82,7 @@ export function PendingQueuePanel({
 				<div className="flex items-center justify-between text-[11px] text-muted-foreground">
 					<span className="inline-flex items-center gap-1.5 font-medium">
 						<Clock className="h-3.5 w-3.5" />
-						<span>
-							{entries.length} {t("common.messages")}
-						</span>
+						<span>{formatPendingQueueHeader(entries.length, t)}</span>
 					</span>
 					<button
 						type="button"
