@@ -61,13 +61,6 @@ pub struct LiveUserImage {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuntimeEvent {
-    /// A per-session patch for desktop readers; Remote WebUI subscribes per session instead.
-    #[serde(rename = "session.patch")]
-    SessionPatch {
-        version: u64,
-        kind: super::PatchKind,
-        body: Value,
-    },
     PreferencesChanged {
         settings: super::super::preferences::PreferencesSnapshot,
     },
@@ -297,8 +290,7 @@ impl RuntimeEvent {
             | RuntimeEvent::ExtensionUiRequest { generation, .. }
             | RuntimeEvent::RuntimeLog { generation, .. }
             | RuntimeEvent::RuntimeError { generation, .. } => Some(*generation),
-            RuntimeEvent::SessionPatch { .. }
-            | RuntimeEvent::PreferencesChanged { .. }
+            RuntimeEvent::PreferencesChanged { .. }
             | RuntimeEvent::ConfigurationChanged
             | RuntimeEvent::ThemeSettingsChanged { .. }
             | RuntimeEvent::SessionTurnCompleted { .. }

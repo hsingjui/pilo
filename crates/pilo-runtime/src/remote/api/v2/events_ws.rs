@@ -20,7 +20,7 @@ use tokio::{
 
 use crate::{
     TERMINAL_QUEUE_MAX_BYTES, TerminalEvent,
-    events::{RuntimeEventBus, SessionChannel, SessionPatch, SyncResult},
+    events::{RuntimeEventBus, SessionChannel, SessionChannels, SessionPatch, SyncResult},
     host_api::{ErrorCode, HostApiError},
     storage,
     terminal::{TerminalAccessError, TerminalManager, TerminalOwner},
@@ -111,12 +111,17 @@ struct SessionSubscriptions(HashMap<String, AbortHandle>);
 impl SessionSubscriptions {
     fn subscribe(
         &mut self,
-        channel: Arc<SessionChannel>,
+        channels: SessionChannels,
         session_key: &str,
         since: u64,
         sender: mpsc::Sender<Value>,
     ) {
-        let task = tokio::spawn(forward_session(channel, since, sender));
+        let subscribed = Subscribed {
+            channel: channels.channel(session_key),
+            channels,
+            session_key: session_key.to_owned(),
+        };
+        let task = tokio::spawn(forward_session(subscribed, since, sender));
         if let Some(previous) = self.0.insert(session_key.to_owned(), task.abort_handle()) {
             previous.abort();
         }
@@ -137,6 +142,19 @@ impl Drop for SessionSubscriptions {
     }
 }
 
+/// A subscriber's hold on a channel; an idle channel is dropped when the last one ends.
+struct Subscribed {
+    channels: SessionChannels,
+    session_key: String,
+    channel: Arc<SessionChannel>,
+}
+
+impl Drop for Subscribed {
+    fn drop(&mut self) {
+        self.channels.release(&self.session_key, &self.channel);
+    }
+}
+
 fn patch_message(patch: &SessionPatch) -> Value {
     let mut message = json!(patch);
     message["type"] = json!("session.patch");
@@ -145,7 +163,8 @@ fn patch_message(patch: &SessionPatch) -> Value {
 
 /// Sends the session's catch-up result, then its live patches in version
 /// order; a reader that falls behind the live channel resyncs from the ring.
-async fn forward_session(channel: Arc<SessionChannel>, since: u64, sender: mpsc::Sender<Value>) {
+async fn forward_session(subscribed: Subscribed, since: u64, sender: mpsc::Sender<Value>) {
+    let channel = &subscribed.channel;
     let (initial, mut live) = channel.subscribe(since);
     let mut applied = since;
     let mut pending = Some(initial);
@@ -365,7 +384,7 @@ async fn event_socket_v2(
                                 if let Some(session_key) = message.get("sessionKey").and_then(Value::as_str) {
                                     let since = message.get("since").and_then(Value::as_u64).unwrap_or(0);
                                     session_subscriptions.subscribe(
-                                        events.sessions().channel(session_key),
+                                        events.sessions().clone(),
                                         session_key,
                                         since,
                                         session_sender.clone(),
@@ -507,7 +526,7 @@ async fn send_resync_with_queues(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::{PatchKind, SessionChannels};
+    use crate::events::PatchKind;
 
     async fn next(messages: &mut mpsc::Receiver<Value>) -> Value {
         tokio::time::timeout(Duration::from_secs(1), messages.recv())
@@ -518,12 +537,13 @@ mod tests {
 
     #[tokio::test]
     async fn subscriber_gets_missed_then_live_patches_in_order() {
-        let channel = SessionChannels::default().channel("s");
+        let channels = SessionChannels::default();
+        let channel = channels.channel("s");
         channel.publish(PatchKind::Queue, json!({"entries": [1]}));
         channel.publish(PatchKind::Queue, json!({"entries": [1, 2]}));
         let (sender, mut messages) = mpsc::channel(8);
         let mut subscriptions = SessionSubscriptions::default();
-        subscriptions.subscribe(Arc::clone(&channel), "s", 1, sender);
+        subscriptions.subscribe(channels.clone(), "s", 1, sender);
 
         let missed = next(&mut messages).await;
         assert_eq!(missed["type"], "session.patch");
@@ -547,11 +567,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_lagging_subscriber_resyncs_from_a_snapshot() {
-        let channel = SessionChannels::default().channel("s");
+        let channels = SessionChannels::default();
+        let channel = channels.channel("s");
         let (sender, mut messages) = mpsc::channel(1);
         let _subscriptions = {
             let mut subscriptions = SessionSubscriptions::default();
-            subscriptions.subscribe(Arc::clone(&channel), "s", 0, sender);
+            subscriptions.subscribe(channels.clone(), "s", 0, sender);
             subscriptions
         };
         tokio::task::yield_now().await;
@@ -570,5 +591,25 @@ mod tests {
             &last["body"]
         };
         assert_eq!(latest, &json!({"entries": [total]}));
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unsubscribing_drops_a_channel_nothing_was_published_on() {
+        let channels = SessionChannels::default();
+        let (sender, _messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        subscriptions.subscribe(channels.clone(), "any-key", 0, sender);
+        tokio::task::yield_now().await;
+        assert!(channels.get("any-key").is_some());
+        subscriptions.unsubscribe("any-key");
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(channels.get("any-key").is_none());
     }
 }

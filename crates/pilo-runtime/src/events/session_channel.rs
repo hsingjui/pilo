@@ -193,8 +193,22 @@ impl SessionChannels {
         self.lock().get(session_key).cloned()
     }
 
-    pub fn remove(&self, session_key: &str) {
-        self.lock().remove(session_key);
+    /// Drops every channel whose key `drop` matches.
+    pub fn remove_matching(&self, mut drop: impl FnMut(&str) -> bool) {
+        self.lock().retain(|key, _| !drop(key));
+    }
+
+    /// Drops `channel` once its last reader leaves, if nothing was ever published on it.
+    pub fn release(&self, session_key: &str, channel: &Arc<SessionChannel>) {
+        let mut map = self.lock();
+        // The map and the caller hold the only references to an idle channel.
+        if map
+            .get(session_key)
+            .is_some_and(|held| Arc::ptr_eq(held, channel) && Arc::strong_count(channel) == 2)
+            && channel.version() == 0
+        {
+            map.remove(session_key);
+        }
     }
 }
 

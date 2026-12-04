@@ -452,6 +452,7 @@ pub(crate) async fn send(
     project: &str,
     id: &str,
     message: String,
+    client_request_id: Option<String>,
 ) -> Result<Value, HostApiError> {
     validate_message(&message)?;
     let target = resolve(runtime, project, id).await?;
@@ -477,9 +478,24 @@ pub(crate) async fn send(
         .await
         .map_err(HostApiError::invalid)?;
     }
-    let disposition = send_prompt(runtime, &target.key, message, target.temporary)
-        .await
-        .map_err(command_error)?;
+    let disposition = match client_request_id {
+        // A retry with the same request id gets the first reply; Pi sees the prompt once.
+        Some(client_request_id) => {
+            let request = crate::chat_queue::request_key(&target.key, &client_request_id)
+                .map_err(HostApiError::invalid)?;
+            let (runtime_task, key, temporary) =
+                (runtime.clone(), target.key.clone(), target.temporary);
+            runtime
+                .chat_sessions
+                .queues()
+                .confirmed(&request, async move {
+                    send_prompt(&runtime_task, &key, message, temporary).await
+                })
+                .await
+        }
+        None => send_prompt(runtime, &target.key, message, target.temporary).await,
+    }
+    .map_err(command_error)?;
     Ok(json!({"sessionKey": target.key, "accepted": true, "disposition": disposition}))
 }
 

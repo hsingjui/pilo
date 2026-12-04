@@ -607,6 +607,7 @@ pub const SESSION_SEND: Method = Method {
         Param { name: "projectId", ty: "String", optional: false },
         Param { name: "sessionId", ty: "String", optional: false },
         Param { name: "message", ty: "String", optional: false },
+        Param { name: "clientRequestId", ty: "Option<String>", optional: true },
     ],
 };
 
@@ -694,15 +695,6 @@ pub const CHAT_INTERRUPT: Method = Method {
     ],
 };
 
-pub const CHAT_PROMPT: Method = Method {
-    name: "chat.prompt",
-    params: &[
-        Param { name: "sessionKey", ty: "String", optional: false },
-        Param { name: "command", ty: "Value", optional: false },
-        Param { name: "clientRequestId", ty: "String", optional: false },
-    ],
-};
-
 pub const CHAT_QUEUE_ENQUEUE: Method = Method {
     name: "chat.queue.enqueue",
     params: &[
@@ -757,6 +749,7 @@ pub const SESSION_SYNC: Method = Method {
     params: &[
         Param { name: "sessionKey", ty: "String", optional: false },
         Param { name: "since", ty: "u64", optional: false },
+        Param { name: "waitMs", ty: "Option<u64>", optional: true },
     ],
 };
 
@@ -780,6 +773,7 @@ pub const CHAT_RPC: Method = Method {
     params: &[
         Param { name: "sessionKey", ty: "String", optional: false },
         Param { name: "command", ty: "Value", optional: false },
+        Param { name: "clientRequestId", ty: "Option<String>", optional: true },
     ],
 };
 

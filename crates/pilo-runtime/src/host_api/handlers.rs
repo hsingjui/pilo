@@ -388,8 +388,8 @@ register! {
         };
         json(session_ops::create(rt, project_id, session_id, message, options).await?)
     }
-    "session.send": Admin Json |rt, _who| (project_id: String, session_id: String, message: String) {
-        json(session_ops::send(rt, &project_id, &session_id, message).await?)
+    "session.send": Admin Json |rt, _who| (project_id: String, session_id: String, message: String, client_request_id: Option<String>) {
+        json(session_ops::send(rt, &project_id, &session_id, message, client_request_id).await?)
     }
     "session.abort": Admin Json |rt, _who| (project_id: String, session_id: String) {
         json(session_ops::abort(rt, &project_id, &session_id).await?)
@@ -436,10 +436,6 @@ register! {
         };
         json(result.map_err(HostApiError::invalid)?)
     }
-    "chat.prompt": Chat Json |rt, who| (session_key: String, command: Value, client_request_id: String) {
-        validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
-        json(chat_queue::prompt(rt, session_key, command, client_request_id).await.map_err(HostApiError::invalid)?)
-    }
     "chat.queue.enqueue": Chat Json |rt, who| (session_key: String, kind: String, submission: Value, client_request_id: String) {
         let command = chat_queue::queued_command(&kind, &submission).map_err(HostApiError::invalid)?;
         validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
@@ -462,8 +458,8 @@ register! {
     "chat.queue.get": Chat Json |rt, _who| (session_key: String) {
         json(chat_queue::get(rt, &session_key))
     }
-    "session.sync": Chat Json |rt, _who| (session_key: String, since: u64) {
-        json(chat_queue::sync(rt, &session_key, since))
+    "session.sync": Chat Json |rt, _who| (session_key: String, since: u64, wait_ms: Option<u64>) {
+        json(chat_queue::sync(rt, &session_key, since, wait_ms).await)
     }
     "chat.state": Chat Json |rt, _who| (session_key: String) {
         json(runtime_api::chat_session_state(rt, session_key).await.map_err(HostApiError::internal)?)
@@ -471,9 +467,16 @@ register! {
     "chat.transcript": Chat Json |rt, _who| (session_key: String, window: Option<TranscriptWindow>) {
         json(rt.chat_transcript_snapshot(&session_key, window.unwrap_or_default()).await.map_err(HostApiError::invalid)?)
     }
-    "chat.rpc": Chat Json |rt, who| (session_key: String, command: Value) {
+    "chat.rpc": Chat Json |rt, who| (session_key: String, command: Value, client_request_id: Option<String>) {
         validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
-        json(runtime_api::chat_session_send_rpc(rt, session_key, command).await.map_err(HostApiError::invalid)?)
+        match client_request_id {
+            // A prompt with a request id waits for Pi's reply and reaches Pi at most once.
+            Some(client_request_id) if command["type"] == "prompt" => {
+                let response = chat_queue::prompt(rt, session_key, command, client_request_id).await.map_err(HostApiError::invalid)?;
+                json(serde_json::json!({ "response": response }))
+            }
+            _ => json(runtime_api::chat_session_send_rpc(rt, session_key, command).await.map_err(HostApiError::invalid)?),
+        }
     }
     "files.search": Chat Json |rt, _who| (project_id: String, query: String) {
         let project = ready_project(rt, &project_id).await?;

@@ -11,8 +11,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::PiCommandError;
 use crate::{
-    events::{PatchKind, RuntimeEvent, RuntimeEventBus, RuntimeEventEnvelope},
+    events::{PatchKind, RuntimeEventBus},
     storage::{self, Database, QueueEntryRow},
 };
 
@@ -190,8 +191,13 @@ impl SessionQueue {
         Some(self.entries.remove(index))
     }
 
+    /// Removes this Host's entries; another Pi client's entries stay with Pi.
     pub(crate) fn clear(&mut self) -> Vec<QueueEntry> {
-        std::mem::take(&mut self.entries)
+        let (owned, foreign) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|entry| !entry.owner.is_empty());
+        self.entries = foreign;
+        owned
     }
 
     /// Entries Pi currently holds or is about to receive.
@@ -213,12 +219,16 @@ impl SessionQueue {
         changed
     }
 
-    /// Holds Pi's reports and returns the commands that replay every entry Pi had.
-    pub(crate) fn begin_rebuild(&mut self) -> Vec<(String, Value)> {
+    /// Holds Pi's queue reports until `finish_rebuild`.
+    pub(crate) fn begin_rebuild(&mut self) {
         self.rebuilding = Some(None);
+    }
+
+    /// The commands that resend this Host's entries after its owned queue was cleared.
+    pub(crate) fn replay(&mut self) -> Vec<(String, Value)> {
         self.entries
             .iter_mut()
-            .filter(|entry| entry.in_pi())
+            .filter(|entry| entry.in_pi() && !entry.owner.is_empty())
             .map(|entry| {
                 entry.state = QueueEntryState::SentToPi;
                 (entry.id.clone(), entry.command())
@@ -338,13 +348,14 @@ impl SessionQueue {
 pub(crate) struct ChatQueues {
     sessions: StdMutex<HashMap<String, SessionQueue>>,
     gates: StdMutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
-    revisions: Arc<StdMutex<HashMap<String, u64>>>,
+    /// Per session: the write epoch and the last queue version stored in it.
+    revisions: Arc<StdMutex<HashMap<String, (u64, u64)>>>,
     store: OnceLock<(Database, RuntimeEventBus)>,
     prompts: StdMutex<VecDeque<(String, Arc<PromptOutcome>)>>,
 }
 
 /// The confirmed result of one client prompt request.
-pub(crate) type PromptOutcome = tokio::sync::OnceCell<Result<Value, String>>;
+pub(crate) type PromptOutcome = tokio::sync::OnceCell<Result<Value, PiCommandError>>;
 
 /// Recent prompt requests remembered for idempotent retries.
 const RECENT_PROMPTS: usize = 256;
@@ -418,12 +429,11 @@ impl ChatQueues {
         }
     }
 
-    /// Runs `send` once per request key. A retry while it runs, or after it
-    /// succeeded, gets the same result; a failed send may be retried.
-    pub(crate) async fn confirmed<F, Fut>(&self, key: &str, send: F) -> Result<Value, String>
+    /// Runs `send` once per request key. A retry while it runs, or after Pi
+    /// took it, gets the same result; only a send Pi refused may be retried.
+    pub(crate) async fn confirmed<F>(&self, key: &str, send: F) -> Result<Value, PiCommandError>
     where
-        F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = Result<Value, String>>,
+        F: std::future::Future<Output = Result<Value, PiCommandError>> + Send + 'static,
     {
         let outcome = {
             let mut prompts = self
@@ -433,8 +443,12 @@ impl ChatQueues {
             match prompts.iter().find(|(request, _)| request == key) {
                 Some((_, outcome)) => Arc::clone(outcome),
                 None => {
-                    if prompts.len() >= RECENT_PROMPTS {
-                        prompts.pop_front();
+                    if prompts.len() >= RECENT_PROMPTS
+                        && let Some(oldest) = prompts
+                            .iter()
+                            .position(|(_, outcome)| outcome.initialized())
+                    {
+                        prompts.remove(oldest);
                     }
                     let outcome = Arc::new(PromptOutcome::new());
                     prompts.push_back((key.to_owned(), Arc::clone(&outcome)));
@@ -442,8 +456,12 @@ impl ChatQueues {
                 }
             }
         };
-        let result = outcome.get_or_init(send).await.clone();
-        if result.is_err() {
+        let cell = Arc::clone(&outcome);
+        // The send runs in its own task, so a cancelled request cannot stop it halfway.
+        let result = tokio::spawn(async move { cell.get_or_init(|| send).await.clone() })
+            .await
+            .unwrap_or_else(|error| Err(PiCommandError::OutcomeUnknown(error.to_string())));
+        if matches!(result, Err(PiCommandError::NotAccepted(_))) {
             self.prompts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -452,9 +470,39 @@ impl ChatQueues {
         result
     }
 
+    /// The session's entries and the version they were published at, read together.
+    pub(crate) fn snapshot(&self, session_key: &str) -> (Vec<QueueEntry>, u64) {
+        let sessions = self.lock();
+        let entries = sessions
+            .get(session_key)
+            .map(|queue| queue.entries().to_vec())
+            .unwrap_or_default();
+        (entries, self.version(session_key))
+    }
+
+    /// Drops a deleted session file's queues and channels; queued writes for them are skipped.
+    pub(crate) fn forget_path(&self, project_id: &str, path: &str) {
+        let deleted = |key: &str| {
+            serde_json::from_str::<[String; 2]>(key)
+                .is_ok_and(|[project, session]| project == project_id && session == path)
+        };
+        let mut sessions = self.lock();
+        sessions.retain(|key, _| !deleted(key));
+        self.revisions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|key, _| !deleted(key));
+        if let Some((_, events)) = self.store.get() {
+            events.sessions().remove_matching(deleted);
+        }
+    }
+
     pub(crate) fn version(&self, session_key: &str) -> u64 {
         self.store.get().map_or(0, |(_, events)| {
-            events.sessions().channel(session_key).version()
+            events
+                .sessions()
+                .get(session_key)
+                .map_or(0, |channel| channel.version())
         })
     }
 
@@ -480,29 +528,32 @@ impl ChatQueues {
             .unwrap_or_default();
         let body = json!({ "entries": entries });
         let rows: Vec<_> = entries.iter().map(entry_row).collect();
-        let patch = events
+        let version = events
             .sessions()
             .channel(session_key)
-            .publish(PatchKind::Queue, body);
-        if let Some(project_id) = project_of(session_key) {
-            events.send(RuntimeEventEnvelope::session(
-                session_key.to_owned(),
-                project_id,
-                RuntimeEvent::SessionPatch {
-                    version: patch.version,
-                    kind: patch.kind,
-                    body: patch.body.clone(),
-                },
-            ));
-        }
+            .publish(PatchKind::Queue, body)
+            .version;
+        let epoch = self.epoch(session_key);
         drop(sessions);
-        self.persist(database, session_key, patch.version, rows);
+        self.persist(database, session_key, epoch, version, rows);
+    }
+
+    /// The write epoch of the session's stored queue; forgetting a session starts a new one.
+    fn epoch(&self, session_key: &str) -> u64 {
+        static EPOCHS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.revisions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(session_key.to_owned())
+            .or_insert_with(|| (EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 0))
+            .0
     }
 
     fn persist(
         &self,
         database: &Database,
         session_key: &str,
+        epoch: u64,
         version: u64,
         rows: Vec<QueueEntryRow>,
     ) {
@@ -522,9 +573,12 @@ impl ChatQueues {
                     let mut revisions = revisions
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let written = revisions.entry(key.clone()).or_default();
-                    // Writes may finish out of order; never replace a newer queue.
-                    if *written >= version {
+                    // Writes may finish out of order or after the session was deleted;
+                    // never replace a newer queue or bring a deleted one back.
+                    let Some((current, written)) = revisions.get_mut(&key) else {
+                        return Ok(());
+                    };
+                    if *current != epoch || *written >= version {
                         return Ok(());
                     }
                     let tx = db.transaction().map_err(|error| error.to_string())?;
@@ -687,41 +741,138 @@ mod tests {
         assert_eq!(queue.entries()[0].state, QueueEntryState::Pending);
     }
 
+    fn counted(
+        sends: &Arc<std::sync::atomic::AtomicUsize>,
+        result: Result<Value, PiCommandError>,
+    ) -> impl std::future::Future<Output = Result<Value, PiCommandError>> + Send + 'static {
+        let sends = Arc::clone(sends);
+        async move {
+            sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            result
+        }
+    }
+
+    fn count(sends: &Arc<std::sync::atomic::AtomicUsize>) -> usize {
+        sends.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     #[tokio::test]
     async fn retried_prompt_after_a_lost_reply_is_not_sent_twice() {
         let queues = ChatQueues::default();
-        let sends = std::sync::atomic::AtomicUsize::new(0);
-        let send = || async {
-            sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(json!({"disposition": "started"}))
-        };
-        let first = queues.confirmed("r", send).await;
+        let sends = Arc::default();
+        let first = queues
+            .confirmed("r", counted(&sends, Ok(json!({"disposition": "started"}))))
+            .await;
         // The client never saw `first` and retries with the same request id.
-        let retry = queues.confirmed("r", send).await;
-        assert_eq!(first, retry);
-        assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let failed = queues
-            .confirmed("other", || async { Err("Pi stopped".to_owned()) })
+        let retry = queues
+            .confirmed("r", counted(&sends, Ok(json!(null))))
             .await;
-        assert!(failed.is_err());
+        assert_eq!(first.unwrap(), retry.unwrap());
+        assert_eq!(count(&sends), 1);
+    }
+
+    #[tokio::test]
+    async fn only_a_refused_prompt_is_sent_again() {
+        let queues = ChatQueues::default();
+        let sends = Arc::default();
+        let timed_out = PiCommandError::OutcomeUnknown("no reply".into());
+        assert!(
+            queues
+                .confirmed("lost", counted(&sends, Err(timed_out)))
+                .await
+                .is_err()
+        );
+        // Pi may have taken a prompt whose reply timed out; never send it twice.
+        let retry = queues
+            .confirmed("lost", counted(&sends, Ok(json!(1))))
+            .await;
+        assert!(matches!(retry, Err(PiCommandError::OutcomeUnknown(_))));
+        let refused = PiCommandError::NotAccepted("not running".into());
+        assert!(
+            queues
+                .confirmed("refused", counted(&sends, Err(refused)))
+                .await
+                .is_err()
+        );
         let resent = queues
-            .confirmed("other", || async { Ok(json!({"disposition": "started"})) })
+            .confirmed("refused", counted(&sends, Ok(json!(2))))
             .await;
-        assert!(resent.is_ok(), "a failed send must stay retryable");
+        assert_eq!(resent.unwrap(), json!(2));
+        assert_eq!(count(&sends), 3);
     }
 
     #[tokio::test]
     async fn concurrent_retries_share_one_send() {
         let queues = ChatQueues::default();
-        let sends = std::sync::atomic::AtomicUsize::new(0);
-        let send = || async {
-            sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            tokio::task::yield_now().await;
-            Ok(json!(1))
+        let sends = Arc::default();
+        let (a, b) = tokio::join!(
+            queues.confirmed("r", counted(&sends, Ok(json!(1)))),
+            queues.confirmed("r", counted(&sends, Ok(json!(2))))
+        );
+        assert_eq!(a.unwrap(), b.unwrap());
+        assert_eq!(count(&sends), 1);
+    }
+
+    #[tokio::test]
+    async fn prompt_is_not_resent_after_the_request_is_cancelled() {
+        let queues = ChatQueues::default();
+        let sends: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+        let (sent, sent_rx) = tokio::sync::oneshot::channel();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let counter = Arc::clone(&sends);
+        let mut request = Box::pin(queues.confirmed("request", async move {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = sent.send(());
+            let _ = released.await;
+            Ok(json!({"accepted": true}))
+        }));
+        tokio::select! {
+            _ = &mut request => panic!("first request should wait for Pi"),
+            result = sent_rx => result.unwrap(),
+        }
+        // The HTTP client disconnects while Pi still has the prompt.
+        drop(request);
+        let _ = release.send(());
+        let retry = queues
+            .confirmed("request", counted(&sends, Ok(json!(null))))
+            .await;
+        assert_eq!(retry.unwrap(), json!({"accepted": true}));
+        assert_eq!(count(&sends), 1);
+    }
+
+    #[tokio::test]
+    async fn queue_patches_leave_the_legacy_event_stream_untouched() {
+        let events = RuntimeEventBus::default();
+        let mut receiver = events.subscribe_web();
+        let queues = ChatQueues::default();
+        queues
+            .store
+            .set((Database::open_in_memory().unwrap(), events.clone()))
+            .ok();
+        let global = |generation| {
+            crate::events::RuntimeEventEnvelope::session(
+                "chat".to_owned(),
+                "project".to_owned(),
+                crate::events::RuntimeEvent::ProcessState {
+                    generation,
+                    state: crate::events::PiProcessState::Running,
+                },
+            )
         };
-        let (a, b) = tokio::join!(queues.confirmed("r", send), queues.confirmed("r", send));
-        assert_eq!(a, b);
-        assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+        events.send(global(1));
+        queues.observe_pi("chat", &[], &["queued".to_owned()]);
+        events.send(global(2));
+        events.send(global(3));
+        let observed: Vec<_> = (0..3)
+            .map(|_| {
+                receiver
+                    .try_recv()
+                    .map(|event| event.event.event.generation())
+            })
+            .collect();
+        assert_eq!(observed, vec![Ok(Some(1)), Ok(Some(2)), Ok(Some(3))]);
+        assert_eq!(queues.version("chat"), 1);
     }
 
     #[test]
@@ -735,7 +886,8 @@ mod tests {
         }
         // A second client removes `a` while the first edit is replaying.
         queue.remove("a");
-        let replay = queue.begin_rebuild();
+        queue.begin_rebuild();
+        let replay = queue.replay();
         assert_eq!(replay.len(), 1);
         // Clearing reports an empty queue; it must not drop the replayed entry.
         assert!(!queue.observe_pi(&[], &[]));
@@ -792,6 +944,48 @@ mod tests {
             assert_eq!(queue.entries()[0].state, QueueEntryState::Pending);
         });
         assert_eq!(queues.version(key), 1);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_drops_its_queue_and_pending_writes() {
+        let database = Database::open_in_memory().unwrap();
+        database
+            .write(|db| {
+                db.execute_batch(
+                    "INSERT INTO connections(id,name,kind_json,updated_at_ms)
+                       VALUES('local','Local','{\"type\":\"local\"}',0);
+                     INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+                       VALUES('p','local','P','/p','{}',0,0);",
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await
+            .unwrap();
+        let events = RuntimeEventBus::for_host();
+        let queues = Arc::new(ChatQueues::default());
+        let (restoring, db, bus) = (Arc::clone(&queues), database.clone(), events.clone());
+        tokio::task::spawn_blocking(move || restoring.initialize(db, bus))
+            .await
+            .unwrap();
+        let key = r#"["p","/s.jsonl"]"#;
+        queues.update(key, |queue| {
+            queue.push(
+                entry("a", QueueKind::FollowUp, "a", QueueEntryState::SentToPi),
+                "r".into(),
+            );
+            (true, ())
+        });
+        // The write queued above runs after the session is deleted.
+        queues.forget_path("p", "/s.jsonl");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let rows = database.read(storage::list_session_queues).await.unwrap();
+        assert!(
+            rows.is_empty(),
+            "a deleted session's queue was written back"
+        );
+        assert!(queues.read(key, |queue| queue.entries().is_empty()));
+        assert!(events.sessions().get(key).is_none());
+        assert_eq!(queues.version(key), 0);
     }
 
     #[test]

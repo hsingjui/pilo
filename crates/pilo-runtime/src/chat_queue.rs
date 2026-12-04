@@ -4,7 +4,10 @@
 //! the result as `Queue` session patches. A request carries a client request
 //! id so a client that lost the response can retry without sending twice.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 
@@ -23,7 +26,9 @@ pub(crate) const HOST_QUEUE_OWNER: &str = "pilo-host";
 
 const MAX_REQUEST_ID_BYTES: usize = 128;
 
-fn validate_request_id(client_request_id: &str) -> Result<(), String> {
+const FOREIGN_ENTRY: &str = "queue entry belongs to another Pi client";
+
+pub(crate) fn validate_request_id(client_request_id: &str) -> Result<(), String> {
     if client_request_id.is_empty() || client_request_id.len() > MAX_REQUEST_ID_BYTES {
         return Err("clientRequestId must be 1 to 128 bytes".to_owned());
     }
@@ -132,6 +137,9 @@ pub(crate) async fn update(
     let current = queues
         .read(&session_key, |queue| queue.entry(&entry_id).cloned())
         .ok_or_else(|| "queue entry not found".to_owned())?;
+    if current.owner.is_empty() {
+        return Err(FOREIGN_ENTRY.to_owned());
+    }
     let edited = new_entry(current.kind, submission, current.owner.clone())?.submission;
     if !current.in_pi() {
         queues.update(&session_key, |queue| {
@@ -159,11 +167,13 @@ pub(crate) async fn remove(
     let queues = runtime.chat_sessions.queues();
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    let in_pi = queues
-        .read(&session_key, |queue| {
-            queue.entry(&entry_id).map(QueueEntry::in_pi)
-        })
+    let current = queues
+        .read(&session_key, |queue| queue.entry(&entry_id).cloned())
         .ok_or_else(|| "queue entry not found".to_owned())?;
+    if current.owner.is_empty() {
+        return Err(FOREIGN_ENTRY.to_owned());
+    }
+    let in_pi = current.in_pi();
     if in_pi {
         rebuild(runtime, &session_key, |queue| {
             queue.remove(&entry_id);
@@ -181,7 +191,10 @@ pub(crate) async fn clear(runtime: &Runtime, session_key: String) -> Result<Valu
     let queues = runtime.chat_sessions.queues();
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    if queues.read(&session_key, |queue| queue.in_pi().next().is_some()) {
+    let owned_in_pi = queues.read(&session_key, |queue| {
+        queue.in_pi().any(|entry| !entry.owner.is_empty())
+    });
+    if owned_in_pi {
         rebuild(runtime, &session_key, |queue| {
             queue.clear();
         })
@@ -193,9 +206,8 @@ pub(crate) async fn clear(runtime: &Runtime, session_key: String) -> Result<Valu
 }
 
 pub(crate) fn get(runtime: &Runtime, session_key: &str) -> Value {
-    let queues = runtime.chat_sessions.queues();
-    let entries = queues.read(session_key, |queue| queue.entries().to_vec());
-    json!({ "entries": entries, "version": queues.version(session_key) })
+    let (entries, version) = runtime.chat_sessions.queues().snapshot(session_key);
+    json!({ "entries": entries, "version": version })
 }
 
 /// Stops the turn and clears the Host's entries from Pi, returning their
@@ -236,30 +248,66 @@ pub(crate) async fn prompt(
     command: Value,
     client_request_id: String,
 ) -> Result<Value, String> {
-    validate_request_id(&client_request_id)?;
-    if command["type"] != "prompt" {
-        return Err("chat.prompt only sends prompt commands".to_owned());
-    }
-    let queues = runtime.chat_sessions.queues();
-    let request = serde_json::to_string(&[&session_key, &client_request_id])
-        .map_err(|error| error.to_string())?;
-    let result = queues
-        .confirmed(&request, || async {
-            let _policy = runtime.pi_resource_policy.read().await;
-            session_ops::call(runtime, &session_key, command, false)
-                .await
-                .map_err(PiCommandError::into_message)
+    let request = request_key(&session_key, &client_request_id)?;
+    let runtime_task = runtime.clone();
+    runtime
+        .chat_sessions
+        .queues()
+        .confirmed(&request, async move {
+            let _policy = runtime_task.pi_resource_policy.read().await;
+            session_ops::call(&runtime_task, &session_key, command, false).await
         })
-        .await;
-    result.map(|response| json!({ "response": response }))
+        .await
+        .map_err(PiCommandError::into_message)
 }
 
-pub(crate) fn sync(runtime: &Runtime, session_key: &str, since: u64) -> Value {
-    match runtime.events.sessions().channel(session_key).sync(since) {
-        SyncResult::Patches(patches) => json!({ "type": "session.patch", "patches": patches }),
-        SyncResult::Snapshot(snapshot) => {
+/// The cache key of one client request; every prompt path for a session shares it.
+pub(crate) fn request_key(session_key: &str, client_request_id: &str) -> Result<String, String> {
+    validate_request_id(client_request_id)?;
+    serde_json::to_string(&[session_key, client_request_id]).map_err(|error| error.to_string())
+}
+
+/// The longest `session.sync` waits for a patch.
+const MAX_SYNC_WAIT_MS: u64 = 30_000;
+
+/// Returns the session's patches after `since`, or a snapshot when they are no
+/// longer retained. With `wait_ms`, waits that long for the next patch first.
+pub(crate) async fn sync(
+    runtime: &Runtime,
+    session_key: &str,
+    since: u64,
+    wait_ms: Option<u64>,
+) -> Value {
+    let channels = runtime.events.sessions();
+    let result = match wait_ms.filter(|wait_ms| *wait_ms > 0) {
+        None => channels.get(session_key).map(|channel| channel.sync(since)),
+        Some(wait_ms) => {
+            let channel = channels.channel(session_key);
+            let (initial, mut live) = channel.subscribe(since);
+            let result = match initial {
+                SyncResult::Patches(patches) if patches.is_empty() => {
+                    let wait = Duration::from_millis(wait_ms.min(MAX_SYNC_WAIT_MS));
+                    let _ = tokio::time::timeout(wait, live.recv()).await;
+                    channel.sync(since)
+                }
+                initial => initial,
+            };
+            drop(live);
+            channels.release(session_key, &channel);
+            Some(result)
+        }
+    };
+    match result {
+        Some(SyncResult::Patches(patches)) => {
+            json!({ "type": "session.patch", "patches": patches })
+        }
+        Some(SyncResult::Snapshot(snapshot)) => {
             json!({ "type": "session.snapshot", "snapshot": snapshot })
         }
+        None => json!({
+            "type": "session.snapshot",
+            "snapshot": { "sessionKey": session_key, "version": 0, "state": {} },
+        }),
     }
 }
 
@@ -294,37 +342,102 @@ async fn dispatch(runtime: &Runtime, session_key: &str, entry_id: &str, mut comm
     });
 }
 
-/// Applies `change`, then clears Pi's queue and replays what remains in order.
+/// Clears this Host's entries from Pi, applies `change`, then replays the
+/// Host's remaining entries in order. Another client's entries stay with Pi.
+/// When the clear fails the queue is left unchanged.
 async fn rebuild(
     runtime: &Runtime,
     session_key: &str,
     change: impl FnOnce(&mut crate::chat_sessions::queue::SessionQueue),
 ) -> Result<(), String> {
     let queues = runtime.chat_sessions.queues();
-    let replay = queues.update(session_key, |queue| {
-        change(queue);
-        (true, queue.begin_rebuild())
+    // Pi reports its queue while it is cleared and refilled; hold those reports.
+    queues.update(session_key, |queue| {
+        queue.begin_rebuild();
+        (false, ())
     });
     let cleared = {
         let _policy = runtime.pi_resource_policy.read().await;
         session_ops::call(
             runtime,
             session_key,
-            json!({ "type": "clear_queue" }),
+            json!({ "type": "clear_queue", "piloQueueOwner": HOST_QUEUE_OWNER }),
             false,
         )
         .await
     };
     if let Err(error) = cleared {
-        queues.update(session_key, |queue| {
-            queue.finish_rebuild();
-            (queue.pi_stopped(), ())
-        });
+        queues.update(session_key, |queue| (queue.finish_rebuild(), ()));
         return Err(error.into_message());
     }
+    let replay = queues.update(session_key, |queue| {
+        change(queue);
+        (true, queue.replay())
+    });
     for (entry_id, command) in replay {
         dispatch(runtime, session_key, &entry_id, command).await;
     }
     queues.update(session_key, |queue| (queue.finish_rebuild(), ()));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_clear_keeps_existing_submission() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = "session-without-pi".to_owned();
+        let queues = runtime.chat_sessions.queues();
+        let mut original = new_entry(
+            QueueKind::FollowUp,
+            json!({"text": "original"}),
+            "device".into(),
+        )
+        .unwrap();
+        original.state = QueueEntryState::ObservedByPi;
+        let id = original.id.clone();
+        queues.update(&key, |queue| {
+            queue.push(original, "request".into());
+            (true, ())
+        });
+        for result in [
+            remove(&runtime, key.clone(), id.clone()).await,
+            update(&runtime, key.clone(), id.clone(), json!({"text": "edited"})).await,
+            clear(&runtime, key.clone()).await,
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains("is not running"), "{error}");
+        }
+        let kept = queues
+            .read(&key, |queue| queue.entry(&id).cloned())
+            .unwrap();
+        assert_eq!(kept.submission, json!({"text": "original"}));
+    }
+
+    #[tokio::test]
+    async fn another_clients_entries_cannot_be_edited() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = "s".to_owned();
+        let queues = runtime.chat_sessions.queues();
+        queues.observe_pi(&key, &[], &["from the CLI".to_owned()]);
+        let id = queues.read(&key, |queue| queue.entries()[0].id.clone());
+        let error = remove(&runtime, key.clone(), id.clone()).await.unwrap_err();
+        assert_eq!(error, FOREIGN_ENTRY);
+        let error = update(&runtime, key.clone(), id, json!({"text": "x"}))
+            .await
+            .unwrap_err();
+        assert_eq!(error, FOREIGN_ENTRY);
+    }
+
+    #[tokio::test]
+    async fn sync_without_a_channel_does_not_create_one() {
+        let runtime = Runtime::in_memory_for_test();
+        let synced = sync(&runtime, "unknown", 0, None).await;
+        assert_eq!(synced["snapshot"]["version"], 0);
+        let waited = sync(&runtime, "unknown", 0, Some(1)).await;
+        assert_eq!(waited["type"], "session.patch");
+        assert!(runtime.events.sessions().get("unknown").is_none());
+    }
 }

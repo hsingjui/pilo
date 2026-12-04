@@ -25,6 +25,7 @@ use super::{
 
 static PROMPT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone, Debug)]
 pub(crate) enum PiCommandError {
     NotAccepted(String),
     OutcomeUnknown(String),

@@ -544,7 +544,13 @@ export type HostApiMethods = {
 		result: unknown;
 	};
 	"session.send": {
-		params: { projectId: string; sessionId: string; message: string };
+		params: {
+			projectId: string;
+			sessionId: string;
+			message: string;
+			/** Retries with the same id get the first reply instead of a second prompt. */
+			clientRequestId?: string;
+		};
 		result: unknown;
 	};
 	"session.abort": {
@@ -615,16 +621,13 @@ export type HostApiMethods = {
 		result: ChatTranscriptSnapshot;
 	};
 	"chat.rpc": {
-		params: { sessionKey: string; command: Record<string, unknown> };
-		result: void;
-	};
-	"chat.prompt": {
 		params: {
 			sessionKey: string;
 			command: Record<string, unknown>;
-			clientRequestId: string;
+			/** On a `prompt`, waits for Pi's reply; retries with the same id are not resent. */
+			clientRequestId?: string;
 		};
-		result: { response: unknown };
+		result: { response: unknown } | null;
 	};
 	"chat.queue.enqueue": {
 		params: {
@@ -660,7 +663,7 @@ export type HostApiMethods = {
 		result: { entries: ChatQueueEntry[]; version: number };
 	};
 	"session.sync": {
-		params: { sessionKey: string; since: number };
+		params: { sessionKey: string; since: number; waitMs?: number };
 		result: SessionSyncResult;
 	};
 	"files.search": {
@@ -787,7 +790,6 @@ export const HOST_API_METHOD_META: Record<
 	"chat.state": { scope: "chat", kind: "json" },
 	"chat.transcript": { scope: "chat", kind: "json" },
 	"chat.rpc": { scope: "chat", kind: "json" },
-	"chat.prompt": { scope: "chat", kind: "json" },
 	"chat.queue.enqueue": { scope: "chat", kind: "json" },
 	"chat.queue.update": { scope: "chat", kind: "json" },
 	"chat.queue.remove": { scope: "chat", kind: "json" },

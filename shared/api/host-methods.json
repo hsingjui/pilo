@@ -1436,6 +1436,11 @@
 					"name": "message",
 					"optional": false,
 					"type": "String"
+				},
+				{
+					"name": "clientRequestId",
+					"optional": true,
+					"type": "Option<String>"
 				}
 			],
 			"scope": "admin",
@@ -1664,31 +1669,6 @@
 			"kind": "json",
 			"maxBinaryInputBytes": null,
 			"maxRequestBytes": 33554432,
-			"name": "chat.prompt",
-			"params": [
-				{
-					"name": "sessionKey",
-					"optional": false,
-					"type": "String"
-				},
-				{
-					"name": "command",
-					"optional": false,
-					"type": "Value"
-				},
-				{
-					"name": "clientRequestId",
-					"optional": false,
-					"type": "String"
-				}
-			],
-			"scope": "chat",
-			"timeoutMs": 45000
-		},
-		{
-			"kind": "json",
-			"maxBinaryInputBytes": null,
-			"maxRequestBytes": 33554432,
 			"name": "chat.queue.enqueue",
 			"params": [
 				{
@@ -1825,6 +1805,11 @@
 					"name": "since",
 					"optional": false,
 					"type": "u64"
+				},
+				{
+					"name": "waitMs",
+					"optional": true,
+					"type": "Option<u64>"
 				}
 			],
 			"scope": "chat",
@@ -1880,6 +1865,11 @@
 					"name": "command",
 					"optional": false,
 					"type": "Value"
+				},
+				{
+					"name": "clientRequestId",
+					"optional": true,
+					"type": "Option<String>"
 				}
 			],
 			"scope": "chat",

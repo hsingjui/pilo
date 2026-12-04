@@ -133,6 +133,8 @@ pub(crate) async fn remove_saved_session(
         .to_owned();
     let id = project.id.clone();
     let path = indexed.session_path.clone();
+    // Forget the queue before its rows go, so no pending write brings them back.
+    runtime.chat_sessions.queues().forget_path(&id, &path);
     runtime
         .db
         .write(move |db| {
