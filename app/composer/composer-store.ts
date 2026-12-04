@@ -63,6 +63,7 @@ import {
 	chatRuntimeHasOpenTurn,
 } from "@shared/chat/chat-session-runtime-model";
 import { ChatSubmitAttempt } from "@shared/chat/chat-submit-attempt";
+import { randomId } from "@shared/random-id";
 import { appLocale, t } from "../shell/i18n";
 import { rememberLocalChatImages } from "../chat/chat-user-image-cache";
 import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
@@ -1468,6 +1469,7 @@ export class ComposerStore {
 			} else {
 				localStatus("sending");
 				const queueOwner = this.queue?.queueOwner;
+				const promptRequestId = randomId();
 				const outcome = await requestPiRpcOutcome<PiPromptResult>(
 					this.client,
 					target.sessionKey,
@@ -1486,6 +1488,7 @@ export class ComposerStore {
 						return true;
 					},
 					() => submit.stopped,
+					promptRequestId,
 				).catch(async (error: unknown) => {
 					await finishPrompt?.();
 					throw error;

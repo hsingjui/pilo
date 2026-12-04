@@ -733,6 +733,7 @@ const zhCN = {
 		messageNavigation: "消息导航",
 		scrollLatest: "滚动到最新消息",
 		pendingMessages: "待处理消息",
+		pendingMessageCount_other: "{{count}} 条待处理消息",
 		retrieveEdit: "取回编辑",
 		removeQueuedMessage: "移出队列",
 		queuedMessageRemoved: "已移出待处理消息",

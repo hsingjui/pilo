@@ -2000,3 +2000,43 @@ test("switching away from a saved session while a local turn is pending preserve
 	).toEqual(["older question", "new prompt"]);
 	expect(store.hasLiveTurn(targetA.sessionKey)).toBe(false);
 });
+
+test("offscreen prompts clear on a matching echo or a later idle bootstrap, without changing the open transcript", async () => {
+	const { store, answers } = fakeClient();
+	answers.runtime = null;
+	answers.history = history("open question");
+	await store.open(target, true);
+	const offscreen = {
+		...target,
+		sessionKey: "offscreen",
+		sessionPath: "/b.jsonl",
+	};
+	const send = () =>
+		store.submitLocal(offscreen.sessionKey, "background", [], offscreen);
+	const echo = (text: string) =>
+		store.acknowledgeBackgroundLocalTurn({
+			...chat,
+			sessionKey: offscreen.sessionKey,
+			sequence: 1,
+			type: "user_message_start",
+			text,
+		});
+
+	expect(send()).not.toBeNull();
+	echo("unrelated");
+	store.reconcileBackgroundLocalTurns([], performance.now());
+	expect(store.hasLiveTurn(offscreen.sessionKey)).toBe(true);
+	echo("background");
+	expect(store.hasLiveTurn(offscreen.sessionKey)).toBe(false);
+
+	const id = send();
+	expect(id).not.toBeNull();
+	store.setLocalStatus(id!, undefined);
+	store.reconcileBackgroundLocalTurns([], -1);
+	expect(store.hasLiveTurn(offscreen.sessionKey)).toBe(true);
+	store.reconcileBackgroundLocalTurns([], performance.now());
+	expect(store.hasLiveTurn(offscreen.sessionKey)).toBe(false);
+	expect(store.messages().map((message) => message.text)).toEqual([
+		"open question",
+	]);
+});
