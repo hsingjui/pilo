@@ -17,14 +17,17 @@ pub struct WslConnectionInfo {
     pub project_count: u64,
 }
 
-pub fn wsl_connection_list(runtime: &Runtime) -> Result<Vec<WslConnectionInfo>, String> {
-    let db = storage::open(&runtime.paths)?;
-    storage::list_connections(&db)?
+pub async fn wsl_connection_list(runtime: &Runtime) -> Result<Vec<WslConnectionInfo>, String> {
+    runtime.db.read(list).await
+}
+
+fn list(db: &rusqlite::Connection) -> Result<Vec<WslConnectionInfo>, String> {
+    storage::list_connections(db)?
         .into_iter()
         .filter(|connection| matches!(connection.kind, ConnectionKind::Wsl { .. }))
         .map(|connection| {
             Ok(WslConnectionInfo {
-                project_count: storage::connection_project_count(&db, &connection.id)?,
+                project_count: storage::connection_project_count(db, &connection.id)?,
                 connection,
             })
         })
@@ -44,24 +47,32 @@ fn ensure_wsl_connection(connection: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-pub fn wsl_connection_save(
+pub async fn wsl_connection_save(
     runtime: &Runtime,
     connection: Connection,
 ) -> Result<WslConnectionInfo, String> {
     ensure_wsl_connection(&connection)?;
-    let db = storage::open(&runtime.paths)?;
-    storage::upsert_connection(&db, &connection)?;
-    crate::connection_models::invalidate(&connection.id);
-    Ok(WslConnectionInfo {
-        project_count: storage::connection_project_count(&db, &connection.id)?,
-        connection,
-    })
+    let info = runtime
+        .db
+        .write(move |db| {
+            storage::upsert_connection(db, &connection)?;
+            Ok(WslConnectionInfo {
+                project_count: storage::connection_project_count(db, &connection.id)?,
+                connection,
+            })
+        })
+        .await?;
+    crate::connection_models::invalidate(&info.connection.id);
+    Ok(info)
 }
 
 pub async fn wsl_connection_remove(runtime: &Runtime, id: String) -> Result<(), String> {
     stop_connection_projects(runtime, &id).await?;
-    let db = storage::open(&runtime.paths)?;
-    storage::remove_connection(&db, &id)?;
+    let removed_id = id.clone();
+    runtime
+        .db
+        .write(move |db| storage::remove_connection(db, &removed_id))
+        .await?;
     crate::connection_models::invalidate(&id);
     Ok(())
 }

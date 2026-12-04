@@ -12,12 +12,12 @@ use pilo_domain::SessionReconcileResult;
 use pilo_domain::{SessionIndexEntry, SessionUiStateUpdate};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex as StdMutex};
-pub(crate) fn session_runtime_project(
+pub(crate) async fn session_runtime_project(
     runtime: &Runtime,
     project_id: &str,
 ) -> Result<pilo_domain::Project, String> {
-    let project = project::get(runtime, project_id)?;
-    pi_workspace::resolve_session_project_with_paths(&runtime.paths, &project)
+    let project = project::get_async(runtime, project_id).await?;
+    pi_workspace::resolve_session_project_with_paths(&runtime.paths, &runtime.db, &project).await
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,21 +25,25 @@ pub struct SessionDeleteResult {
     method: String,
 }
 
-pub fn session_list(
+pub async fn session_list(
     runtime: &Runtime,
     project_id: String,
 ) -> Result<Vec<SessionIndexEntry>, String> {
-    storage::list_sessions(&storage::open(&runtime.paths)?, &project_id)
+    runtime
+        .db
+        .read(move |db| storage::list_sessions(db, &project_id))
+        .await
 }
 
 pub async fn session_watch_start(runtime: &Runtime, project_id: String) -> Result<(), String> {
     let _scan = lock_session_index(runtime, &project_id).await;
-    let project = project::get(runtime, &project_id)?;
+    let project = project::get_async(runtime, &project_id).await?;
     if project.default_workspace_pending() {
         return Ok(());
     }
     let session_project =
-        pi_workspace::resolve_session_project_with_paths(&runtime.paths, &project)?;
+        pi_workspace::resolve_session_project_with_paths(&runtime.paths, &runtime.db, &project)
+            .await?;
     let client = runtime.servers.client(&session_project.connection).await?;
     SessionWatcherManager::start(
         &runtime.session_watchers,
@@ -83,9 +87,13 @@ pub(crate) async fn remove_saved_session(
     } else {
         None
     };
-    let project = session_runtime_project(runtime, &project_id)?;
-    let mut db = storage::open(&runtime.paths)?;
-    let indexed = storage::get_session(&db, &session_path, Some(&project.id))?
+    let project = session_runtime_project(runtime, &project_id).await?;
+    let path = session_path.clone();
+    let id = project.id.clone();
+    let indexed = runtime
+        .db
+        .read(move |db| storage::get_session(db, &path, Some(&id)))
+        .await?
         .ok_or_else(|| format!("session '{session_path}' is not indexed"))?;
     if indexed.project_id != project.id {
         return Err("session belongs to a different project".to_owned());
@@ -123,13 +131,18 @@ pub(crate) async fn remove_saved_session(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("unlink")
         .to_owned();
-    {
-        let tx = db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|error| error.to_string())?;
-        storage::remove_session_for_project(&tx, &project.id, &indexed.session_path)?;
-        tx.commit().map_err(|error| error.to_string())?;
-    }
+    let id = project.id.clone();
+    let path = indexed.session_path.clone();
+    runtime
+        .db
+        .write(move |db| {
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| error.to_string())?;
+            storage::remove_session_for_project(&tx, &id, &path)?;
+            tx.commit().map_err(|error| error.to_string())
+        })
+        .await?;
     runtime
         .session_history_cache
         .lock()
@@ -141,29 +154,29 @@ pub(crate) async fn remove_saved_session(
     Ok(SessionDeleteResult { method })
 }
 
-pub fn session_update_ui_state(
+pub async fn session_update_ui_state(
     runtime: &Runtime,
     session_path: String,
     update: SessionUiStateUpdate,
     project_id: Option<String>,
 ) -> Result<SessionIndexEntry, String> {
-    let entry = storage::update_session_ui_state(
-        &storage::open(&runtime.paths)?,
-        &session_path,
-        &update,
-        project_id.as_deref(),
-    )?;
+    let entry = runtime
+        .db
+        .write(move |db| {
+            storage::update_session_ui_state(db, &session_path, &update, project_id.as_deref())
+        })
+        .await?;
     publish_sessions_indexed(runtime, entry.project_id.clone());
     Ok(entry)
 }
 
 pub(crate) fn unarchive_session_on_prompt(
-    paths: &super::host_paths::HostPaths,
+    db: &rusqlite::Connection,
     events: &super::RuntimeEventBus,
     project_id: &str,
     session_path: &str,
 ) -> Result<(), String> {
-    if storage::unarchive_session_if_archived(&storage::open(paths)?, project_id, session_path)? {
+    if storage::unarchive_session_if_archived(db, project_id, session_path)? {
         notify_sessions_indexed(events, project_id);
     }
     Ok(())
@@ -185,7 +198,7 @@ pub async fn session_external_activity(
     runtime: &Runtime,
     project_id: String,
 ) -> Result<Vec<SessionExternalActivity>, String> {
-    let project = session_runtime_project(runtime, &project_id)?;
+    let project = session_runtime_project(runtime, &project_id).await?;
     runtime
         .events
         .external_session_activity(runtime, &project)
@@ -202,7 +215,7 @@ pub async fn session_search(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let project = session_runtime_project(runtime, &project_id)?;
+    let project = session_runtime_project(runtime, &project_id).await?;
     if project.default_workspace_pending() {
         return Ok(Vec::new());
     }
@@ -283,10 +296,11 @@ pub async fn session_reconcile(
     project_id: String,
 ) -> Result<SessionReconcileResult, String> {
     let _scan = lock_session_index(runtime, &project_id).await;
-    let project = project::get(runtime, &project_id)?;
+    let project = project::get_async(runtime, &project_id).await?;
     if !project.default_workspace_pending() {
         let session_project =
-            pi_workspace::resolve_session_project_with_paths(&runtime.paths, &project)?;
+            pi_workspace::resolve_session_project_with_paths(&runtime.paths, &runtime.db, &project)
+                .await?;
         // Connect outside the watcher registry lock; another project's scan must
         // not wait for a cold SSH/WSL connection. Register before taking the snapshot.
         let client = runtime.servers.client(&session_project.connection).await?;
@@ -314,17 +328,21 @@ pub async fn session_refresh_unwatched(
     runtime: &Runtime,
     project_id: String,
 ) -> Result<Vec<SessionIndexEntry>, String> {
-    let project = project::get(runtime, &project_id)?;
+    let project = project::get_async(runtime, &project_id).await?;
     if !project.default_workspace_pending() {
         let session_project =
-            pi_workspace::resolve_session_project_with_paths(&runtime.paths, &project)?;
+            pi_workspace::resolve_session_project_with_paths(&runtime.paths, &runtime.db, &project)
+                .await?;
         if runtime
             .session_watchers
             .lock()
             .await
             .covers(&session_project)
         {
-            return session_list(runtime, project_id);
+            return runtime
+                .db
+                .read(move |db| storage::list_sessions(db, &project_id))
+                .await;
         }
     }
     Ok(session_reconcile(runtime, project_id).await?.sessions)
@@ -336,7 +354,7 @@ pub(crate) async fn reconcile_project_sessions(
     project: &pilo_domain::Project,
     client: SessionScanClient<'_>,
 ) -> Result<SessionReconcileResult, String> {
-    let work = session_index::reconcile(&runtime.paths, client, project).await?;
+    let work = session_index::reconcile(&runtime.paths, &runtime.db, client, project).await?;
     if !work.deferred_paths.is_empty() {
         let should_start_background_index = {
             let mut manager = runtime
@@ -379,7 +397,9 @@ pub(crate) async fn reconcile_project_sessions(
                         break;
                     };
                     let _scan = lock_session_index(&runtime, &background_project.id).await;
-                    let current_project = match project::get(&runtime, &background_project.id) {
+                    let current_project = match project::get_async(&runtime, &background_project.id)
+                        .await
+                    {
                         Ok(project)
                             if project.connection.kind == background_project.connection.kind
                                 && project.connection.pi_runtime
@@ -393,8 +413,10 @@ pub(crate) async fn reconcile_project_sessions(
                     let result = async {
                         let session_project = pi_workspace::resolve_session_project_with_paths(
                             &runtime.paths,
+                            &runtime.db,
                             &current_project,
-                        )?;
+                        )
+                        .await?;
                         let client = runtime
                             .servers
                             .cached_client(&session_project.connection)
@@ -402,6 +424,7 @@ pub(crate) async fn reconcile_project_sessions(
                             .ok_or("pilo-server disconnected during background session indexing")?;
                         session_index::reconcile_paths(
                             &runtime.paths,
+                            &runtime.db,
                             SessionScanClient::Existing(&client),
                             &current_project,
                             &paths,
@@ -480,7 +503,9 @@ pub(crate) async fn read_session_history(
     message_limit: Option<usize>,
     include_message_index: Option<bool>,
 ) -> Result<Vec<u8>, HostApiError> {
-    let project = session_runtime_project(runtime, &project_id).map_err(HostApiError::not_found)?;
+    let project = session_runtime_project(runtime, &project_id)
+        .await
+        .map_err(HostApiError::not_found)?;
     let expected_fingerprint =
         expected_session_fingerprint(expected_file_size, expected_file_mtime_ns)
             .map_err(HostApiError::invalid)?;
@@ -539,14 +564,18 @@ pub(crate) async fn read_session_history_image(
 ) -> Result<Vec<u8>, HostApiError> {
     if image_id.starts_with(LIVE_IMAGE_PREFIX) {
         // For a live descriptor the second argument is the chat key, not a file path.
-        project::get(runtime, &project_id).map_err(HostApiError::not_found)?;
+        project::get_async(runtime, &project_id)
+            .await
+            .map_err(HostApiError::not_found)?;
         return runtime
             .events
             .read_live_image(&project_id, &session_path, &image_id)
             .await
             .map_err(HostApiError::not_found);
     }
-    let project = session_runtime_project(runtime, &project_id).map_err(HostApiError::not_found)?;
+    let project = session_runtime_project(runtime, &project_id)
+        .await
+        .map_err(HostApiError::not_found)?;
     let expected_fingerprint =
         expected_session_fingerprint(expected_file_size, expected_file_mtime_ns)
             .map_err(HostApiError::invalid)?;
@@ -597,14 +626,20 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn session_functions_preserve_cached_entries_and_ui_state_validation() {
+    #[tokio::test]
+    async fn session_functions_preserve_cached_entries_and_ui_state_validation() {
         let root =
             std::env::temp_dir().join(format!("pilo-runtime-sessions-{}", std::process::id()));
         let runtime = Runtime::new(
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            session_list(&runtime, "project".into())
+                .await
+                .unwrap()
+                .is_empty()
         );
-        assert!(session_list(&runtime, "project".into()).unwrap().is_empty());
         assert!(
             session_update_ui_state(
                 &runtime,
@@ -612,52 +647,59 @@ mod tests {
                 SessionUiStateUpdate::default(),
                 None
             )
+            .await
             .is_err()
         );
-        let db = storage::open(&runtime.paths).unwrap();
-        let connection = storage::ensure_local_connection(&db).unwrap();
-        storage::upsert_project(
-            &db,
-            &pilo_domain::Project {
-                id: "project".into(),
-                name: "project".into(),
-                path: "/project".into(),
-                connection,
-                metadata: pilo_domain::ProjectMetadata {
-                    cwd: "/project".into(),
-                    git_branch: None,
-                    pi_version: String::new(),
-                    refreshed_at_ms: 0,
-                },
-                created_at_ms: 0,
-                last_opened_at_ms: 0,
-            },
-        )
-        .unwrap();
-        storage::upsert_session(
-            &db,
-            &SessionIndexEntry {
-                connection_id: "local".into(),
-                project_id: "project".into(),
-                pi_session_id: "session".into(),
-                session_path: "/session.jsonl".into(),
-                name: None,
-                cwd: "/project".into(),
-                created_at: String::new(),
-                updated_at: String::new(),
-                message_count: 0,
-                last_message_at: None,
-                first_user_message_preview: None,
-                file_size: 0,
-                file_mtime_ns: 0,
-                last_offset: 0,
-                indexed_at_ms: 0,
-                pinned: false,
-                title_override: None,
-                archived_at: None,
-            },
-        )
-        .unwrap();
+        runtime
+            .db
+            .write(|db| {
+                let connection = storage::ensure_local_connection(db).unwrap();
+                storage::upsert_project(
+                    db,
+                    &pilo_domain::Project {
+                        id: "project".into(),
+                        name: "project".into(),
+                        path: "/project".into(),
+                        connection,
+                        metadata: pilo_domain::ProjectMetadata {
+                            cwd: "/project".into(),
+                            git_branch: None,
+                            pi_version: String::new(),
+                            refreshed_at_ms: 0,
+                        },
+                        created_at_ms: 0,
+                        last_opened_at_ms: 0,
+                    },
+                )
+                .unwrap();
+                storage::upsert_session(
+                    db,
+                    &SessionIndexEntry {
+                        connection_id: "local".into(),
+                        project_id: "project".into(),
+                        pi_session_id: "session".into(),
+                        session_path: "/session.jsonl".into(),
+                        name: None,
+                        cwd: "/project".into(),
+                        created_at: String::new(),
+                        updated_at: String::new(),
+                        message_count: 0,
+                        last_message_at: None,
+                        first_user_message_preview: None,
+                        file_size: 0,
+                        file_mtime_ns: 0,
+                        last_offset: 0,
+                        indexed_at_ms: 0,
+                        pinned: false,
+                        title_override: None,
+                        archived_at: None,
+                    },
+                )
+                .unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
         let state = session_update_ui_state(
             &runtime,
             "/session.jsonl".into(),
@@ -668,11 +710,12 @@ mod tests {
             },
             Some("project".into()),
         )
+        .await
         .unwrap();
         assert!(state.pinned);
         assert_eq!(state.title_override.as_deref(), Some("Title"));
         assert_eq!(
-            session_list(&runtime, "project".into()).unwrap(),
+            session_list(&runtime, "project".into()).await.unwrap(),
             vec![state]
         );
         session_update_ui_state(
@@ -684,10 +727,17 @@ mod tests {
             },
             Some("project".into()),
         )
+        .await
         .unwrap();
         runtime.events.set_web_events_enabled(true);
         let sequence = runtime.events.latest_sequence();
-        unarchive_session_on_prompt(&runtime.paths, &runtime.events, "project", "/session.jsonl")
+        runtime
+            .db
+            .write({
+                let events = runtime.events.clone();
+                move |db| unarchive_session_on_prompt(db, &events, "project", "/session.jsonl")
+            })
+            .await
             .unwrap();
         let events = runtime.events.replay_after(sequence).unwrap();
         assert_eq!(events.len(), 1);
@@ -695,15 +745,20 @@ mod tests {
             &events[0].event.event,
             RuntimeEvent::SessionsIndexed { project_id } if project_id == "project"
         ));
-        let restored = &session_list(&runtime, "project".into()).unwrap()[0];
+        let restored = &session_list(&runtime, "project".into()).await.unwrap()[0];
         assert_eq!(restored.archived_at, None);
         assert!(!restored.pinned);
         assert_eq!(restored.title_override.as_deref(), Some("Title"));
         for path in ["/session.jsonl", "/missing.jsonl"] {
-            unarchive_session_on_prompt(&runtime.paths, &runtime.events, "project", path).unwrap();
+            let events = runtime.events.clone();
+            runtime
+                .db
+                .write(move |db| unarchive_session_on_prompt(db, &events, "project", path))
+                .await
+                .unwrap();
         }
         assert_eq!(runtime.events.latest_sequence(), sequence + 1);
-        drop(db);
+        drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

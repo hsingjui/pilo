@@ -2,6 +2,7 @@ use super::Runtime;
 use pilo_protocol::EnvironmentInfo;
 
 use pilo_domain::{Connection, Project, ProjectMetadata};
+use rusqlite::Connection as SqliteConnection;
 
 use super::{
     events::{RuntimeEvent, RuntimeEventBus, RuntimeEventEnvelope},
@@ -10,21 +11,13 @@ use super::{
 
 use super::{pi_workspace, server_client::ServerManager};
 
-pub(crate) fn load_model_scope(
-    runtime: &Runtime,
-    project_id: &str,
-) -> Result<pilo_domain::ProjectModelScope, String> {
-    storage::get_project_model_scope(&storage::open(&runtime.paths)?, project_id)
-}
-
 pub(crate) fn save_model_scope(
-    runtime: &Runtime,
+    db: &SqliteConnection,
     events: &RuntimeEventBus,
     project_id: &str,
     models: Option<Vec<pilo_domain::ProjectScopedModel>>,
 ) -> Result<pilo_domain::ProjectModelScope, String> {
-    let scope =
-        storage::set_project_model_scope(&storage::open(&runtime.paths)?, project_id, models)?;
+    let scope = storage::set_project_model_scope(db, project_id, models)?;
     events.send(RuntimeEventEnvelope {
         session_key: None,
         project_id: Some(project_id.to_owned()),
@@ -37,16 +30,19 @@ pub(crate) fn save_model_scope(
     Ok(scope)
 }
 
-pub fn list(runtime: &Runtime) -> Result<Vec<Project>, String> {
-    let db = storage::open(&runtime.paths)?;
-    storage::ensure_local_connection(&db)?;
-    let existing_projects = storage::list_projects(&db)?;
+pub async fn list(runtime: &Runtime) -> Result<Vec<Project>, String> {
+    runtime.db.write(|db| list_with_connection(db)).await
+}
+
+pub(crate) fn list_with_connection(db: &SqliteConnection) -> Result<Vec<Project>, String> {
+    storage::ensure_local_connection(db)?;
+    let existing_projects = storage::list_projects(db)?;
     let existing_ids: std::collections::HashSet<&str> = existing_projects
         .iter()
         .map(|project| project.id.as_str())
         .collect();
     let mut inserted = false;
-    for connection in storage::list_connections(&db)? {
+    for connection in storage::list_connections(db)? {
         let default_id = Project::default_workspace_id(&connection.id);
         if existing_ids.contains(default_id.as_str()) {
             continue;
@@ -74,11 +70,11 @@ pub fn list(runtime: &Runtime) -> Result<Vec<Project>, String> {
             last_opened_at_ms: 0,
         };
         // Catalog entries are cheap; creating directories or contacting remotes is not.
-        storage::insert_project_if_missing(&db, &project)?;
+        storage::insert_project_if_missing(db, &project)?;
         inserted = true;
     }
     if inserted {
-        storage::list_projects(&db)
+        storage::list_projects(db)
     } else {
         Ok(existing_projects)
     }
@@ -95,14 +91,14 @@ fn default_workspace_key(connection_id: &str) -> String {
     }
 }
 
-pub(crate) async fn ready_with_paths(
-    paths: &super::host_paths::HostPaths,
+pub(crate) async fn ready_with_database(
+    db: &storage::Database,
     servers: &ServerManager,
     events: &super::RuntimeEventBus,
     id: &str,
 ) -> Result<Project, String> {
-    let mut project = storage::get_project(&storage::open_with_paths(paths)?, id)?
-        .ok_or_else(|| format!("Project '{id}' was not found"))?;
+    let id = id.to_owned();
+    let mut project = db.read(move |db| get_with_connection(db, &id)).await?;
     if project.default_workspace_pending() {
         let cwd: String = servers
             .request_typed(
@@ -117,7 +113,9 @@ pub(crate) async fn ready_with_paths(
         project.path = cwd.clone();
         project.metadata.cwd = cwd;
         project.metadata.refreshed_at_ms = storage::now_ms();
-        storage::initialize_default_workspace(&storage::open_with_paths(paths)?, &project)?;
+        let saved = project.clone();
+        db.write(move |db| storage::initialize_default_workspace(db, &saved))
+            .await?;
         events.send(RuntimeEventEnvelope::global(
             RuntimeEvent::ConfigurationChanged,
         ));
@@ -130,12 +128,19 @@ pub(crate) async fn ready(
     servers: &ServerManager,
     id: &str,
 ) -> Result<Project, String> {
-    ready_with_paths(&runtime.paths, servers, &runtime.events, id).await
+    ready_with_database(&runtime.db, servers, &runtime.events, id).await
 }
 
-pub(crate) fn get(runtime: &Runtime, id: &str) -> Result<Project, String> {
-    storage::get_project(&storage::open(&runtime.paths)?, id)?
-        .ok_or_else(|| format!("Project '{id}' was not found"))
+pub(crate) async fn get_async(runtime: &Runtime, id: &str) -> Result<Project, String> {
+    let id = id.to_owned();
+    runtime
+        .db
+        .read(move |db| get_with_connection(db, &id))
+        .await
+}
+
+pub(crate) fn get_with_connection(db: &SqliteConnection, id: &str) -> Result<Project, String> {
+    storage::get_project(db, id)?.ok_or_else(|| format!("Project '{id}' was not found"))
 }
 
 pub(crate) async fn add(
@@ -144,73 +149,102 @@ pub(crate) async fn add(
     connection_id: String,
     path: String,
 ) -> Result<Project, String> {
-    let connection = resolve_connection(runtime, &connection_id)?;
+    let connection = resolve_connection(runtime, connection_id).await?;
     let (connection, metadata) = inspect(servers, connection, path).await?;
     let normalized_path = metadata.cwd.clone();
     let id = Project::stable_id(&connection.id, &normalized_path);
-    let db = storage::open(&runtime.paths)?;
-    let now = storage::now_ms();
-    let created_at_ms = storage::get_project(&db, &id)?
-        .map(|project| project.created_at_ms)
-        .unwrap_or(now);
-    let project = Project {
-        id,
-        name: Project::name_from_path(&normalized_path),
-        path: normalized_path,
-        connection,
-        metadata,
-        created_at_ms,
-        last_opened_at_ms: now,
-    };
-    storage::upsert_project(&db, &project)?;
-    Ok(project)
+    runtime
+        .db
+        .write(move |db| {
+            let now = storage::now_ms();
+            let created_at_ms = storage::get_project(db, &id)?
+                .map(|project| project.created_at_ms)
+                .unwrap_or(now);
+            let project = Project {
+                id,
+                name: Project::name_from_path(&normalized_path),
+                path: normalized_path,
+                connection,
+                metadata,
+                created_at_ms,
+                last_opened_at_ms: now,
+            };
+            storage::upsert_project(db, &project)?;
+            Ok(project)
+        })
+        .await
 }
 
-pub(crate) fn touch(runtime: &Runtime, id: &str) -> Result<Project, String> {
-    get(runtime, id)?;
-    storage::touch_project(&storage::open(&runtime.paths)?, id, storage::now_ms())?;
-    get(runtime, id)
+pub(crate) async fn touch(runtime: &Runtime, id: String) -> Result<Project, String> {
+    runtime
+        .db
+        .write(move |db| {
+            get_with_connection(db, &id)?;
+            storage::touch_project(db, &id, storage::now_ms())?;
+            get_with_connection(db, &id)
+        })
+        .await
 }
 
-pub(crate) fn remove(runtime: &Runtime, id: &str) -> Result<Vec<Project>, String> {
-    if get(runtime, id)?.is_default_workspace() {
+pub(crate) async fn remove(runtime: &Runtime, id: &str) -> Result<Vec<Project>, String> {
+    if get_async(runtime, id).await?.is_default_workspace() {
         return Err(
             "The default workspace cannot be removed; hide it in the connection menu".to_owned(),
         );
     }
-    let db = storage::open(&runtime.paths)?;
-    if !storage::remove_project(&db, id)? {
+    let delete_id = id.to_owned();
+    if !runtime
+        .db
+        .write(move |db| storage::remove_project(db, &delete_id))
+        .await?
+    {
         return Err(format!("Project '{id}' was not found"));
     }
-    pi_workspace::remove_session_anchor(&runtime.paths, id)?;
-    storage::list_projects(&db)
+    let paths = runtime.paths.clone();
+    let anchor_id = id.to_owned();
+    tokio::task::spawn_blocking(move || pi_workspace::remove_session_anchor(&paths, &anchor_id))
+        .await
+        .map_err(|error| error.to_string())??;
+    runtime.db.read(storage::list_projects).await
 }
 
-pub(crate) fn reorder(
+pub(crate) async fn reorder(
     runtime: &Runtime,
-    connection_id: &str,
-    project_ids: &[String],
+    connection_id: String,
+    mut project_ids: Vec<String>,
 ) -> Result<Vec<Project>, String> {
-    let mut db = storage::open(&runtime.paths)?;
-    let default_id = Project::default_workspace_id(connection_id);
-    let mut ordered = project_ids.to_vec();
-    if !ordered.contains(&default_id) && storage::get_project(&db, &default_id)?.is_some() {
-        ordered.insert(0, default_id);
-    }
-    storage::reorder_projects(&mut db, connection_id, &ordered)?;
-    storage::list_projects(&db)
+    runtime
+        .db
+        .write(move |db| {
+            let default_id = Project::default_workspace_id(&connection_id);
+            if !project_ids.contains(&default_id)
+                && storage::get_project(db, &default_id)?.is_some()
+            {
+                project_ids.insert(0, default_id);
+            }
+            storage::reorder_projects(db, &connection_id, &project_ids)?;
+            storage::list_projects(db)
+        })
+        .await
 }
 
-pub(crate) fn resolve_connection(
+pub(crate) async fn resolve_connection(
     runtime: &Runtime,
-    connection_id: &str,
+    connection_id: String,
 ) -> Result<Connection, String> {
-    let db = storage::open(&runtime.paths)?;
     if connection_id == "local" {
-        return storage::ensure_local_connection(&db);
+        return runtime
+            .db
+            .write(|db| storage::ensure_local_connection(db))
+            .await;
     }
-    storage::get_connection(&db, connection_id)?
-        .ok_or_else(|| format!("Connection '{connection_id}' was not found"))
+    runtime
+        .db
+        .read(move |db| {
+            storage::get_connection(db, &connection_id)?
+                .ok_or_else(|| format!("Connection '{connection_id}' was not found"))
+        })
+        .await
 }
 
 async fn inspect(
@@ -244,20 +278,24 @@ async fn inspect(
 mod tests {
     use super::*;
 
-    #[test]
-    fn runtime_project_catalog_and_scope_work_without_a_shell() {
+    #[tokio::test]
+    async fn runtime_project_catalog_and_scope_work_without_a_shell() {
         let root =
             std::env::temp_dir().join(format!("pilo-runtime-projects-{}", std::process::id()));
         let runtime = Runtime::new(
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
-        );
-        let projects = super::super::project_api::project_list(&runtime).unwrap();
+        )
+        .unwrap();
+        let projects = super::super::project_api::project_list(&runtime)
+            .await
+            .unwrap();
         assert_eq!(projects.len(), 1);
         let id = projects[0].id.clone();
-        assert!(get(&runtime, "missing").is_err());
-        assert_eq!(get(&runtime, &id).unwrap().id, id);
+        assert!(get_async(&runtime, "missing").await.is_err());
+        assert_eq!(get_async(&runtime, &id).await.unwrap().id, id);
         assert!(
             super::super::project_api::project_model_cache_list(&runtime)
+                .await
                 .unwrap()
                 .is_empty()
         );
@@ -266,27 +304,33 @@ mod tests {
             id.clone(),
             Some(Vec::new()),
         )
+        .await
         .unwrap();
         assert_eq!(
             serde_json::to_value(
-                super::super::project_api::project_model_scope_get(&runtime, id.clone()).unwrap()
+                super::super::project_api::project_model_scope_get(&runtime, id.clone())
+                    .await
+                    .unwrap()
             )
             .unwrap(),
             serde_json::to_value(scope).unwrap()
         );
         assert_eq!(
             super::super::project_api::project_touch(&runtime, id.clone())
+                .await
                 .unwrap()
                 .id,
             id
         );
         assert_eq!(
             super::super::project_api::project_reorder(&runtime, "local".into(), vec![id])
+                .await
                 .unwrap()
                 .len(),
             1
         );
         assert!(runtime.shell().is_err());
+        drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

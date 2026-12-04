@@ -19,8 +19,8 @@ use super::{
     storage,
 };
 
-pub fn project_list(runtime: &Runtime) -> Result<Vec<Project>, String> {
-    project::list(runtime)
+pub async fn project_list(runtime: &Runtime) -> Result<Vec<Project>, String> {
+    project::list(runtime).await
 }
 
 pub async fn project_open_in_app(
@@ -43,26 +43,36 @@ pub async fn project_file_link_open(
     super::file_links::open_file_link(runtime, &project, &url, preview).await
 }
 
-pub fn project_model_scope_get(
+pub async fn project_model_scope_get(
     runtime: &Runtime,
     project_id: String,
 ) -> Result<pilo_domain::ProjectModelScope, String> {
-    project::load_model_scope(runtime, &project_id)
+    runtime
+        .db
+        .read(move |db| storage::get_project_model_scope(db, &project_id))
+        .await
 }
 
-pub fn project_model_scope_set(
+pub async fn project_model_scope_set(
     runtime: &Runtime,
     project_id: String,
     models: Option<Vec<pilo_domain::ProjectScopedModel>>,
 ) -> Result<pilo_domain::ProjectModelScope, String> {
-    project::save_model_scope(runtime, &runtime.events, &project_id, models)
+    let events = runtime.events.clone();
+    runtime
+        .db
+        .write(move |db| project::save_model_scope(db, &events, &project_id, models))
+        .await
 }
 
-pub fn project_model_cache_get(
+pub async fn project_model_cache_get(
     runtime: &Runtime,
-    project_id: &str,
+    project_id: String,
 ) -> Result<Option<ProjectModelCache>, String> {
-    storage::get_project_model_cache(&storage::open(&runtime.paths)?, project_id)
+    runtime
+        .db
+        .read(move |db| storage::get_project_model_cache(db, &project_id))
+        .await
 }
 
 /// Reads Pi's current catalog in the project's runtime without creating a chat.
@@ -76,6 +86,7 @@ pub(crate) async fn project_models_available(
         let project = project::ready(runtime, &runtime.servers, project_id).await?;
         let profile = pi_workspace::resolve_checked_pi_runtime_with_paths(
             &runtime.paths,
+            &runtime.db,
             &project,
             Vec::new(),
         )
@@ -128,13 +139,13 @@ pub(crate) async fn project_models_available(
     .map_err(|_| "Project model catalog timed out".to_owned())?
 }
 
-pub fn project_model_cache_list(runtime: &Runtime) -> Result<Vec<ProjectModelCache>, String> {
-    storage::list_project_model_cache(&storage::open(&runtime.paths)?)
+pub async fn project_model_cache_list(runtime: &Runtime) -> Result<Vec<ProjectModelCache>, String> {
+    runtime.db.read(storage::list_project_model_cache).await
 }
 
 // Keep the runtime arguments aligned with the existing command surface.
 #[allow(clippy::too_many_arguments)]
-pub fn project_model_cache_set(
+pub async fn project_model_cache_set(
     runtime: &Runtime,
     project_id: String,
     models: Vec<serde_json::Value>,
@@ -151,7 +162,17 @@ pub fn project_model_cache_set(
         default_thinking_level,
         refreshed_at_ms,
     };
-    storage::upsert_project_model_cache(&storage::open(&runtime.paths)?, &cache)?;
+    runtime
+        .db
+        .write(move |db| save_model_cache(db, cache))
+        .await
+}
+
+pub(crate) fn save_model_cache(
+    db: &rusqlite::Connection,
+    cache: ProjectModelCache,
+) -> Result<ProjectModelCache, String> {
+    storage::upsert_project_model_cache(db, &cache)?;
     Ok(cache)
 }
 
@@ -168,20 +189,23 @@ pub async fn project_add(
     Ok(project)
 }
 
-pub fn project_touch(runtime: &Runtime, id: String) -> Result<Project, String> {
-    project::touch(runtime, &id)
+pub async fn project_touch(runtime: &Runtime, id: String) -> Result<Project, String> {
+    project::touch(runtime, id).await
 }
 
-pub fn project_reorder(
+pub async fn project_reorder(
     runtime: &Runtime,
     connection_id: String,
     project_ids: Vec<String>,
 ) -> Result<Vec<Project>, String> {
-    project::reorder(runtime, &connection_id, &project_ids)
+    project::reorder(runtime, connection_id, project_ids).await
 }
 
 pub async fn project_remove(runtime: &Runtime, id: String) -> Result<Vec<Project>, String> {
-    if project::get(runtime, &id)?.is_default_workspace() {
+    if project::get_async(runtime, &id)
+        .await?
+        .is_default_workspace()
+    {
         return Err(
             "The default workspace cannot be removed; hide it in the connection menu".to_owned(),
         );
@@ -231,26 +255,31 @@ pub async fn project_terminal_open(
     .map_err(|error| error.message)
 }
 
-fn verify_remote_terminal_owner(
+async fn verify_remote_terminal_owner(
     runtime: &Runtime,
     owner: &crate::terminal::TerminalOwner,
 ) -> Result<(), crate::host_api::HostApiError> {
     let crate::terminal::TerminalOwner::Device(device_id) = owner else {
         return Ok(());
     };
-    let db =
-        crate::storage::open(&runtime.paths).map_err(crate::host_api::HostApiError::internal)?;
-    let host_config = crate::storage::get_remote_host_config(&db)
+    let device_id = device_id.clone();
+    let (enabled, active) = runtime
+        .db
+        .write(move |db| {
+            let enabled = storage::get_remote_host_config(db)?.enabled;
+            let active =
+                enabled && storage::is_remote_device_active(db, &device_id, storage::now_ms())?;
+            Ok((enabled, active))
+        })
+        .await
         .map_err(crate::host_api::HostApiError::internal)?;
-    if !host_config.enabled {
+    if !enabled {
         return Err(crate::host_api::HostApiError::new(
             crate::host_api::ErrorCode::Unavailable,
             "remote access is disabled",
         ));
     }
-    if !crate::storage::is_remote_device_active(&db, device_id, crate::storage::now_ms())
-        .map_err(crate::host_api::HostApiError::internal)?
-    {
+    if !active {
         return Err(crate::host_api::HostApiError::new(
             crate::host_api::ErrorCode::Forbidden,
             "remote device is revoked or expired",
@@ -285,7 +314,7 @@ pub(crate) async fn project_terminal_open_for_owner(
     rows: u16,
     owner: crate::terminal::TerminalOwner,
 ) -> Result<TerminalInfo, crate::host_api::HostApiError> {
-    verify_remote_terminal_owner(runtime, &owner)?;
+    verify_remote_terminal_owner(runtime, &owner).await?;
     let project = project::ready(runtime, &runtime.servers, &id)
         .await
         .map_err(crate::host_api::HostApiError::invalid)?;
@@ -310,17 +339,18 @@ pub(crate) async fn project_terminal_open_for_owner(
         runtime.terminals.wait_open_barrier().await;
         if let Err((error, session)) = runtime
             .terminals
-            .commit_if(session, || {
+            .commit_if(session, || async {
                 if cancelled.load(std::sync::atomic::Ordering::Acquire) {
                     return Err(crate::host_api::HostApiError::new(
                         crate::host_api::ErrorCode::Unavailable,
                         "terminal open request was cancelled",
                     ));
                 }
-                project::get(&runtime, &id)
+                project::get_async(&runtime, &id)
+                    .await
                     .map(|_| ())
                     .map_err(crate::host_api::HostApiError::invalid)?;
-                verify_remote_terminal_owner(&runtime, &owner)
+                verify_remote_terminal_owner(&runtime, &owner).await
             })
             .await
         {
@@ -381,7 +411,7 @@ pub async fn connection_fs_read_dir(
     connection_id: String,
     path: String,
 ) -> Result<Vec<FsEntry>, String> {
-    let connection = project::resolve_connection(runtime, &connection_id)?;
+    let connection = project::resolve_connection(runtime, connection_id).await?;
     remote_fs::read_connection_dir(&runtime.servers, &connection, &path).await
 }
 

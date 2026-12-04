@@ -1,13 +1,12 @@
 use super::access_settings::load_access_config;
 use super::{RemoteHostState, RemoteServerManager, access};
-use crate::{Runtime, storage};
+use crate::Runtime;
 
 impl RemoteServerManager {
     pub(crate) async fn regenerate_pairing(
         &self,
         runtime: &Runtime,
     ) -> Result<RemoteHostState, String> {
-        let paths = runtime.paths.clone();
         let inner = self.inner.lock().await;
         let running = inner
             .running
@@ -15,13 +14,13 @@ impl RemoteServerManager {
             .ok_or("Remote WebUI is not running")?;
         let pairing = running.pairing.clone();
         let lan_base_url = running.lan_base_url.clone();
-        tokio::task::spawn_blocking(move || {
-            let db = storage::open_with_paths(&paths)?;
-            let config = load_access_config(&db, lan_base_url.as_deref())?;
-            pairing.regenerate(&paths, access::pairing_addresses(&config))
-        })
-        .await
-        .map_err(|_| "Remote WebUI pairing task failed".to_owned())??;
+        runtime
+            .db
+            .write(move |db| {
+                let config = load_access_config(db, lan_base_url.as_deref())?;
+                pairing.regenerate(db, access::pairing_addresses(&config))
+            })
+            .await?;
         drop(inner);
         self.snapshot(runtime).await
     }

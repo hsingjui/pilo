@@ -177,7 +177,7 @@ pub struct RuntimeEventBus {
     web_queue: Arc<StdMutex<WebEventQueue>>,
     replay: Arc<StdMutex<EventReplay>>,
     sequence: Arc<AtomicU64>,
-    session_read_paths: Arc<StdMutex<Option<super::host_paths::HostPaths>>>,
+    session_read_database: Arc<StdMutex<Option<super::storage::Database>>>,
     external_read_activity: session_reads::ExternalReadActivity,
     external_activity_refreshes: session_reads::ExternalActivityRefreshes,
     session_completions: Arc<StdMutex<session_reads::SessionCompletionQueue>>,
@@ -196,7 +196,7 @@ impl Default for RuntimeEventBus {
             })),
             replay: Arc::new(StdMutex::new(EventReplay::default())),
             sequence: Arc::new(AtomicU64::new(0)),
-            session_read_paths: Arc::new(StdMutex::new(None)),
+            session_read_database: Arc::new(StdMutex::new(None)),
             external_read_activity: Arc::new(StdMutex::new(HashMap::new())),
             external_activity_refreshes: Arc::new(StdMutex::new(HashMap::new())),
             session_completions: Arc::new(StdMutex::new(

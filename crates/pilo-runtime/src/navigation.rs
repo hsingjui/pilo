@@ -244,7 +244,11 @@ async fn open_directory(runtime: &Runtime, path: String) -> Result<Value, HostAp
     if !directory.is_dir() {
         return Err(invalid(format!("'{path}' is not a directory")));
     }
-    let projects = load(runtime, project::list).await?;
+    let projects = runtime
+        .db
+        .write(|db| project::list_with_connection(db))
+        .await
+        .map_err(HostApiError::internal)?;
     let (project, added) = match find_local_project(&projects, &directory) {
         Some(project) => (project.clone(), false),
         None => {
@@ -286,31 +290,33 @@ async fn open_session(runtime: &Runtime, id: String) -> Result<Value, HostApiErr
         )));
     }
     let lookup = id.clone();
-    let candidates = load(runtime, move |runtime| {
-        let mut sessions = Vec::new();
-        let mut aliases = Vec::new();
-        let db = storage::open(&runtime.paths)?;
-        for project in project::list(runtime)? {
-            let alias = if session_ops::is_cli_session_id(&lookup) {
-                storage::cli_session_alias(&db, &project.id, &lookup)?
-                    .filter(|(request, _)| request == &lookup)
-            } else {
-                None
-            };
-            for entry in storage::list_sessions(&db, &project.id)? {
-                if alias
-                    .as_ref()
-                    .is_some_and(|(_, id)| id == &entry.pi_session_id)
-                {
-                    aliases.push((project.clone(), entry));
+    let candidates = runtime
+        .db
+        .write(move |db| {
+            let mut sessions = Vec::new();
+            let mut aliases = Vec::new();
+            for project in project::list_with_connection(db)? {
+                let alias = if session_ops::is_cli_session_id(&lookup) {
+                    storage::cli_session_alias(db, &project.id, &lookup)?
+                        .filter(|(request, _)| request == &lookup)
                 } else {
-                    sessions.push((project.clone(), entry));
+                    None
+                };
+                for entry in storage::list_sessions(db, &project.id)? {
+                    if alias
+                        .as_ref()
+                        .is_some_and(|(_, id)| id == &entry.pi_session_id)
+                    {
+                        aliases.push((project.clone(), entry));
+                    } else {
+                        sessions.push((project.clone(), entry));
+                    }
                 }
             }
-        }
-        Ok((sessions, aliases))
-    })
-    .await?;
+            Ok((sessions, aliases))
+        })
+        .await
+        .map_err(HostApiError::internal)?;
     let (sessions, aliases) = candidates;
     let (project, entry) = match_session(sessions, aliases, &id)?;
     runtime
@@ -366,17 +372,6 @@ fn match_session(
             ))
         }
     }
-}
-
-async fn load<T: Send + 'static>(
-    runtime: &Runtime,
-    task: impl FnOnce(&Runtime) -> Result<T, String> + Send + 'static,
-) -> Result<T, HostApiError> {
-    let runtime = runtime.clone();
-    tokio::task::spawn_blocking(move || task(&runtime))
-        .await
-        .map_err(|error| HostApiError::new(ErrorCode::Internal, error.to_string()))?
-        .map_err(|error| HostApiError::new(ErrorCode::Internal, error))
 }
 
 #[cfg(test)]

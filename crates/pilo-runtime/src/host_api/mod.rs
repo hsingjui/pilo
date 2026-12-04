@@ -375,9 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn registry_enforces_local_only_methods_before_decoding_parameters() {
-        let runtime = Runtime::new(crate::host_paths::HostPaths::for_test(
-            std::path::PathBuf::new(),
-        ));
+        let runtime = Runtime::in_memory_for_test();
         let params = || serde_json::json!({});
         let device = Principal::Device {
             id: "device".into(),

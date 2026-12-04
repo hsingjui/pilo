@@ -92,7 +92,7 @@ pub(crate) async fn generate_text(
     tokio::time::timeout(timeout, async {
         let project = project::ready(runtime, &runtime.servers, project_id).await?;
         let (sender, mut receiver) = mpsc::unbounded_channel();
-        let runtime_project = pi_workspace::resolve_session_project_with_paths(&runtime.paths, &project)?;
+        let runtime_project = pi_workspace::resolve_session_project_with_paths(&runtime.paths, &runtime.db, &project).await?;
         session
             .spawn(
                 Arc::clone(&runtime.servers),

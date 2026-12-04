@@ -50,7 +50,6 @@ const EVENT_QUEUE_LIMITS: EventQueueLimits = EventQueueLimits {
 #[class]
 pub struct Pilo {
     host: Host,
-    paths: HostPaths,
     executor: &'static Executor,
     event_stream: Arc<Mutex<EventStream>>,
     terminal_events: Arc<TerminalEventStream>,
@@ -72,18 +71,6 @@ impl Pilo {
         });
         task.await
             .map_err(|error| format!("Pilo runtime task failed: {error}"))?
-    }
-
-    async fn with_runtime_blocking<T: Send + 'static>(
-        this: Instance<Self>,
-        operation: impl FnOnce(&Runtime) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        Self::with_runtime(this, move |runtime| async move {
-            tokio::task::spawn_blocking(move || operation(&runtime))
-                .await
-                .map_err(|error| format!("Pilo runtime task failed: {error}"))?
-        })
-        .await
     }
 }
 
@@ -168,10 +155,18 @@ impl Pilo {
             .unwrap_or(default_server);
         initialize_server_resource_dir(resources);
         initialize_local_server_binary(server);
-        let runtime = Runtime::new(paths.clone())
+        #[cfg(debug_assertions)]
+        let runtime = match crate::test_fixtures::database(&data_dir) {
+            Some(database) => Runtime::with_test_database(paths, database),
+            None => Runtime::new(paths)?,
+        };
+        #[cfg(not(debug_assertions))]
+        let runtime = Runtime::new(paths)?;
+        let database = runtime.database().clone();
+        let runtime = runtime
             .with_shell(Arc::new(NshHostShell {
                 cache_dir: data_dir.join("cache"),
-                paths: paths.clone(),
+                database,
             }))?
             .with_web_assets(Arc::new(ShellWebAssets::new(web_root)))?;
         let event_stream = runtime.subscribe_events(EVENT_QUEUE_LIMITS);
@@ -188,7 +183,6 @@ impl Pilo {
         });
         Ok(Self {
             host,
-            paths,
             executor,
             event_stream: Arc::new(Mutex::new(event_stream)),
             terminal_events,
@@ -396,31 +390,38 @@ impl Pilo {
     pub async fn load_desktop_settings(
         this: Instance<Self>,
     ) -> Result<NativeDesktopSettings, String> {
-        let paths = this.with(|pilo| pilo.paths.clone());
-        Self::with_runtime_blocking(this, move |_| {
-            let db = storage::open(&paths)?;
-            Ok(NativeDesktopSettings {
-                show_shortcut: storage::get_show_shortcut(&db)?,
-                exit_on_close: storage::get_exit_on_close(&db)?,
-            })
+        Self::with_runtime(this, |runtime| async move {
+            runtime
+                .database()
+                .read(|db| {
+                    Ok(NativeDesktopSettings {
+                        show_shortcut: storage::get_show_shortcut(db)?,
+                        exit_on_close: storage::get_exit_on_close(db)?,
+                    })
+                })
+                .await
         })
         .await
     }
 
     /// Saves whether closing the main window quits Pilo instead of hiding it.
     pub async fn save_exit_on_close(this: Instance<Self>, enabled: bool) -> Result<(), String> {
-        let paths = this.with(|pilo| pilo.paths.clone());
-        Self::with_runtime_blocking(this, move |_| {
-            storage::set_exit_on_close(&storage::open(&paths)?, enabled)
+        Self::with_runtime(this, move |runtime| async move {
+            runtime
+                .database()
+                .write(move |db| storage::set_exit_on_close(db, enabled))
+                .await
         })
         .await
     }
 
     /// Saves only after the shell has registered the key with the OS.
     pub async fn save_show_shortcut(this: Instance<Self>, shortcut: String) -> Result<(), String> {
-        let paths = this.with(|pilo| pilo.paths.clone());
-        Self::with_runtime_blocking(this, move |_| {
-            storage::save_registered_show_shortcut(&paths, &shortcut)
+        Self::with_runtime(this, move |runtime| async move {
+            runtime
+                .database()
+                .write(move |db| storage::save_registered_show_shortcut(db, &shortcut))
+                .await
         })
         .await
     }

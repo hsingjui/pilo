@@ -95,9 +95,10 @@ pub async fn project_mcp_server_approve(
     if server_name.is_empty() {
         return Err("MCP server name cannot be empty".to_owned());
     }
-    let project = project::get(runtime, project_id.trim())?;
+    let project = project::get_async(runtime, project_id.trim()).await?;
     let runtime_project =
-        pi_workspace::resolve_session_project_with_paths(&runtime.paths, &project)?;
+        pi_workspace::resolve_session_project_with_paths(&runtime.paths, &runtime.db, &project)
+            .await?;
     let args = vec![
         "--input-type=module".to_owned(),
         "-e".to_owned(),
@@ -121,7 +122,6 @@ pub async fn chat_session_start(
     builtin_extensions: Option<Vec<pilo_protocol::BuiltinExtension>>,
 ) -> Result<PiSessionSnapshot, String> {
     chat_service::start(
-        &runtime.paths,
         runtime,
         runtime.events.clone(),
         ChatSessionRequest {
@@ -144,7 +144,7 @@ pub async fn chat_session_send_rpc(
     let _policy = runtime.pi_resource_policy.read().await;
     runtime
         .chat_sessions
-        .send(&runtime.paths, &session_key, command)
+        .send(&runtime.db, &session_key, command)
         .await
 }
 
@@ -182,7 +182,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("pilo-runtime-chat-{}", std::process::id()));
         let runtime = Runtime::new(
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
-        );
+        )
+        .unwrap();
         assert!(chat_session_states(&runtime).await.unwrap().is_empty());
         assert!(
             chat_session_state(&runtime, "missing".into())

@@ -2,8 +2,9 @@ use std::{collections::HashMap, sync::Mutex};
 
 use serde::Serialize;
 
-use crate::{host_paths::HostPaths, storage};
+use crate::storage;
 use pilo_domain::RemoteAccessAddress;
+use rusqlite::Connection;
 
 use super::auth::{self, PairedDevice};
 
@@ -68,7 +69,7 @@ pub(crate) struct PairingSession {
 impl PairingSession {
     pub(crate) fn regenerate(
         &self,
-        paths: &HostPaths,
+        db: &Connection,
         addresses: Vec<RemoteAccessAddress>,
     ) -> Result<(), String> {
         let mut active = self
@@ -77,10 +78,10 @@ impl PairingSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *active = None;
         if addresses.is_empty() {
-            storage::clear_remote_pairing(&storage::open_with_paths(paths)?)?;
+            storage::clear_remote_pairing(db)?;
             return Err("Remote WebUI needs a valid access address".to_owned());
         }
-        let pairing = auth::issue_pairing(paths)?;
+        let pairing = auth::issue_pairing(db)?;
         *active = Some(ActivePairing {
             secret_hash: auth::hash_credential(&pairing.secret),
             secret: pairing.secret,
@@ -137,7 +138,7 @@ impl PairingSession {
 
     pub(crate) fn exchange(
         &self,
-        paths: &HostPaths,
+        db: &mut Connection,
         secret: &str,
         address_id: &str,
         request_id: &str,
@@ -160,13 +161,12 @@ impl PairingSession {
             .find(|address| address.id == address_id)
             .ok_or(PairingError::InvalidRequest("unknown pairing address"))?;
         let request_hash = auth::hash_credential(request_id);
-        let mut db = storage::open_with_paths(paths).map_err(PairingError::Internal)?;
         if let Some(receipt) = pairing.receipts.get(address_id) {
             if receipt.request_hash != request_hash {
                 return Err(PairingError::AlreadyUsed);
             }
             let device = storage::authenticate_remote_device(
-                &db,
+                db,
                 &auth::hash_credential(&receipt.paired.token),
                 storage::now_ms(),
             )
@@ -198,7 +198,7 @@ impl PairingSession {
         paired.device.display_name = Some(display_name.trim_end().to_owned());
         let exhausted = pairing.receipts.len() + 1 == pairing.addresses.len();
         if !storage::insert_remote_pairing_device(
-            &mut db,
+            db,
             &pairing.secret_hash,
             &paired.device,
             &auth::hash_credential(&paired.token),
