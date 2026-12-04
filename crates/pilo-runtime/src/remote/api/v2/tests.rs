@@ -1551,13 +1551,25 @@ for line in sys.stdin:
             tokio::join!(call("chat.rpc", prompt.clone()), call("chat.rpc", prompt));
         assert_eq!(first, retry);
         let expected = json!({ "sessionKey": key, "sessionPath": dir.join("saved.jsonl"), "piSessionId": "pi-id" });
-        let synced = call(
-            "session.sync",
-            json!({
-                "sessionKey": key, "since": 0, "waitMs": 2000,
-            }),
-        )
-        .await;
+        let synced = tokio::time::timeout(Duration::from_secs(3), async {
+            let mut since = 0;
+            loop {
+                let synced = call(
+                    "session.sync",
+                    json!({ "sessionKey": key, "since": since, "waitMs": 2000 }),
+                )
+                .await;
+                let patches = synced["patches"].as_array().expect("session patches");
+                if temporary || patches.iter().any(|patch| patch["kind"] == "binding") {
+                    break synced;
+                }
+                if let Some(last) = patches.last() {
+                    since = last["version"].as_u64().unwrap();
+                }
+            }
+        })
+        .await
+        .expect("draft binding did not arrive");
         let binding = synced["patches"]
             .as_array()
             .into_iter()

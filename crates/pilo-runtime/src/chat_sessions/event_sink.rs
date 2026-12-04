@@ -242,7 +242,7 @@ impl ChatEventSink {
         self.events.send_observed(
             envelope,
             || !self.closed.load(Ordering::Acquire),
-            |event| self.turn.observe(event),
+            |event| self.turn.observe(&self.events, event),
         );
     }
 
@@ -331,7 +331,10 @@ mod tests {
     #[test]
     fn a_closed_pis_stop_cannot_reset_its_successors_queue() {
         let sink = ChatEventSink {
-            turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
+            turn: Arc::new(super::super::turn_projection::SessionTurn::new(
+                r#"["p","s"]"#,
+                true,
+            )),
             events: RuntimeEventBus::default(),
             session_key: r#"["p","s"]"#.into(),
             project_id: "p".into(),
@@ -373,7 +376,9 @@ mod tests {
     #[test]
     fn compaction_completion_does_not_clear_an_active_turn() {
         let sink = ChatEventSink {
-            turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
+            turn: Arc::new(super::super::turn_projection::SessionTurn::new(
+                "session", true,
+            )),
             events: RuntimeEventBus::default(),
             session_key: "session".to_owned(),
             project_id: "project".to_owned(),
@@ -417,7 +422,9 @@ mod tests {
     #[test]
     fn rejected_prompt_rolls_back_only_the_prompt_that_set_active_turn() {
         let sink = ChatEventSink {
-            turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
+            turn: Arc::new(super::super::turn_projection::SessionTurn::new(
+                "session", true,
+            )),
             events: RuntimeEventBus::default(),
             session_key: "session".to_owned(),
             project_id: "project".to_owned(),
@@ -480,7 +487,9 @@ mod tests {
     async fn initialization_failure_returns_captured_stderr_without_waiting_for_timeout() {
         let (sender, response) = oneshot::channel();
         let sink = ChatEventSink {
-            turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
+            turn: Arc::new(super::super::turn_projection::SessionTurn::new(
+                "session", true,
+            )),
             events: RuntimeEventBus::default(),
             session_key: "session".to_owned(),
             project_id: "project".to_owned(),

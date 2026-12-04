@@ -92,6 +92,7 @@ impl ChatProcess {
             let _path = self.session_path.lock().unwrap_or_else(|e| e.into_inner());
             self.closed.store(true, Ordering::Release);
         }
+        self.turn.close(&self.events);
         if let Some(sender) = reply.take() {
             let _ = sender.send(Err("project is closing".to_owned()));
         }
@@ -375,10 +376,12 @@ impl ChatSessions {
                     _ if launch.no_session
                         && crate::session_ops::is_cli_session_key(session_key) =>
                     {
-                        turn_projection::SessionTurn::new_in_memory()
+                        turn_projection::SessionTurn::new_in_memory(session_key)
                     }
-                    pilo_domain::ConnectionKind::Local => turn_projection::SessionTurn::new(true),
-                    _ => turn_projection::SessionTurn::new_remote(reader),
+                    pilo_domain::ConnectionKind::Local => {
+                        turn_projection::SessionTurn::new(session_key, true)
+                    }
+                    _ => turn_projection::SessionTurn::new_remote(session_key, reader),
                 };
                 if session_path.is_none() && !launch.no_session {
                     turn = turn.allow_unwritten();
@@ -386,6 +389,7 @@ impl ChatSessions {
                         turn.auto_title = StdMutex::new(auto_title::AutoTitle::Waiting(None));
                     }
                 }
+                let closed = Arc::clone(&turn.closed);
                 let process = Arc::new(ChatProcess {
                     events: events.clone(),
                     turn: Arc::new(turn),
@@ -404,7 +408,7 @@ impl ChatSessions {
                     active_turn: Arc::new(AtomicBool::new(false)),
                     compacting: Arc::new(AtomicBool::new(false)),
                     pending_prompt_id: Arc::new(StdMutex::new(None)),
-                    closed: Arc::new(AtomicBool::new(false)),
+                    closed,
                     last_used: AtomicU64::new(usage_sequence),
                 });
                 registry

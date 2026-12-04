@@ -15,6 +15,7 @@ use crate::{
     chat_sessions::event_sink::ChatEventSink,
     events::{
         EventBatch, EventQueueLimits, RuntimeEventEnvelope, RuntimeEventSink, RuntimeLogStream,
+        SessionPatch, SyncResult,
     },
 };
 
@@ -45,9 +46,11 @@ impl Drop for Jsonl {
 }
 
 pub(super) fn sink(local: bool) -> ChatEventSink {
+    let turn = Arc::new(SessionTurn::new("session", local));
+    let closed = Arc::clone(&turn.closed);
     ChatEventSink {
         events: RuntimeEventBus::default(),
-        turn: Arc::new(SessionTurn::new(local)),
+        turn,
         session_key: "session".to_owned(),
         project_id: "project".to_owned(),
         control_reply: Arc::new(StdMutex::new(None)),
@@ -58,7 +61,7 @@ pub(super) fn sink(local: bool) -> ChatEventSink {
         active_turn: Arc::new(AtomicBool::new(false)),
         compacting: Arc::new(AtomicBool::new(false)),
         pending_prompt_id: Arc::new(StdMutex::new(None)),
-        closed: Arc::new(AtomicBool::new(false)),
+        closed,
         queues: Arc::default(),
     }
 }
@@ -108,6 +111,267 @@ fn settled() -> RuntimeEvent {
 }
 fn agent_start(sink: &ChatEventSink) {
     sink.turn.agent_start(&sink.events, 1);
+}
+
+fn patches(sink: &ChatEventSink, since: u64) -> Vec<Arc<SessionPatch>> {
+    let SyncResult::Patches(patches) = sink
+        .events
+        .sessions()
+        .get(&sink.session_key)
+        .unwrap()
+        .sync(since)
+    else {
+        panic!("expected retained patches");
+    };
+    patches
+}
+
+#[tokio::test]
+async fn transcript_patches_append_update_and_settle_with_projected_metadata() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    agent_start(&sink);
+    sink.send_user_message_start(
+        1,
+        "prompt".into(),
+        json!([{"type":"image","data":"AA==","mimeType":"image/png"}]),
+    );
+    let observed = [
+        RuntimeEvent::AssistantMessageStart { generation: 1 },
+        text("one"),
+        text("two"),
+        RuntimeEvent::ToolExecutionStart {
+            generation: 1,
+            tool_call_id: "t".into(),
+            tool_name: "read".into(),
+            args: json!({"path":"README.md"}),
+        },
+        RuntimeEvent::ToolExecutionUpdate {
+            generation: 1,
+            tool_call_id: "t".into(),
+            tool_name: "read".into(),
+            args: json!({}),
+            partial_result: json!({"content":"partial"}),
+        },
+        RuntimeEvent::ToolExecutionEnd {
+            generation: 1,
+            tool_call_id: "t".into(),
+            tool_name: "read".into(),
+            result: json!({"content":"done"}),
+            is_error: false,
+        },
+    ];
+    for (index, event) in observed.iter().enumerate() {
+        sink.send_at(event.clone(), 100 + index as i64);
+    }
+    sink.send_at(settled(), 110);
+
+    let patches = patches(&sink, 0);
+    assert_eq!(patches.len(), observed.len() + 3);
+    assert!(
+        patches
+            .iter()
+            .all(|patch| patch.kind == PatchKind::Transcript)
+    );
+    let id = patches[0].body["ops"][0]["turn"]["turnId"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        patches[0].body,
+        json!({"ops":[{"op":"append_turn","turn":{"turnId":id,"generation":1,"events":[]}}]})
+    );
+    assert_eq!(
+        patches[1].body["ops"][0]["fields"]["events"],
+        json!([user()])
+    );
+    let images = &patches[1].body["ops"][0]["fields"]["userImages"][0];
+    assert_eq!(images["userIndex"], 0);
+    assert_eq!(images["images"][0]["mimeType"], "image/png");
+    for (index, (patch, event)) in patches[2..].iter().zip(&observed).enumerate() {
+        let op = &patch.body["ops"][0];
+        assert_eq!(op["op"], "update_turn");
+        assert_eq!(op["turnId"], id);
+        assert_eq!(op["fields"]["events"], json!([event]));
+        assert_eq!(op["fields"]["timestampMs"], 100 + index as i64);
+    }
+    let op = &patches.last().unwrap().body["ops"][0];
+    assert_eq!(op["fields"]["settled"], json!(settled()));
+    assert_eq!(op["fields"]["liveStartedAtMs"], Value::Null);
+    assert!(op["fields"]["liveElapsedMs"].is_number());
+    assert_eq!(
+        sink.events
+            .sessions()
+            .get(&sink.session_key)
+            .unwrap()
+            .snapshot()
+            .state[&PatchKind::Transcript],
+        json!({"generation":1,"turnId":null,"live":"idle"})
+    );
+}
+
+#[tokio::test]
+async fn transcript_patches_replace_generations_and_invalidate_reattached_tails() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    let first = patches(&sink, 0).pop().unwrap();
+    let first_id = first.body["ops"][0]["turn"]["turnId"].as_u64().unwrap();
+    sink.send(RuntimeEvent::ProcessState {
+        generation: 2,
+        state: PiProcessState::Starting,
+    });
+    sink.send(text("stale"));
+    let after_restart = patches(&sink, first.version);
+    assert_eq!(after_restart.len(), 1);
+    assert_eq!(
+        after_restart[0].body,
+        json!({"ops":[{"op":"replace_tail","fromTurnId":first_id,"turns":[]}]})
+    );
+    let mut next = start(&file, PromptMode::Idle);
+    next.generation = 2;
+    sink.turn
+        .send_prompt(&sink.events, next, || async { Ok(()) })
+        .await
+        .unwrap();
+    let next = patches(&sink, after_restart[0].version).pop().unwrap();
+    let second_id = next.body["ops"][0]["turn"]["turnId"].as_u64().unwrap();
+    assert!(second_id > first_id);
+    sink.send(RuntimeEvent::PiReattached {
+        generation: 2,
+        active: true,
+        compacting: false,
+    });
+    let reattached = patches(&sink, next.version).pop().unwrap();
+    let third_id = reattached.body["ops"][1]["turnId"].as_u64().unwrap();
+    assert!(third_id > second_id);
+    assert_eq!(
+        reattached.body,
+        json!({"ops":[{"op":"replace_tail","fromTurnId":second_id,"turns":[]},{"op":"truncate","turnId":third_id}]})
+    );
+    let channel = sink.events.sessions().get(&sink.session_key).unwrap();
+    let SyncResult::Snapshot(snapshot) = channel.sync(u64::MAX) else {
+        panic!("expected a snapshot for an invalid cursor");
+    };
+    assert_eq!(snapshot.version, reattached.version);
+    assert_eq!(
+        snapshot.state[&PatchKind::Transcript],
+        json!({"generation":2,"turnId":third_id,"live":"truncated"})
+    );
+}
+
+#[tokio::test]
+async fn transcript_patch_cut_includes_other_kinds_and_replays_events_after_the_read_started() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    agent_start(&sink);
+    sink.send(user());
+    sink.send(text("before"));
+    let other = sink
+        .events
+        .sessions()
+        .publish(&sink.session_key, PatchKind::Binding, json!({}));
+    let tool = RuntimeEvent::ToolExecutionStart {
+        generation: 1,
+        tool_call_id: "t".into(),
+        tool_name: "read".into(),
+        args: json!({}),
+    };
+    let cut = sink
+        .turn
+        .snapshot_with_reader(
+            &sink.events,
+            &sink.session_key,
+            TranscriptWindow::default(),
+            |_| async {
+                sink.send(tool.clone());
+                sink.send(text("after"));
+                Ok(json!({}))
+            },
+        )
+        .await
+        .unwrap();
+    let TurnLive::Active { events } = cut.live else {
+        panic!("expected an active cut");
+    };
+    assert_eq!(cut.version, other.version);
+    let later = patches(&sink, cut.version);
+    assert_eq!(later.len(), 2);
+    let mut reconstructed = events.iter().map(|event| json!(event)).collect::<Vec<_>>();
+    for patch in &later {
+        let op = &patch.body["ops"][0];
+        assert_eq!(op["turnId"], json!(cut.turn_id));
+        reconstructed.extend(op["fields"]["events"].as_array().unwrap().iter().cloned());
+    }
+    let head = sink
+        .turn
+        .snapshot_with_reader(
+            &sink.events,
+            &sink.session_key,
+            TranscriptWindow::default(),
+            |_| async { Ok(json!({})) },
+        )
+        .await
+        .unwrap();
+    assert_eq!(head.version, later.last().unwrap().version);
+    assert_eq!(head.turn_id, cut.turn_id);
+    assert_eq!(json!(head.live)["events"], json!(reconstructed));
+}
+
+#[tokio::test]
+async fn failed_history_read_cuts_the_snapshot_at_its_truncation_patch() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    let before = patches(&sink, 0).pop().unwrap();
+    let snapshot = sink
+        .turn
+        .snapshot_with_reader(
+            &sink.events,
+            &sink.session_key,
+            TranscriptWindow::default(),
+            |_| async { Err("history unavailable".to_owned()) },
+        )
+        .await
+        .unwrap();
+    let truncated = patches(&sink, before.version).pop().unwrap();
+    assert_eq!(snapshot.version, truncated.version);
+    assert_eq!(snapshot.live, TurnLive::Truncated);
+    assert_eq!(
+        truncated.body,
+        json!({"ops":[{"op":"truncate","turnId":snapshot.turn_id}]})
+    );
+}
+
+#[tokio::test]
+async fn transcript_patches_stop_retaining_after_overflow_and_close_the_turn() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    agent_start(&sink);
+    let mut all = sink.events.sessions().subscribe_all();
+    sink.send(text(&"x".repeat(64 * 1024)));
+    let notice = all.try_recv().unwrap();
+    assert!(notice.truncated);
+    assert_eq!(notice.body, Value::Null);
+    assert_eq!(
+        patches(&sink, notice.version - 1)[0].version,
+        notice.version
+    );
+
+    sink.send(text(&"x".repeat(16 * 1024 * 1024)));
+    let truncate = all.try_recv().unwrap();
+    assert_eq!(truncate.body["ops"][0]["op"], "truncate");
+    assert_eq!(live(&sink), TurnLive::Truncated);
+    sink.send(text("not retained"));
+    assert!(all.try_recv().is_err());
+    sink.closed.store(true, Ordering::Release);
+    sink.turn.close(&sink.events);
+    agent_start(&sink);
+    let stop = all.try_recv().unwrap();
+    assert_eq!(stop.body["ops"][0]["fields"]["settled"]["state"], "stopped");
+    assert!(all.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -452,7 +716,7 @@ async fn failed_or_rejected_steers_do_not_authorize_a_queued_follow_up() {
 
 #[tokio::test]
 async fn remote_snapshot_is_truncated_without_reading_history() {
-    let turn = SessionTurn::new(false);
+    let turn = SessionTurn::new("remote-session", false);
     let events = RuntimeEventBus::default();
     let mut reads = 0;
     let snapshot = turn

@@ -8,10 +8,12 @@ use std::{
 };
 
 use crate::events::{
-    PiProcessState, RuntimeEvent, RuntimeEventBus, SequencedRuntimeEvent,
+    PatchKind, PiProcessState, RuntimeEvent, RuntimeEventBus, RuntimeEventEnvelope,
+    SequencedRuntimeEvent,
     turn_projection::{TurnLimits, TurnLive, TurnProjection},
 };
 use pilo_protocol::markers::STREAM_GUARD;
+use serde_json::json;
 
 use crate::{
     server_pi::SessionSnapshotReader,
@@ -37,6 +39,8 @@ pub(super) struct PromptStart {
 }
 
 pub(super) struct SessionTurn {
+    session_key: String,
+    pub(super) closed: Arc<AtomicBool>,
     enabled: bool,
     in_memory: bool,
     track_started_draft: bool,
@@ -85,10 +89,15 @@ async fn local_session_unwritten(path: &str) -> bool {
     )
 }
 
+fn elapsed_ms(started_at: Option<(i64, Instant)>) -> Option<u64> {
+    started_at.and_then(|(_, instant)| u64::try_from(instant.elapsed().as_millis()).ok())
+}
+
 struct TurnState {
     base: Option<Arc<TurnBase>>,
     projection: TurnProjection,
     generation: u64,
+    turn_id: Option<u64>,
     sequence: u64,
     revision: u64,
     running: bool,
@@ -102,7 +111,26 @@ struct TurnState {
     started_draft: Option<StartedDraft>,
 }
 
+#[derive(Clone, Copy)]
+struct PatchCut {
+    generation: u64,
+    turn_id: Option<u64>,
+    started_at: Option<(i64, Instant)>,
+    abort_unconfirmed: bool,
+    truncated: bool,
+}
+
 impl TurnState {
+    fn patch_cut(&self) -> PatchCut {
+        PatchCut {
+            generation: self.generation,
+            turn_id: self.turn_id,
+            started_at: self.started_at,
+            abort_unconfirmed: self.abort_unconfirmed,
+            truncated: matches!(self.projection.snapshot().live, TurnLive::Truncated),
+        }
+    }
+
     fn idle(&self) -> bool {
         matches!(self.projection.snapshot().live, TurnLive::Idle)
     }
@@ -149,6 +177,135 @@ impl TurnState {
 }
 
 impl SessionTurn {
+    fn channel_version(&self, events: &RuntimeEventBus) -> u64 {
+        events
+            .sessions()
+            .get(&self.session_key)
+            .map_or(0, |channel| channel.version())
+    }
+
+    fn publish_change(
+        &self,
+        events: &RuntimeEventBus,
+        state: &mut TurnState,
+        before: PatchCut,
+        observed: Option<(&RuntimeEventEnvelope, bool)>,
+    ) {
+        let live = state.projection.snapshot().live;
+        let reattached = observed.is_some_and(|(envelope, _)| {
+            matches!(
+                &envelope.event,
+                RuntimeEvent::PiReattached { active: true, .. }
+            )
+        });
+        let replaced = before.generation != state.generation || reattached;
+        state.turn_id = if matches!(live, TurnLive::Idle) {
+            None
+        } else if let Some(id) = before.turn_id.filter(|_| !replaced) {
+            Some(id)
+        } else {
+            // The channel's version floor survives Pi process and channel replacement.
+            Some(events.sessions().channel(&self.session_key).version() + 1)
+        };
+        let mut ops = Vec::new();
+        if replaced || before.turn_id.is_none() {
+            let turn = match &live {
+                TurnLive::Active { events } => {
+                    let mut turn = json!({
+                        "turnId": state.turn_id,
+                        "generation": state.generation,
+                        "events": events,
+                    });
+                    if let Some((started_at, _)) = state.started_at {
+                        turn["startedAtMs"] = json!(started_at);
+                    }
+                    if let Some(images) = state.projection.user_images() {
+                        turn["userImages"] = json!(images);
+                    }
+                    Some(turn)
+                }
+                _ => None,
+            };
+            if let Some(id) = before.turn_id {
+                ops.push(json!({ "op": "replace_tail", "fromTurnId": id, "turns": turn.into_iter().collect::<Vec<_>>() }));
+            } else if let Some(turn) = turn {
+                ops.push(json!({ "op": "append_turn", "turn": turn }));
+            }
+        } else if let Some(id) = before.turn_id {
+            let mut fields = serde_json::Map::new();
+            if let Some((envelope, retained)) = observed {
+                let settled = matches!(
+                    envelope.event,
+                    RuntimeEvent::AssistantMessageEnd { .. }
+                        | RuntimeEvent::PiReattached { active: false, .. }
+                        | RuntimeEvent::RuntimeError { .. }
+                        | RuntimeEvent::ProcessState {
+                            state: PiProcessState::Stopped | PiProcessState::Failed,
+                            ..
+                        }
+                );
+                if settled {
+                    fields.insert("settled".into(), json!(envelope.event));
+                } else if retained {
+                    fields.insert("events".into(), json!([envelope.event]));
+                    if !envelope.images.is_empty()
+                        && let Some(images) = state.projection.user_images()
+                        && let Some(last) = images.last()
+                    {
+                        fields.insert("userImages".into(), json!([last]));
+                    }
+                }
+                if (settled || retained)
+                    && let Some(timestamp) = envelope.timestamp_ms
+                {
+                    fields.insert("timestampMs".into(), json!(timestamp));
+                }
+            }
+            if state.turn_id.is_none() && !fields.contains_key("settled") {
+                ops.push(json!({ "op": "replace_tail", "fromTurnId": id, "turns": [] }));
+            } else {
+                if before.started_at != state.started_at {
+                    fields.insert(
+                        "liveStartedAtMs".into(),
+                        json!(state.started_at.map(|(ms, _)| ms)),
+                    );
+                }
+                if before.started_at != state.started_at || fields.contains_key("settled") {
+                    let started_at = if fields.contains_key("settled") {
+                        before.started_at
+                    } else {
+                        state.started_at
+                    };
+                    fields.insert("liveElapsedMs".into(), json!(elapsed_ms(started_at)));
+                }
+                if before.abort_unconfirmed != state.abort_unconfirmed {
+                    fields.insert("abortUnconfirmed".into(), json!(state.abort_unconfirmed));
+                }
+                if !fields.is_empty() {
+                    ops.push(json!({ "op": "update_turn", "turnId": id, "fields": fields }));
+                }
+            }
+        }
+        if matches!(live, TurnLive::Truncated)
+            && (!before.truncated || replaced || before.turn_id.is_none())
+        {
+            ops.push(json!({ "op": "truncate", "turnId": state.turn_id }));
+        }
+        if !ops.is_empty() {
+            let live = match live {
+                TurnLive::Idle => "idle",
+                TurnLive::Active { .. } => "active",
+                TurnLive::Truncated => "truncated",
+            };
+            events.sessions().publish_with_state(
+                &self.session_key,
+                PatchKind::Transcript,
+                json!({ "ops": ops }),
+                json!({ "generation": state.generation, "turnId": state.turn_id, "live": live }),
+            );
+        }
+    }
+
     pub(super) async fn snapshot(
         &self,
         events: &RuntimeEventBus,
@@ -285,8 +442,10 @@ impl SessionTurn {
                 user_images,
                 base,
                 generation,
+                turn_id,
                 revision,
                 event_sequence,
+                version,
                 started_at,
                 abort_unconfirmed,
             ) = events.with_publish_lock(|| {
@@ -299,8 +458,10 @@ impl SessionTurn {
                     state.projection.user_images(),
                     state.base.clone(),
                     state.generation,
+                    state.turn_id,
                     state.revision,
                     events.latest_sequence(),
+                    self.channel_version(events),
                     state.started_at,
                     state.abort_unconfirmed,
                 )
@@ -325,9 +486,8 @@ impl SessionTurn {
                     Ok(history) => history,
                     Err(_) if matches!(live, TurnLive::Idle) && attempt < 2 => continue,
                     Err(_) => {
-                        live = TurnLive::Truncated;
-                        if let Some(base) = &base {
-                            events.with_publish_lock(|| {
+                        if let Some(base) = &base
+                            && events.with_publish_lock(|| {
                                 let mut state = self
                                     .state
                                     .lock()
@@ -336,12 +496,21 @@ impl SessionTurn {
                                     .base
                                     .as_ref()
                                     .is_some_and(|current| Arc::ptr_eq(current, base))
+                                    && !self.closed.load(Ordering::Acquire)
                                 {
+                                    let before = state.patch_cut();
                                     state.projection.truncate();
                                     state.revision = state.revision.wrapping_add(1);
+                                    self.publish_change(events, &mut state, before, None);
+                                    true
+                                } else {
+                                    false
                                 }
-                            });
+                            })
+                        {
+                            continue;
                         }
+                        live = TurnLive::Truncated;
                         empty_transcript_history(window)?
                     }
                 }
@@ -350,13 +519,14 @@ impl SessionTurn {
                 .filter(|_| matches!(live, TurnLive::Active { .. }))
                 .map(|(timestamp, _)| timestamp);
             // A truncated turn can still have a known start, e.g. a queued user echo.
-            let live_elapsed_ms = started_at
-                .filter(|_| !matches!(live, TurnLive::Idle))
-                .and_then(|(_, instant)| u64::try_from(instant.elapsed().as_millis()).ok());
+            let live_elapsed_ms =
+                elapsed_ms(started_at.filter(|_| !matches!(live, TurnLive::Idle)));
             return Ok(TranscriptSnapshot {
+                version,
                 event_sequence,
                 session_key: session_key.to_owned(),
                 generation,
+                turn_id,
                 history,
                 live_started_at_ms,
                 live_elapsed_ms,
@@ -372,7 +542,7 @@ impl SessionTurn {
         Err("session changed while transcript was being read; retry the snapshot".to_owned())
     }
 
-    pub(super) fn new(enabled: bool) -> Self {
+    pub(super) fn new(session_key: &str, enabled: bool) -> Self {
         let mut projection = TurnProjection::new(TurnLimits {
             max_events: 2048,
             max_bytes: 16 * 1024 * 1024,
@@ -381,6 +551,8 @@ impl SessionTurn {
             projection.truncate();
         }
         Self {
+            session_key: session_key.to_owned(),
+            closed: Arc::default(),
             enabled,
             in_memory: false,
             track_started_draft: false,
@@ -391,6 +563,7 @@ impl SessionTurn {
                 base: None,
                 projection,
                 generation: 0,
+                turn_id: None,
                 sequence: 0,
                 revision: 0,
                 running: false,
@@ -406,17 +579,17 @@ impl SessionTurn {
         }
     }
 
-    pub(super) fn new_in_memory() -> Self {
+    pub(super) fn new_in_memory(session_key: &str) -> Self {
         Self {
             in_memory: true,
-            ..Self::new(true)
+            ..Self::new(session_key, true)
         }
     }
 
-    pub(super) fn new_remote(reader: SessionSnapshotReader) -> Self {
+    pub(super) fn new_remote(session_key: &str, reader: SessionSnapshotReader) -> Self {
         Self {
             remote: Some(reader),
-            ..Self::new(true)
+            ..Self::new(session_key, true)
         }
     }
 
@@ -474,16 +647,24 @@ impl SessionTurn {
         mode: PromptMode,
     ) {
         let token = events.with_publish_lock(|| {
+            if self.closed.load(Ordering::Acquire) {
+                return None;
+            }
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = state.patch_cut();
             if !state.generation(generation) {
                 return None;
             }
             if !self.enabled {
                 state.projection.truncate();
+                self.publish_change(events, &mut state, before, None);
                 return None;
+            }
+            if before.generation != generation {
+                self.publish_change(events, &mut state, before, None);
             }
             match mode {
                 PromptMode::Steer => {
@@ -539,6 +720,9 @@ impl SessionTurn {
             (None, _) => None,
         };
         events.with_publish_lock(|| {
+            if self.closed.load(Ordering::Acquire) {
+                return;
+            }
             let mut state = self
                 .state
                 .lock()
@@ -546,9 +730,11 @@ impl SessionTurn {
             if state.generation != token.0 {
                 return;
             }
+            let before = state.patch_cut();
             if (state.generation, state.sequence, state.revision) != token {
                 state.projection.truncate();
                 state.prompt_id = prompt_id;
+                self.publish_change(events, &mut state, before, None);
                 return;
             }
             if let Some(base) = base.filter(|base| {
@@ -567,17 +753,23 @@ impl SessionTurn {
             state.expected_users.push_back(prompt_id.clone());
             state.prompt_id = prompt_id;
             state.revision = state.revision.wrapping_add(1);
+            self.publish_change(events, &mut state, before, None);
         });
     }
 
     pub(super) fn prompt_failed(&self, events: &RuntimeEventBus, prompt_id: Option<&str>) {
         events.with_publish_lock(|| {
+            if self.closed.load(Ordering::Acquire) {
+                return;
+            }
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.enabled && state.prompt_id.as_deref() == prompt_id && !state.running {
+                let before = state.patch_cut();
                 state.reset();
+                self.publish_change(events, &mut state, before, None);
             } else {
                 state.cancel_user(prompt_id);
             }
@@ -586,10 +778,14 @@ impl SessionTurn {
 
     pub(super) fn agent_start(&self, events: &RuntimeEventBus, generation: u64) {
         events.with_publish_lock(|| {
+            if self.closed.load(Ordering::Acquire) {
+                return;
+            }
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = state.patch_cut();
             if !state.generation(generation) {
                 return;
             }
@@ -600,11 +796,30 @@ impl SessionTurn {
             state.running = true;
             state.abort_unconfirmed = false;
             state.revision = state.revision.wrapping_add(1);
+            self.publish_change(events, &mut state, before, None);
+        });
+    }
+
+    pub(super) fn close(&self, events: &RuntimeEventBus) {
+        events.with_publish_lock(|| {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = state.patch_cut();
+            if before.turn_id.is_some() {
+                let outcome = RuntimeEventEnvelope::global(RuntimeEvent::ProcessState {
+                    generation: state.generation,
+                    state: PiProcessState::Stopped,
+                });
+                state.reset();
+                self.publish_change(events, &mut state, before, Some((&outcome, false)));
+            }
         });
     }
 
     // Called only inside RuntimeEventBus's sequence-assignment lock.
-    pub(super) fn observe(&self, sequenced: &SequencedRuntimeEvent) {
+    pub(super) fn observe(&self, events: &RuntimeEventBus, sequenced: &SequencedRuntimeEvent) {
         let mut state = self
             .state
             .lock()
@@ -612,11 +827,23 @@ impl SessionTurn {
         state.sequence = sequenced.sequence;
         state.revision = state.revision.wrapping_add(1);
         let event = &sequenced.event.event;
+        let before = state.patch_cut();
         if let Some(generation) = event.generation()
             && !state.generation(generation)
         {
             return;
         }
+        let retained = self.project_observed(&mut state, &sequenced.event);
+        self.publish_change(
+            events,
+            &mut state,
+            before,
+            Some((&sequenced.event, retained)),
+        );
+    }
+
+    fn project_observed(&self, state: &mut TurnState, envelope: &RuntimeEventEnvelope) -> bool {
+        let event = &envelope.event;
         if let RuntimeEvent::ExtensionUiRequest { request, .. } = event
             && request.method == "setWidget"
             && request.widget_key.as_deref() == Some(STREAM_GUARD)
@@ -626,11 +853,11 @@ impl SessionTurn {
                 .as_ref()
                 .and_then(|lines| lines.first());
             state.abort_unconfirmed = status.is_some_and(|status| status == "abort_unconfirmed");
-            return;
+            return false;
         }
         if !self.enabled {
             state.projection.truncate();
-            return;
+            return false;
         }
         match event {
             RuntimeEvent::PiReattached { active, .. } => {
@@ -641,30 +868,30 @@ impl SessionTurn {
                     state.projection.truncate();
                 }
                 state.running = *active;
-                return;
+                return false;
             }
             RuntimeEvent::AssistantMessageEnd { .. } => {
                 // Pi has persisted the conversation by the end of the turn.
                 self.mark_persisted();
                 state.reset();
-                return;
+                return false;
             }
             RuntimeEvent::UserMessageStart { text, .. } => {
                 if self.track_started_draft && state.started_draft.is_none() {
                     // Keep a bounded sidebar title even after this turn settles.
                     state.started_draft = Some(StartedDraft {
                         title: text.trim_start().chars().take(160).collect(),
-                        started_at: sequenced.event.timestamp_ms,
+                        started_at: envelope.timestamp_ms,
                     });
                 }
                 state.running = true;
                 state.abort_unconfirmed = false;
                 state.step_has_output = false;
                 state.last_text_snapshot.clear();
-                state.started_at = sequenced.event.timestamp_ms.map(|ms| (ms, Instant::now()));
+                state.started_at = envelope.timestamp_ms.map(|ms| (ms, Instant::now()));
                 if state.expected_users.pop_front().is_none() {
                     state.projection.truncate();
-                    return;
+                    return false;
                 }
             }
             RuntimeEvent::AssistantMessageStart { .. } => {
@@ -672,10 +899,10 @@ impl SessionTurn {
                 state.step_has_output = false;
                 if !state.active() {
                     state.projection.truncate();
-                    return;
+                    return false;
                 }
                 if state.started_at.is_none() {
-                    state.started_at = sequenced.event.timestamp_ms.map(|ms| (ms, Instant::now()));
+                    state.started_at = envelope.timestamp_ms.map(|ms| (ms, Instant::now()));
                 }
             }
             RuntimeEvent::AssistantTextSnapshot { text, .. } => {
@@ -686,7 +913,7 @@ impl SessionTurn {
                 }
                 if !state.active() {
                     state.projection.truncate();
-                    return;
+                    return false;
                 }
             }
             RuntimeEvent::AssistantTextDelta { delta, .. }
@@ -697,7 +924,7 @@ impl SessionTurn {
                 }
                 if !state.active() {
                     state.projection.truncate();
-                    return;
+                    return false;
                 }
             }
             RuntimeEvent::AssistantThinkingStart { .. }
@@ -709,7 +936,7 @@ impl SessionTurn {
                 state.step_has_output = true;
                 if !state.active() {
                     state.projection.truncate();
-                    return;
+                    return false;
                 }
             }
             RuntimeEvent::AutoRetryStart { .. } => {
@@ -723,10 +950,10 @@ impl SessionTurn {
                 } else {
                     state.projection.truncate();
                 }
-                return;
+                return false;
             }
             RuntimeEvent::CompactionStart { .. } => {
-                return;
+                return false;
             }
             RuntimeEvent::CompactionEnd {
                 will_retry: true, ..
@@ -734,7 +961,7 @@ impl SessionTurn {
                 if state.active() || state.running {
                     state.projection.truncate();
                 }
-                return;
+                return false;
             }
             RuntimeEvent::CompactionEnd {
                 will_retry: false,
@@ -747,7 +974,7 @@ impl SessionTurn {
                 state.started_at = None;
             }
             RuntimeEvent::CompactionEnd { .. } => {
-                return;
+                return false;
             }
             RuntimeEvent::RuntimeError { .. }
             | RuntimeEvent::ProcessState {
@@ -759,7 +986,7 @@ impl SessionTurn {
                 if state.active() {
                     state.projection.truncate();
                 }
-                return;
+                return false;
             }
             RuntimeEvent::RpcMessage { message, .. }
                 if message["type"] == "response"
@@ -774,7 +1001,7 @@ impl SessionTurn {
                     if id == state.prompt_id.as_deref() {
                         if !state.running {
                             state.reset();
-                            return;
+                            return false;
                         }
                         state.projection.truncate();
                     }
@@ -792,14 +1019,16 @@ impl SessionTurn {
             _ => {}
         }
         if state.active() {
-            if sequenced.event.images.is_empty() {
+            if envelope.images.is_empty() {
                 state.projection.push(event.clone());
             } else {
                 state
                     .projection
-                    .push_with_images(event.clone(), sequenced.event.images.clone());
+                    .push_with_images(event.clone(), envelope.images.clone());
             }
+            return state.active();
         }
+        false
     }
 }
 
