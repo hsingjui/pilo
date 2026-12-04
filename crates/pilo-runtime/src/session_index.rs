@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, HashMap},
     sync::{Arc, Weak},
 };
@@ -9,7 +8,8 @@ use pilo_protocol::SessionFile;
 use rusqlite::{Connection as SqliteConnection, Transaction, TransactionBehavior};
 use serde_json::Value;
 
-use pilo_domain::{Project, SessionIndexEntry, SessionReconcileResult};
+use pilo_domain::{ConnectionKind, Project, SessionIndexEntry, SessionReconcileResult};
+use pilo_shared::paths::windows_compare_key;
 
 use super::{
     pi_workspace,
@@ -25,26 +25,15 @@ pub(crate) enum SessionScanClient<'a> {
 
 const INITIAL_SESSION_INDEX_LIMIT: usize = 10;
 pub const BACKGROUND_SESSION_INDEX_BATCH: usize = 64;
-/// 只剥离 Windows verbatim 前缀；普通路径（含 POSIX 路径）原样返回，
-/// 不解析 `..`、不做大小写归并。
-fn windows_verbatim_path(value: &str) -> Cow<'_, str> {
-    if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
-        return Cow::Owned(format!(r"\\{rest}"));
-    }
-    match value.strip_prefix(r"\\?\") {
-        Some(rest) => Cow::Borrowed(rest),
-        None => Cow::Borrowed(value),
-    }
-}
-
 /// 会话头 cwd 是否属于该项目。Windows 上 `fs::canonicalize` 会把项目路径写成
 /// `\\?\C:\...`，而 Pi 写入会话头的 cwd 是普通形式；两者是同一目录，比较前必须归一化，
 /// 否则带前缀的项目会把所有会话都过滤掉（索引永远为空）。
-fn session_cwd_matches(header_cwd: Option<&str>, project_path: &str) -> bool {
+fn session_cwd_matches(header_cwd: Option<&str>, project_path: &str, local_windows: bool) -> bool {
     let Some(cwd) = header_cwd else {
         return false;
     };
-    cwd == project_path || windows_verbatim_path(cwd) == windows_verbatim_path(project_path)
+    cwd == project_path
+        || (local_windows && windows_compare_key(cwd) == windows_compare_key(project_path))
 }
 
 #[derive(Default)]
@@ -246,6 +235,7 @@ pub(crate) async fn reconcile(
         if !session_cwd_matches(
             file.header.get("cwd").and_then(Value::as_str),
             &session_project.path,
+            cfg!(windows) && matches!(session_project.connection.kind, ConnectionKind::Local),
         ) {
             continue;
         }
@@ -311,6 +301,7 @@ pub(crate) async fn reconcile_paths(
         if !session_cwd_matches(
             file.header.get("cwd").and_then(Value::as_str),
             &session_project.path,
+            cfg!(windows) && matches!(session_project.connection.kind, ConnectionKind::Local),
         ) {
             continue;
         }
@@ -633,7 +624,7 @@ mod tests {
             (Some("/root/code/pilo"), "/root/code/other", false),
         ] {
             assert_eq!(
-                session_cwd_matches(header_cwd, project_path),
+                session_cwd_matches(header_cwd, project_path, true),
                 expected,
                 "cwd={header_cwd:?} project={project_path}"
             );
@@ -642,14 +633,30 @@ mod tests {
 
     #[test]
     fn verbatim_windows_paths_lose_their_prefix() {
+        use pilo_shared::paths::strip_verbatim;
+
         for (input, expected) in [
             (r"\\?\UNC\server\share\code", r"\\server\share\code"),
             (r"\\?\E:\my_projects\pilo", r"E:\my_projects\pilo"),
             (r"E:\my_projects\pilo", r"E:\my_projects\pilo"),
             ("/root/code/pilo", "/root/code/pilo"),
         ] {
-            assert_eq!(windows_verbatim_path(input), expected, "input={input}");
+            assert_eq!(strip_verbatim(input), expected, "input={input}");
         }
+    }
+
+    #[test]
+    fn session_cwd_uses_windows_comparison_only_for_local_windows() {
+        assert!(session_cwd_matches(
+            Some("//?/e:/My_Projects/Pilo"),
+            r"E:\my_projects\pilo",
+            true
+        ));
+        assert!(!session_cwd_matches(
+            Some("/root/Code/pilo"),
+            "/root/code/pilo",
+            false
+        ));
     }
 
     fn indexed(name: Option<&str>, file_size: u64, file_mtime_ns: u64) -> SessionIndexEntry {

@@ -282,6 +282,7 @@ mod windows_shortcut {
         sync::Once,
     };
 
+    use pilo_shared::paths::windows_compare_key;
     use windows::{
         Win32::{
             Storage::EnhancedStorage::{
@@ -487,22 +488,17 @@ mod windows_shortcut {
         path
     }
 
-    fn normalize_windows_path(path: &Path) -> String {
-        let raw = path.to_string_lossy();
-        let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{rest}")
-        } else {
-            raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_owned()
-        };
-        stripped.replace('/', "\\").to_ascii_lowercase()
-    }
-
     fn same_executable_path(left: &Path, right: &Path) -> bool {
-        if normalize_windows_path(left) == normalize_windows_path(right) {
+        if windows_compare_key(&left.to_string_lossy())
+            == windows_compare_key(&right.to_string_lossy())
+        {
             return true;
         }
         match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
-            (Ok(a), Ok(b)) => normalize_windows_path(&a) == normalize_windows_path(&b),
+            (Ok(a), Ok(b)) => {
+                windows_compare_key(&a.to_string_lossy())
+                    == windows_compare_key(&b.to_string_lossy())
+            }
             _ => false,
         }
     }

@@ -1,4 +1,5 @@
 mod file_links;
+pub mod paths;
 mod runtime;
 
 pub use file_links::{MAX_PREVIEW_BYTES, check_system_extension, check_system_header};
