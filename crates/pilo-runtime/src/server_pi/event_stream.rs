@@ -33,7 +33,8 @@ fn observe_pi_event(
     }
     if data.get("type").and_then(Value::as_str) == Some("extension_ui_request")
         && data.get("method").and_then(Value::as_str) == Some("setWidget")
-        && data.get("widgetKey").and_then(Value::as_str) == Some("pilo.cache-keep-alive.v1")
+        && data.get("widgetKey").and_then(Value::as_str)
+            == Some(pilo_protocol::markers::CACHE_KEEP_ALIVE)
         && let Some(lines) = data.get("widgetLines").and_then(Value::as_array)
         && lines.len() == 1
         && let Some(line) = lines[0].as_str().filter(|line| line.len() <= 4096)
@@ -47,7 +48,8 @@ fn observe_pi_event(
     }
     if data.get("type").and_then(Value::as_str) == Some("extension_ui_request")
         && data.get("method").and_then(Value::as_str) == Some("setWidget")
-        && data.get("widgetKey").and_then(Value::as_str) == Some("pilo.next-prompt.ready.v1")
+        && data.get("widgetKey").and_then(Value::as_str)
+            == Some(pilo_protocol::markers::NEXT_PROMPT_READY)
     {
         state.next_prompt_ready.store(
             data.get("widgetLines") == Some(&json!(["ready"])),

@@ -1,10 +1,12 @@
+import { PILO_MARKERS } from "./markers.js";
+
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 const PROGRESS_TIMEOUT_MS = 180_000;
 const ABORT_CONFIRMATION_MS = 10_000;
-const ABORT_STATUS = "pilo.stream-guard.v1";
+const ABORT_STATUS = PILO_MARKERS.STREAM_GUARD;
 const ERROR_PREFIX = "PILO_STREAM_STALLED:";
-const TURN_COMPLETED = "pilo.turn-completed.v1";
-const STALL_QUEUE_BARRIER = "pilo.stall-queue-barrier.v1";
+const TURN_COMPLETED = PILO_MARKERS.TURN_COMPLETED;
+const STALL_QUEUE_BARRIER = PILO_MARKERS.STALL_QUEUE_BARRIER;
 
 function clearTimer(current) {
 	clearTimeout(current.timer);

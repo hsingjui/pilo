@@ -3,6 +3,7 @@ import { ChatFixture, Pilo } from "app/native";
 
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import { decodeNextPromptResult } from "@shared/next-prompt";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 import type { NextPromptRequest } from "@shared/next-prompt-types";
 import { createNativeHostClient } from "../client/native-transport";
 
@@ -77,7 +78,7 @@ async function run() {
 		await eventually(
 			(event) =>
 				event.type === "extension_ui_request" &&
-				event.widgetKey === "pilo.next-prompt.ready.v1" &&
+				event.widgetKey === PILO_MARKERS.NEXT_PROMPT_READY &&
 				event.widgetLines?.[0] === "ready",
 		);
 

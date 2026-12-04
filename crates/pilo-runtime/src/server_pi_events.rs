@@ -1,3 +1,4 @@
+use pilo_protocol::markers;
 use serde_json::{Value, json};
 
 use super::{
@@ -7,7 +8,6 @@ use super::{
 };
 
 const MAX_BUFFERED_RUNTIME_EVENTS: usize = 128;
-pub(crate) const STREAM_GUARD_WIDGET_KEY: &str = "pilo.stream-guard.v1";
 
 pub(super) fn trace_pi_transport_event(stream_id: &str, data: &Value) {
     let Some(event_type) = data.get("type").and_then(Value::as_str) else {
@@ -17,14 +17,14 @@ pub(super) fn trace_pi_transport_event(stream_id: &str, data: &Value) {
         && data.get("method").and_then(Value::as_str) == Some("setWidget")
     {
         match data.get("widgetKey").and_then(Value::as_str) {
-            Some(STREAM_GUARD_WIDGET_KEY) => trace_stream_guard(stream_id, data),
-            Some("pilo.next-prompt.ready.v1") => runtime_trace(
+            Some(markers::STREAM_GUARD) => trace_stream_guard(stream_id, data),
+            Some(markers::NEXT_PROMPT_READY) => runtime_trace(
                 "next_prompt.ready",
                 None,
                 Some(stream_id),
                 json!({ "ready": data.get("widgetLines") == Some(&json!(["ready"])) }),
             ),
-            Some("pilo.next-prompt.v1") => {
+            Some(markers::NEXT_PROMPT) => {
                 let Some(lines) = data.get("widgetLines").and_then(Value::as_array) else {
                     return;
                 };

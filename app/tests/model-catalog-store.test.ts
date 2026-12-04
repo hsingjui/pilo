@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 
 import type { ProjectPiModels } from "@shared/api/pi-models-types";
 import type { PiAgentState, PiModel } from "@shared/api/pi-runtime-types";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 import type { ProjectModelScope } from "@shared/project-model-scope";
 import { ModelCatalogStore } from "../state/model-catalog";
 import { scriptedClient } from "./scripted-app-client";
@@ -117,7 +118,7 @@ test("refresh probes through the catalog extension and persists", async () => {
 						type: "extension_ui_request",
 						sessionKey,
 						id: "req-1",
-						title: "pilo-model-catalog:v1",
+						title: PILO_MARKERS.MODEL_CATALOG,
 						message: JSON.stringify(payload),
 					}),
 				);

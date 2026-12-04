@@ -1,6 +1,7 @@
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
+import { PILO_MARKERS } from "./markers.js";
 
-const WIDGET_KEY = "pilo.cache-keep-alive.v1";
+const WIDGET_KEY = PILO_MARKERS.CACHE_KEEP_ALIVE;
 const INTERVAL_RATIO = 0.9;
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_SNAPSHOT_CHARACTERS = 16 * 1024 * 1024;

@@ -3,6 +3,7 @@ import { ChatFixture, Pilo } from "app/native";
 import { createNativeHostClient } from "../client/native-transport";
 import type { PiloRuntimeEvent } from "@shared/api/pi-runtime-types";
 import { decodeNextPromptResult } from "@shared/next-prompt";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 
 const sessionKey = "nsh-next-prompt-fixture";
 const status = signal("checking next-prompt request");
@@ -56,7 +57,7 @@ async function expectError(promise: Promise<unknown>, message: string) {
 
 const isReady = (event: PiloRuntimeEvent) =>
 	event.type === "extension_ui_request" &&
-	event.widgetKey === "pilo.next-prompt.ready.v1";
+	event.widgetKey === PILO_MARKERS.NEXT_PROMPT_READY;
 
 async function run() {
 	const real = host.params.realPi === true;
