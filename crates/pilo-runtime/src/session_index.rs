@@ -288,9 +288,9 @@ pub(crate) async fn reconcile_paths(
     project: &Project,
     paths: &[String],
     removed_paths: &[String],
-) -> Result<usize, String> {
+) -> Result<(usize, Vec<String>), String> {
     if paths.is_empty() && removed_paths.is_empty() {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     }
     let session_project =
         pi_workspace::resolve_session_project_with_paths(host_paths, database, project).await?;
@@ -305,9 +305,12 @@ pub(crate) async fn reconcile_paths(
         .write(move |db| {
             let transaction = write_transaction(db)?;
             let mut changed = 0_usize;
+            let mut removed_names = Vec::new();
             for path in &removed_paths {
-                if storage::remove_session_for_project(&transaction, &project.id, path)? {
+                let names = storage::remove_session_for_project(&transaction, &project.id, path)?;
+                if !names.is_empty() {
                     changed += 1;
+                    removed_names.extend(names);
                 }
             }
             for file in files {
@@ -344,7 +347,7 @@ pub(crate) async fn reconcile_paths(
                 changed += 1;
             }
             transaction.commit().map_err(|error| error.to_string())?;
-            Ok(changed)
+            Ok((changed, removed_names))
         })
         .await
 }

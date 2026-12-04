@@ -357,6 +357,17 @@ pub async fn session_refresh_unwatched(
     Ok(session_reconcile(runtime, project_id).await?.sessions)
 }
 
+/// Drops the Host queues of sessions an index pass removed.
+pub(crate) fn forget_removed_queues(runtime: &Runtime, project_id: &str, names: &[String]) {
+    if !names.is_empty() {
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        runtime
+            .chat_sessions
+            .queues()
+            .forget_session(project_id, &names);
+    }
+}
+
 // Callers hold the project's index lock across the scan and commit.
 pub(crate) async fn reconcile_project_sessions(
     runtime: &Runtime,
@@ -364,13 +375,7 @@ pub(crate) async fn reconcile_project_sessions(
     client: SessionScanClient<'_>,
 ) -> Result<SessionReconcileResult, String> {
     let work = session_index::reconcile(&runtime.paths, &runtime.db, client, project).await?;
-    let removed: Vec<_> = work.removed_names.iter().map(String::as_str).collect();
-    if !removed.is_empty() {
-        runtime
-            .chat_sessions
-            .queues()
-            .forget_session(&project.id, &removed);
-    }
+    forget_removed_queues(runtime, &project.id, &work.removed_names);
     if !work.deferred_paths.is_empty() {
         let should_start_background_index = {
             let mut manager = runtime
@@ -449,7 +454,8 @@ pub(crate) async fn reconcile_project_sessions(
                         .await
                     };
                     match result.await {
-                        Ok(indexed) => {
+                        Ok((indexed, removed)) => {
+                            forget_removed_queues(&runtime, &background_project.id, &removed);
                             indexed_total += indexed;
                             background_manager
                                 .lock()

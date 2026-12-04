@@ -60,6 +60,10 @@ impl RuntimeEventSink for ChatEventSink {
 
 impl ChatEventSink {
     fn publish(&self, event: RuntimeEvent, timestamp_ms: Option<i64>, images: Vec<LiveUserImage>) {
+        // A closed sink belongs to a stopped Pi; its late reports must not touch a successor.
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
         match &event {
             RuntimeEvent::ProcessState {
                 state: PiProcessState::Failed | PiProcessState::Stopped,
@@ -69,14 +73,10 @@ impl ChatEventSink {
                 steering,
                 follow_up,
                 ..
-            } if !self.closed.load(Ordering::Acquire) => {
-                self.queues
-                    .observe_pi(&self.session_key, steering, follow_up)
-            }
+            } => self
+                .queues
+                .observe_pi(&self.session_key, steering, follow_up),
             _ => {}
-        }
-        if self.closed.load(Ordering::Acquire) {
-            return;
         }
         let completed_turn = matches!(
             &event,

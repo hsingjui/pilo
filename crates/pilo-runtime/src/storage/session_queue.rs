@@ -77,8 +77,23 @@ pub(crate) fn replace_session_queue(
     Ok(())
 }
 
+/// Deletes a deleted session's stored queues under every name that keys them.
+pub(crate) fn delete_session_queues(
+    tx: &Transaction<'_>,
+    project_id: &str,
+    names: &[String],
+) -> Result<(), String> {
+    for name in names {
+        tx.execute(
+            "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2",
+            params![project_id, saved_session_key(project_id, name)],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// The chat session key the UI uses for a saved session.
-#[cfg(test)]
 pub(crate) fn saved_session_key(project_id: &str, session_path: &str) -> String {
     serde_json::to_string(&[project_id, session_path]).unwrap_or_default()
 }

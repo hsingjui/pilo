@@ -237,13 +237,17 @@ pub(crate) fn session_names(
     Ok(names)
 }
 
+/// Deletes the session's rows and returns the names that keyed it, or none
+/// when it was not indexed.
 fn delete_session_rows(
     tx: &Transaction<'_>,
     project_id: &str,
     session_path: &str,
     pi_session_id: &str,
-) -> Result<usize, String> {
-    // The Host queue removes its own rows when the session is forgotten.
+) -> Result<Vec<String>, String> {
+    let names = session_names(tx, project_id, session_path, pi_session_id)?;
+    // In the same transaction, so a restart never restores a deleted session's queue.
+    super::session_queue::delete_session_queues(tx, project_id, &names)?;
     super::clear_next_prompts_for_path(tx, project_id, session_path)?;
     tx.execute(
         "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
@@ -262,18 +266,20 @@ fn delete_session_rows(
         )
         .map_err(|error| error.to_string())?;
     }
-    tx.execute(
-        "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
-        params![project_id, session_path],
-    )
-    .map_err(|error| error.to_string())
+    let deleted = tx
+        .execute(
+            "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
+            params![project_id, session_path],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(if deleted > 0 { names } else { Vec::new() })
 }
 
 pub fn remove_session_for_project(
     tx: &Transaction<'_>,
     project_id: &str,
     session_path: &str,
-) -> Result<bool, String> {
+) -> Result<Vec<String>, String> {
     let pi_session_id = tx
         .query_row(
             "SELECT pi_session_id FROM sessions WHERE project_id=?1 AND session_path=?2",
@@ -284,9 +290,9 @@ pub fn remove_session_for_project(
         .map_err(|error| error.to_string())?;
     let Some(pi_session_id) = pi_session_id else {
         super::clear_next_prompts_for_path(tx, project_id, session_path)?;
-        return Ok(false);
+        return Ok(Vec::new());
     };
-    Ok(delete_session_rows(tx, project_id, session_path, &pi_session_id)? > 0)
+    delete_session_rows(tx, project_id, session_path, &pi_session_id)
 }
 
 pub fn remove_missing_sessions(
@@ -309,13 +315,9 @@ pub fn remove_missing_sessions(
     let mut names = Vec::new();
     for (session_path, pi_session_id) in existing {
         if !paths.contains(session_path.as_str()) {
-            names.extend(session_names(
-                tx,
-                project_id,
-                &session_path,
-                &pi_session_id,
-            )?);
-            removed += delete_session_rows(tx, project_id, &session_path, &pi_session_id)? as u64;
+            let deleted = delete_session_rows(tx, project_id, &session_path, &pi_session_id)?;
+            removed += u64::from(!deleted.is_empty());
+            names.extend(deleted);
         }
     }
     Ok((removed, names))
@@ -410,8 +412,16 @@ mod tests {
     fn explicit_session_removal_cleans_up_only_the_matching_alias() {
         let mut db = session_cleanup_fixture();
         let tx = db.transaction().unwrap();
-        assert!(remove_session_for_project(&tx, "first", "/missing.jsonl").unwrap());
-        assert!(!remove_session_for_project(&tx, "first", "/missing.jsonl").unwrap());
+        assert!(
+            !remove_session_for_project(&tx, "first", "/missing.jsonl")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            remove_session_for_project(&tx, "first", "/missing.jsonl")
+                .unwrap()
+                .is_empty()
+        );
         tx.commit().unwrap();
 
         assert_eq!(

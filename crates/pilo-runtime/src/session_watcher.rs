@@ -465,8 +465,9 @@ impl WatchEvents {
             )
             .await
             {
-                Ok(0) => return,
-                Ok(_) => {
+                Ok((0, _)) => return,
+                Ok((_, removed)) => {
+                    session_api::forget_removed_queues(runtime, &project.id, &removed);
                     self.publish_indexed(runtime);
                     return;
                 }

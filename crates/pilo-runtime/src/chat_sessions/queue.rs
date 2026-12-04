@@ -250,7 +250,12 @@ impl SessionQueue {
     pub(crate) fn replay(&mut self) -> Vec<(String, Value)> {
         self.entries
             .iter_mut()
-            .filter(|entry| entry.in_pi() && !entry.owner.is_empty())
+            // An unconfirmed entry may have reached Pi; only the user sends it again.
+            .filter(|entry| {
+                entry.in_pi()
+                    && !entry.owner.is_empty()
+                    && entry.state != QueueEntryState::Unconfirmed
+            })
             .map(|entry| {
                 entry.state = QueueEntryState::SentToPi;
                 (entry.id.clone(), entry.command())
@@ -566,6 +571,11 @@ impl ChatQueues {
         })
     }
 
+    /// Refuses work for an instance that was closed.
+    pub(crate) fn ensure_open(&self, instance: &Arc<SessionInstance>) -> Result<(), String> {
+        self.try_update_instance(instance, |_| (false, ()))
+    }
+
     /// Applies `change` unless the instance is closed, which hands it back.
     fn apply_to<T, F>(&self, instance: &Arc<SessionInstance>, change: F) -> Result<T, F>
     where
@@ -709,6 +719,11 @@ impl ChatQueues {
         }
         for instance in &removed {
             instance.close();
+            instance
+                .stored
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .closed = true;
         }
         let Some((database, events)) = self.store.get() else {
             return;

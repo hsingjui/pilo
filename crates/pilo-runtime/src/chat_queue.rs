@@ -223,6 +223,8 @@ async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, 
     let instance = queues.instance(&session_key)?;
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
+    // Stop finds Pi by key; a closed instance must not stop its successor.
+    queues.ensure_open(&instance)?;
     // Pi reports the cleared queue before Stop returns; keep the entries to match it.
     let held = instance.read(|queue| queue.in_pi().cloned().collect::<Vec<_>>());
     let mut result = runtime
@@ -431,6 +433,9 @@ async fn dispatch(
     };
     let result = {
         let _policy = runtime.pi_resource_policy.read().await;
+        if queues.ensure_open(instance).is_err() {
+            return;
+        }
         // From here the command may reach Pi, so a cancelled send is no longer "unsent".
         unsent.armed = false;
         session_ops::call(runtime, instance.key(), command, false).await
@@ -475,9 +480,10 @@ async fn rebuild(
 ) -> Result<(), String> {
     let queues = runtime.chat_sessions.queues();
     // Pi reports its queue while it is cleared and refilled; hold those reports.
-    let mut rebuild = Rebuild::begin(queues, instance);
+    let mut rebuild = Rebuild::begin(queues, instance)?;
     let cleared = {
         let _policy = runtime.pi_resource_policy.read().await;
+        queues.ensure_open(instance)?;
         session_ops::call(
             runtime,
             instance.key(),
@@ -518,16 +524,16 @@ struct Rebuild<'a> {
 }
 
 impl<'a> Rebuild<'a> {
-    fn begin(queues: &'a ChatQueues, instance: &'a Arc<SessionInstance>) -> Self {
-        let _ = queues.try_update_instance(instance, |queue| {
+    fn begin(queues: &'a ChatQueues, instance: &'a Arc<SessionInstance>) -> Result<Self, String> {
+        queues.try_update_instance(instance, |queue| {
             queue.begin_rebuild();
             (false, ())
-        });
-        Self {
+        })?;
+        Ok(Self {
             queues,
             instance,
             unsent: Vec::new(),
-        }
+        })
     }
 }
 
@@ -626,7 +632,7 @@ mod tests {
         });
         // Model a successful Pi clear and hold its empty queue update.
         let instance = queues.instance(key).unwrap();
-        let mut rebuild = Rebuild::begin(queues, &instance);
+        let mut rebuild = Rebuild::begin(queues, &instance).unwrap();
         queues.observe_pi(key, &[], &[]);
         let (entry_id, command) = queues
             .update(key, |queue| (true, queue.replay()))

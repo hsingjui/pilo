@@ -186,7 +186,7 @@ impl SessionChannel {
         kind: PatchKind,
         body: Value,
     ) -> Arc<SessionPatch> {
-        let mut patch = SessionPatch {
+        let patch = SessionPatch {
             session_key: self.session_key.clone(),
             version,
             kind,
@@ -194,15 +194,13 @@ impl SessionChannel {
             truncated: false,
             bytes: 0,
         };
-        let mut size = PayloadSize::default();
-        patch.bytes = serde_json::to_writer(&mut size, &patch).map_or(usize::MAX, |()| size.0);
-        let patch = Arc::new(patch);
+        let patch = measured(patch);
         ring.push(Arc::clone(&patch));
         let _ = self.live.send(Arc::clone(&patch));
         let feed = if patch.bytes <= ALL_SESSIONS_MAX_PATCH_BYTES {
             Arc::clone(&patch)
         } else {
-            Arc::new(SessionPatch {
+            measured(SessionPatch {
                 session_key: patch.session_key.clone(),
                 version,
                 kind,
@@ -392,6 +390,13 @@ impl SessionChannels {
             map.remove(&channel.session_key);
         }
     }
+}
+
+/// Records the patch's encoded size, measured once as it is published.
+fn measured(mut patch: SessionPatch) -> Arc<SessionPatch> {
+    let mut size = PayloadSize::default();
+    patch.bytes = serde_json::to_writer(&mut size, &patch).map_or(usize::MAX, |()| size.0);
+    Arc::new(patch)
 }
 
 #[cfg(test)]
