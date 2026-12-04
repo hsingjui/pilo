@@ -18,6 +18,7 @@ mod live_images;
 mod model;
 #[cfg(test)]
 mod recovery_tests;
+mod session_channel;
 mod session_reads;
 mod stream;
 mod trace;
@@ -25,6 +26,9 @@ pub mod turn_projection;
 
 pub(crate) use live_images::LIVE_IMAGE_PREFIX;
 pub use model::*;
+pub use session_channel::{
+    PatchKind, SessionChannel, SessionChannels, SessionPatch, SessionSnapshot, SyncResult,
+};
 pub use stream::{EventBatch, EventQueueLimits, EventStream};
 use trace::traceable_runtime_event;
 
@@ -182,6 +186,7 @@ pub struct RuntimeEventBus {
     external_activity_refreshes: session_reads::ExternalActivityRefreshes,
     session_completions: Arc<StdMutex<session_reads::SessionCompletionQueue>>,
     live_images: Arc<StdMutex<live_images::LiveImages>>,
+    sessions: SessionChannels,
 }
 
 impl Default for RuntimeEventBus {
@@ -203,11 +208,16 @@ impl Default for RuntimeEventBus {
                 session_reads::SessionCompletionQueue::default(),
             )),
             live_images: Arc::default(),
+            sessions: SessionChannels::default(),
         }
     }
 }
 
 impl RuntimeEventBus {
+    pub(crate) fn sessions(&self) -> &SessionChannels {
+        &self.sessions
+    }
+
     pub(crate) fn remember_live_images(
         &self,
         project_id: &str,
