@@ -433,7 +433,6 @@ impl ChatQueues {
         gate
     }
 
-    /// Runs `change` on the session's queue and publishes the result when it reports a change.
     /// Like `try_update`, but a deleted session's change is discarded, as Pi
     /// reports for it are.
     pub(crate) fn update<T>(
@@ -441,21 +440,8 @@ impl ChatQueues {
         session_key: &str,
         change: impl FnOnce(&mut SessionQueue) -> (bool, T),
     ) -> T {
-        let mut change = Some(change);
-        match self.try_update(session_key, |queue| {
-            change.take().map_or((false, None), |change| {
-                let (changed, value) = change(queue);
-                (changed, Some(value))
-            })
-        }) {
-            Ok(Some(value)) => value,
-            _ => {
-                let change = change
-                    .take()
-                    .map_or_else(|| unreachable!(), |change| change);
-                change(&mut SessionQueue::default()).1
-            }
-        }
+        self.apply(session_key, change)
+            .unwrap_or_else(|change| change(&mut SessionQueue::default()).1)
     }
 
     fn is_deleted(&self, session_key: &str) -> bool {
@@ -486,9 +472,18 @@ impl ChatQueues {
         session_key: &str,
         change: impl FnOnce(&mut SessionQueue) -> (bool, T),
     ) -> Result<T, String> {
+        self.apply(session_key, change)
+            .map_err(|_| DELETED_SESSION.to_owned())
+    }
+
+    /// Applies `change` unless the session was deleted, which hands it back.
+    fn apply<T, F>(&self, session_key: &str, change: F) -> Result<T, F>
+    where
+        F: FnOnce(&mut SessionQueue) -> (bool, T),
+    {
         let mut sessions = self.lock();
         if self.is_deleted(session_key) {
-            return Err(DELETED_SESSION.to_owned());
+            return Err(change);
         }
         let (changed, value) = change(sessions.entry(session_key.to_owned()).or_default());
         // Publish before the lock is released so readers never see an unpublished queue.
