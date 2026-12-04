@@ -4,6 +4,7 @@ use serde::Deserialize;
 use tokio::{process::Command, time::timeout};
 
 use pilo_domain::{ConnectionKind, Project};
+use pilo_shared::paths::strip_verbatim;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -265,12 +266,7 @@ pub(crate) async fn open(
     let target = match &project.connection.kind {
         ConnectionKind::Local if cfg!(windows) => {
             // Explorer and Windows PowerShell need normal drive/UNC paths.
-            let target = if let Some(unc) = target.strip_prefix(r"\\?\UNC\") {
-                format!(r"\\{unc}")
-            } else {
-                target.strip_prefix(r"\\?\").unwrap_or(target).to_owned()
-            };
-            PathBuf::from(target)
+            PathBuf::from(strip_verbatim(target).as_ref())
         }
         ConnectionKind::Local => PathBuf::from(target),
         _ if matches!(app, ProjectApp::Rex) => {

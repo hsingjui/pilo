@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Arc};
 
-use pilo_shared::{binary_fingerprint, runtime_directory};
+use pilo_shared::{binary_fingerprint, paths::strip_verbatim, runtime_directory};
 use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -319,7 +319,8 @@ async fn deploy_server_wsl(
     let artifact = diagnostics
         .stage("artifact")
         .finish(server_artifact(target).await)?;
-    let source = normalize_windows_path_for_wsl(&artifact.path.to_string_lossy());
+    let artifact_path = artifact.path.to_string_lossy();
+    let source = strip_verbatim(&artifact_path);
     // The deploy script is content-addressed: reuse requires the installed
     // binary to fingerprint exactly like the current build, so the ready check
     // never trusts a stale or corrupted file.
@@ -337,7 +338,7 @@ async fn deploy_server_wsl(
         "-c",
         &install_script,
         "pilo-deploy",
-        &source,
+        source.as_ref(),
     ]);
     super::hide_console_window(&mut command);
     let output = tokio::time::timeout(
@@ -362,13 +363,6 @@ async fn deploy_server_wsl(
         "failed to deploy pilo-server to WSL '{distro}': {}",
         stderr.trim()
     ))
-}
-
-fn normalize_windows_path_for_wsl(value: &str) -> String {
-    if let Some(value) = value.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{value}");
-    }
-    value.strip_prefix(r"\\?\").unwrap_or(value).to_owned()
 }
 
 async fn server_artifact(target: ServerTarget) -> Result<Arc<ServerArtifact>, String> {

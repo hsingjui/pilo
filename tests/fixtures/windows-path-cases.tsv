@@ -1,0 +1,12 @@
+\\?\C:\Users\Dev\Repo	C:\Users\Dev\Repo	c:/users/dev/repo
+\\?\UNC\SERVER\Share\Repo	\\SERVER\Share\Repo	//server/share/repo
+\\?\unc\SERVER\Share	\\SERVER\Share	//server/share
+//?/D:/Work/Repo	D:/Work/Repo	d:/work/repo
+//?/UnC/SERVER/Share	//SERVER/Share	//server/share
+//?\C:\Users/Dev	C:\Users/Dev	c:/users/dev
+c:/USERS/dev/REPO	c:/USERS/dev/REPO	c:/users/dev/repo
+\\SERVER\Share\Repo	\\SERVER\Share\Repo	//server/share/repo
+C:\DÉMO\工作区	C:\DÉMO\工作区	c:/démo/工作区
+/home/Dev/Repo	/home/Dev/Repo	/home/dev/repo
+\\?\Volume{ABC}\Repo	\\?\Volume{ABC}\Repo	//?/volume{abc}/repo
+\\?\C:relative	\\?\C:relative	//?/c:relative
