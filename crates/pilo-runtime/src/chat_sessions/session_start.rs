@@ -54,9 +54,35 @@ impl ChatSessions {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
+        let prediction = (!process.no_session
+            && session
+                .builtin_extensions()
+                .contains(&pilo_protocol::BuiltinExtension::NextPrompt))
+        .then(|| servers.host_runtime().ok())
+        .flatten()
+        .map(|runtime| {
+            crate::next_prompt::NextPromptObserver::new(
+                &runtime,
+                project.id.clone(),
+                session_key.to_owned(),
+            )
+        });
         let turn = Arc::clone(&process.turn);
         let turn_events = events.clone();
+        let prediction_at_start = prediction.clone();
+        let path_at_start = Arc::clone(&process.session_path);
+        let closed = Arc::clone(&process.closed);
         session.observe_agent_starts(move |generation| {
+            if let Some(prediction) = &prediction_at_start
+                && !closed.load(Ordering::Acquire)
+            {
+                prediction.started(
+                    path_at_start
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone(),
+                );
+            }
             turn.agent_start(&turn_events, generation);
         });
         runtime_trace(
@@ -72,6 +98,7 @@ impl ChatSessions {
         let sink = AutoTitleSink {
             process: Arc::downgrade(process),
             servers: Arc::downgrade(&servers),
+            prediction,
             chat: ChatEventSink {
                 turn: Arc::clone(&process.turn),
                 events,

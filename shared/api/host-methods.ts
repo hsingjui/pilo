@@ -53,6 +53,7 @@ import type {
 	NextPromptModel,
 	NextPromptRequest,
 	NextPromptSettings,
+	SavedNextPrompt,
 } from "@shared/next-prompt-types";
 import type {
 	ProjectModelScope,
@@ -380,6 +381,14 @@ export type HostApiMethods = {
 		params: { request: NextPromptRequest };
 		result: void;
 	};
+	"nextPrompt.get": {
+		params: { projectId: string; sessionId: string };
+		result: SavedNextPrompt | null;
+	};
+	"nextPrompt.dismiss": {
+		params: { projectId: string; sessionId: string; requestId: string };
+		result: void;
+	};
 	"promptEnhancement.settings.get": {
 		params: { connectionId: string };
 		result: PromptEnhancementSettings;
@@ -648,6 +657,8 @@ export const HOST_API_METHOD_META: Record<
 	"nextPrompt.settings.get": { scope: "chat", kind: "json" },
 	"nextPrompt.settings.set": { scope: "chat", kind: "json" },
 	"nextPrompt.request": { scope: "chat", kind: "json" },
+	"nextPrompt.get": { scope: "chat", kind: "json" },
+	"nextPrompt.dismiss": { scope: "chat", kind: "json" },
 	"promptEnhancement.settings.get": { scope: "chat", kind: "json" },
 	"promptEnhancement.settings.set": { scope: "chat", kind: "json" },
 	"promptEnhancement.enhance": { scope: "chat", kind: "json" },

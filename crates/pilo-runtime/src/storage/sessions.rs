@@ -216,6 +216,7 @@ pub fn remove_session_for_project(
     project_id: &str,
     session_path: &str,
 ) -> Result<bool, String> {
+    super::clear_next_prompts_for_path(db, project_id, session_path)?;
     let removed = db
         .execute(
             "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
@@ -255,6 +256,7 @@ pub fn remove_missing_sessions(
     let mut removed = 0;
     for session_path in existing {
         if !paths.contains(session_path.as_str()) {
+            super::clear_next_prompts_for_path(db, project_id, &session_path)?;
             removed += db
                 .execute(
                     "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",

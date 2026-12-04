@@ -20,9 +20,9 @@ const SESSION_HISTORY_DISK_CACHE_MAX_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const SESSION_HISTORY_DISK_INDEX_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SessionFileFingerprint {
-    pub(super) file_size: u64,
-    pub(super) file_mtime_ns: u64,
+pub(crate) struct SessionFileFingerprint {
+    pub(crate) file_size: u64,
+    pub(crate) file_mtime_ns: u64,
 }
 
 pub(super) type ImageLocations = Arc<HashMap<String, ImageLocation>>;

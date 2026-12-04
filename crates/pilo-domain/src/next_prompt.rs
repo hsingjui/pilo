@@ -16,6 +16,14 @@ pub struct NextPromptSettings {
     pub updated_at_ms: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedNextPrompt {
+    pub request_id: String,
+    pub text: Option<String>,
+    pub unavailable: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NextPromptRequest {

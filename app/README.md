@@ -120,7 +120,15 @@ ready chat and current enabled settings. Set `cancel: true` with the same
 request identity to cancel, even if the settings have since changed.
 Results arrive through `nextEvents` as `extension_ui_request` events with
 `method: "setWidget"`, `widgetKey: "pilo.next-prompt.v1"`, and one JSON result
-in `widgetLines`; match the session, generation, request ID, and revision.
+in `widgetLines`; match the session, generation, request ID, and revision. This
+request path is for older clients and temporary chats.
+
+For saved chats, the Host generates after the live turn settles and stores the
+latest suggestion separately from Pi history. `nextPrompt.get({ projectId,
+sessionId })` returns the record or `null`; `nextPrompt.dismiss({ projectId,
+sessionId, requestId })` removes only that record. Reopening or reconnecting reads
+the record without starting Pi. A draft or attachment only hides it; adopting,
+dismissing, or starting another turn clears it.
 
 `loadPromptEnhancementSettings(connectionId)` returns
 `{ connectionId, enabled, model, updatedAtMs }`, where `model` is

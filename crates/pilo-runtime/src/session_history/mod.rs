@@ -15,12 +15,13 @@ pub(crate) use transcript::{
     TranscriptBase, empty_transcript_history, read_transcript_history, record_transcript_base,
 };
 
-pub(crate) use cache::SessionHistoryCache;
 #[cfg(test)]
 pub(crate) use cache::cache_key;
+pub(crate) use cache::{SessionFileFingerprint, SessionHistoryCache};
 pub use images::read_history_image_bytes;
 pub(crate) use reader::{
-    RemoteTranscriptBase, read_remote_transcript_history, record_remote_transcript_base,
+    RemoteTranscriptBase, read_fingerprint, read_remote_transcript_history,
+    record_remote_transcript_base,
 };
 pub use reader::{read_history_json, read_history_window_json};
 

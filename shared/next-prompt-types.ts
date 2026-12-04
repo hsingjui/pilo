@@ -13,6 +13,11 @@ export type NextPromptRequest = {
 	revision: number;
 	cancel?: boolean;
 };
+export type SavedNextPrompt = {
+	requestId: string;
+	text: string | null;
+	unavailable: boolean;
+};
 export type NextPromptResult = {
 	requestId: string;
 	sessionId: string;

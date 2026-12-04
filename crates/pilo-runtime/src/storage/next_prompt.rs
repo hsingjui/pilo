@@ -1,6 +1,113 @@
 use rusqlite::{Connection as SqliteConnection, OptionalExtension, params};
 
-use pilo_domain::{NextPromptModel, NextPromptSettings};
+use pilo_domain::{NextPromptModel, NextPromptSettings, SavedNextPrompt};
+
+use crate::session_history::SessionFileFingerprint;
+
+pub(crate) struct SavedNextPromptRecord {
+    pub(crate) session_path: String,
+    pub(crate) fingerprint: SessionFileFingerprint,
+    pub(crate) suggestion: SavedNextPrompt,
+}
+
+pub(crate) fn get_saved_next_prompt(
+    db: &SqliteConnection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Option<SavedNextPromptRecord>, String> {
+    db.query_row(
+        "SELECT n.request_id,n.text,n.session_path,n.file_size,n.file_mtime_ns
+         FROM session_next_prompts n
+         JOIN projects p ON p.id=n.project_id
+         JOIN connection_next_prompt_settings s ON s.connection_id=p.connection_id
+         WHERE n.project_id=?1 AND n.session_id=?2 AND s.enabled=1
+           AND n.file_size IS NOT NULL AND n.file_mtime_ns IS NOT NULL
+           AND (n.text IS NOT NULL OR s.updated_at_ms=n.revision)",
+        params![project_id, session_id],
+        |row| {
+            let text: Option<String> = row.get(1)?;
+            Ok(SavedNextPromptRecord {
+                session_path: row.get(2)?,
+                fingerprint: SessionFileFingerprint {
+                    file_size: row.get(3)?,
+                    file_mtime_ns: row.get(4)?,
+                },
+                suggestion: SavedNextPrompt {
+                    request_id: row.get(0)?,
+                    unavailable: text.is_none(),
+                    text,
+                },
+            })
+        },
+    )
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn put_saved_next_prompt(
+    db: &SqliteConnection,
+    project_id: &str,
+    session_id: &str,
+    revision: u64,
+    record: &SavedNextPromptRecord,
+) -> Result<bool, String> {
+    db.execute(
+        "INSERT INTO session_next_prompts(
+           project_id,session_id,session_path,request_id,revision,text,file_size,file_mtime_ns
+         )
+         SELECT p.id,?2,?3,?4,?5,?6,?7,?8 FROM projects p
+         JOIN connection_next_prompt_settings s ON s.connection_id=p.connection_id
+         WHERE p.id=?1 AND s.enabled=1 AND s.updated_at_ms=?5
+         ON CONFLICT(project_id,session_id) DO UPDATE SET session_path=excluded.session_path,
+           request_id=excluded.request_id,revision=excluded.revision,text=excluded.text,
+           file_size=excluded.file_size,file_mtime_ns=excluded.file_mtime_ns",
+        params![
+            project_id,
+            session_id,
+            record.session_path,
+            record.suggestion.request_id,
+            revision,
+            record.suggestion.text,
+            record.fingerprint.file_size,
+            record.fingerprint.file_mtime_ns,
+        ],
+    )
+    .map(|changed| changed > 0)
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn dismiss_saved_next_prompt(
+    db: &SqliteConnection,
+    project_id: &str,
+    session_id: &str,
+    request_id: &str,
+) -> Result<bool, String> {
+    db.execute(
+        "DELETE FROM session_next_prompts WHERE project_id=?1 AND session_id=?2 AND request_id=?3",
+        params![project_id, session_id, request_id],
+    )
+    .map(|changed| changed > 0)
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn clear_next_prompts_for_path(
+    db: &SqliteConnection,
+    project_id: &str,
+    session_path: &str,
+) -> Result<Vec<String>, String> {
+    let mut statement = db
+        .prepare(
+            "DELETE FROM session_next_prompts WHERE project_id=?1 AND (session_path=?2 OR session_id=(
+               SELECT pi_session_id FROM sessions WHERE project_id=?1 AND session_path=?2
+             )) RETURNING session_id",
+        )
+        .map_err(|error| error.to_string())?;
+    statement
+        .query_map(params![project_id, session_path], |row| row.get(0))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
+}
 
 pub(crate) fn get_next_prompt_settings(
     db: &SqliteConnection,

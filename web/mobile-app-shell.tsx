@@ -37,7 +37,7 @@ import {
 import { followSavedAppearance } from "../app/shell/appearance";
 import { isAppLocaleReady, t } from "../app/shell/i18n";
 import { SessionLanding } from "../app/shell/landing";
-import { openChatTarget } from "../app/shell/open-chat";
+import { indexedChatSessionId, openChatTarget } from "../app/shell/open-chat";
 import {
 	openMarkdownFileLink,
 	openToolFilePath,
@@ -460,9 +460,13 @@ export function MobileAppShell(props: MobileAppShellProps) {
 							? currentProject.connection.id
 							: "",
 					sessionKey,
-					sessionId: currentConfig?.session?.sessionId ?? null,
+					sessionId:
+						currentConfig?.session?.sessionId ??
+						indexedChatSessionId(store.state(), target),
 					draft: draft.value,
-					hasAttachments: draft.images.length > 0,
+					hasAttachments:
+						draft.images.length > 0 ||
+						composer.mentionDraft().references.length > 0,
 					connected: connected(),
 					active: assistanceActive() && sessionKey === chatSessionKey(),
 					busy:

@@ -460,7 +460,6 @@ export function ChatComposer(props: ChatComposerProps) {
 
 	const submit = () => {
 		if (canPickSuggestion()) return;
-		if (hasContent() && !state().composing) props.assistance?.dismiss();
 		void store.submit(undefined, inputHandle?.submissionText());
 	};
 

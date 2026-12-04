@@ -445,6 +445,23 @@ pub const NEXT_PROMPT_REQUEST: Method = Method {
     ],
 };
 
+pub const NEXT_PROMPT_GET: Method = Method {
+    name: "nextPrompt.get",
+    params: &[
+        Param { name: "projectId", ty: "String", optional: false },
+        Param { name: "sessionId", ty: "String", optional: false },
+    ],
+};
+
+pub const NEXT_PROMPT_DISMISS: Method = Method {
+    name: "nextPrompt.dismiss",
+    params: &[
+        Param { name: "projectId", ty: "String", optional: false },
+        Param { name: "sessionId", ty: "String", optional: false },
+        Param { name: "requestId", ty: "String", optional: false },
+    ],
+};
+
 pub const PROMPT_ENHANCEMENT_SETTINGS_GET: Method = Method {
     name: "promptEnhancement.settings.get",
     params: &[

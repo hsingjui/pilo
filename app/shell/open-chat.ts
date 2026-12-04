@@ -79,6 +79,19 @@ export function openChatTarget(state: AppState): ChatTranscriptTarget | null {
 	};
 }
 
+/** Saved sessions may be shown without any running Pi process. */
+export function indexedChatSessionId(
+	state: AppState,
+	target: ChatTranscriptTarget | null,
+): string | null {
+	if (!target?.sessionPath) return null;
+	return (
+		state.sessionIndexes[target.projectId]?.sessions.find(
+			(entry) => entry.sessionPath === target.sessionPath,
+		)?.piSessionId ?? null
+	);
+}
+
 /**
  * Whether `next` is the new chat `previous` showed, now that Pi has named the
  * file it saves it to: the same chat, not another one to open again.

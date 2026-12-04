@@ -125,6 +125,18 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
            sort_order INTEGER NOT NULL DEFAULT 0
          );
          CREATE INDEX IF NOT EXISTS idx_projects_recent ON projects(last_opened_at_ms DESC);
+         CREATE TABLE IF NOT EXISTS session_next_prompts (
+           project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+           session_id TEXT NOT NULL,
+           session_path TEXT NOT NULL,
+           request_id TEXT NOT NULL,
+           revision INTEGER NOT NULL,
+           text TEXT,
+           file_size INTEGER,
+           file_mtime_ns INTEGER,
+           PRIMARY KEY(project_id, session_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_session_next_prompts_path ON session_next_prompts(project_id, session_path);
          CREATE TABLE IF NOT EXISTS project_model_cache (
            project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
            models_json TEXT NOT NULL,
@@ -217,6 +229,7 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
     db.execute_batch("CREATE INDEX IF NOT EXISTS idx_sessions_path ON sessions(session_path);")
         .map_err(|error| format!("failed to ensure Pilo SQLite session index: {error}"))?;
     ensure_session_columns(db)?;
+    ensure_next_prompt_columns(db)?;
     ensure_connection_columns(db)?;
     ensure_project_columns(db)?;
     ensure_project_model_cache_columns(db)?;
@@ -478,6 +491,18 @@ fn ensure_session_columns(db: &SqliteConnection) -> Result<(), String> {
         if !column_exists(db, "sessions", column)? {
             db.execute_batch(&format!(
                 "ALTER TABLE sessions ADD COLUMN {column} INTEGER;"
+            ))
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_next_prompt_columns(db: &SqliteConnection) -> Result<(), String> {
+    for column in ["file_size", "file_mtime_ns"] {
+        if !column_exists(db, "session_next_prompts", column)? {
+            db.execute_batch(&format!(
+                "ALTER TABLE session_next_prompts ADD COLUMN {column} INTEGER;"
             ))
             .map_err(|error| error.to_string())?;
         }

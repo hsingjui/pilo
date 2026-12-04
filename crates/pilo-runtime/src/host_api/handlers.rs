@@ -293,6 +293,12 @@ register! {
     "nextPrompt.request": Chat Json |rt, _who| (request: NextPromptRequest) {
         json(next_prompt::next_prompt_request(rt, request).await.map_err(HostApiError::invalid)?)
     }
+    "nextPrompt.get": Chat Json |rt, _who| (project_id: String, session_id: String) {
+        json(next_prompt::next_prompt_get(rt, project_id, session_id).await.map_err(HostApiError::invalid)?)
+    }
+    "nextPrompt.dismiss": Chat Json |rt, _who| (project_id: String, session_id: String, request_id: String) {
+        json(database_input(rt, move |rt| next_prompt::next_prompt_dismiss(rt, project_id, session_id, request_id)).await?)
+    }
     "promptEnhancement.settings.get": Chat Json |rt, _who| (connection_id: String) {
         json(database_input(rt, move |rt| prompt_enhancement::prompt_enhancement_settings_get(rt, connection_id)).await?)
     }

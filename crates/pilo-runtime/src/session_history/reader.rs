@@ -100,7 +100,7 @@ impl HistorySource<'_> {
     }
 }
 
-pub(super) async fn read_fingerprint(
+pub(crate) async fn read_fingerprint(
     servers: &ServerManager,
     project: &Project,
     path: &str,

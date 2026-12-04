@@ -7,10 +7,11 @@ selection, or Server-owned extension deployment. Prediction is not an Agent turn
 Pi JSONL remains authoritative and neither conversation storage nor the primary
 model may be changed by a prediction.
 
-Owners: `runtime/next_prompt.rs` (Host policy), `storage/next_prompt.rs` (SQLite),
+Owners: `crates/pilo-runtime/src/next_prompt.rs` and `next_prompt/observer.rs`
+(Host policy and live generation), `storage/next_prompt.rs` (SQLite),
 `crates/pilo-server/src/extensions.rs` (deployment), and
 `crates/pilo-server/extensions/next-prompt.js` (Pi model call). Desktop and WebUI
-share `useNextPrompt`, `useNextPromptSettings`, settings fields and `ChatComposer`.
+share `createComposerAssistance`, settings fields and `ChatComposer`.
 
 Connection settings list models using the independent Pi user catalog and shared
 refresh in [Connection Model Catalog](./connection-models.md); project model caches
@@ -24,7 +25,16 @@ are not a source for Connection-owned choices.
 - Authenticated `POST /api/v2/call/nextPrompt.settings.get` with
   `{ connectionId }`; `POST /api/v2/call/nextPrompt.settings.set` with
   `{ connectionId, enabled, model }`; `POST /api/v2/call/nextPrompt.request`
-  with `{ request }`, returning a null result on success.
+  with `{ request }`, returning a null result on success (legacy and temporary
+  chat generation).
+- `nextPrompt.get({ projectId, sessionId })` returns `null` or
+  `{ requestId, text: string | null, unavailable: boolean }`.
+  `nextPrompt.dismiss({ projectId, sessionId, requestId })` returns a null result;
+  deletes only the matching request. Both methods use Chat scope and never start Pi.
+- `session_next_prompts` stores at most one row per `(project_id, session_id)`
+  with Pi `session_path`, `request_id`, settings `revision`, nullable `text`, and
+  the JSONL fingerprint (`file_size`, `file_mtime_ns`). Rows from schemas without
+  the fingerprint are not served. Project deletion cascades; Pi JSONL is unchanged.
 - `PiloClient.loadNextPromptSettings(connectionId)`,
   `saveNextPromptSettings(connectionId, enabled, model)`, and
   `requestNextPrompt(request)` use those same Host services.
@@ -143,49 +153,45 @@ are not a source for Connection-owned choices.
   after trimming, and rejects error, aborted or truncated completions. Keep code
   validation structural: language, word count, phrasing, single-sentence style and
   semantic suitability remain Prompt requirements, not regex blacklists or
-  language-specific allowlists. Prediction text is not persisted or traced.
+  language-specific allowlists. Never trace prediction text. Only the latest
+  eligible suggestion is persisted; no model context or prompt history is copied.
 
-### Frontend lifecycle
+### Saved suggestion lifecycle
 
-- Trigger for an observed interactive Session with empty draft, no attachments,
-  enabled settings, and no blocking UI, even when another Session is selected.
-  Window blur, document hiding and selection changes must not cancel pending work
-  or discard results. `createNextPromptSessionCache` owns per-runtime-session
-  requests/results; WebUI retains observed sessions in its workspace hook and
-  Desktop retains them in mounted chat controllers. Cache only in memory, retain
-  at most 64 idle entries, and never evict a running turn or pending request to
-  meet that limit. Controller/workspace disposal clears its cache.
-- Only a live `assistant_message_end` (`agent_settled`) triggers generation.
-  Resolve current Pi identity/model and verify idle state through the existing
-  `get_state` RPC before requesting; this also handles a new WebUI draft whose
-  startup completed after selection changed. Never start Pi or generate on mount,
-  focus, state hydration, selection return or replay.
-- Event handlers read committed options/settings: update the hook ref and cache
-  contexts in layout effects, never during render. Distinguish view selection
-  (`active`, display only), transport availability (`connected`) and temporary
-  history loading (`loading`). Register a newly observed Session even while its
-  history loads so it can receive a live completion. Loading hides cached text
-  without overwriting an already hydrated context; compare identity/editor/model
-  changes once loading finishes, so returning to the same Session does not erase
-  its result.
-- Web passes `chat.identifiedSessionId`, not `chat.chatState.sessionId`: the latter
-  is a statistics projection and does not carry the live Pi Session identity.
-- Desktop uses the existing multiplexed runtime channel. Web feeds its existing
-  socket frames into the shared hook, establishing a live sequence floor from
-  hello/resync and advancing it per event. Replay can update settings, never
-  trigger predictions. Foreground/reconnect reloads authoritative settings only.
-  A healthy Web foreground return probes the existing socket instead of forcing
-  reconnect; ping/pong is consumed by the adapter, never forwarded to this hook.
-  Actual transport failure still invalidates work. See [Remote WebUI](./remote-webui.md).
-- Result matching includes requestId, Session ID, Pi generation and revision;
-  committed Connection/model/identity changes invalidate the matching entry.
-  Input/attachments, Esc (even while pending), submit, run and dialog/readOnly
-  clear only that Session's result and best-effort cancel its request. Selecting
-  another Session is not an identity change. Settings changes/saving invalidate
-  every cached Session on that Connection; transport failure/resync invalidates
-  all results/work, retaining contexts for future live completions on the same
-  client. Replacing the client drops contexts too. A failed settings save never
-  restores an old suggestion. A 20-second client timer discards late work.
+- Host observes live `assistant_message_end` (`agent_settled`) for a saved Pi
+  chat, even with no clients connected. When enabled and successful, verify the
+  current idle state and saved identity via `get_state` before sending the private
+  command. Match the result by request ID, Pi Session ID, generation and settings
+  revision; ignore stale/empty/cancelled results. Capture the JSONL fingerprint
+  before the command and verify it again under the project session-index lock
+  before writing. Delete/trash holds the same lock through file and row removal:
+  the result either writes first and is removed, or finds the file gone and is
+  dropped. A new saved session may not yet be indexed.
+- Recheck the file fingerprint on the project's Pi execution connection on
+  `nextPrompt.get`. Use the actual JSONL, not the possibly stale session index.
+  Return `null` when the file changed (including resuming in standalone Pi), is
+  missing, or cannot be verified. Model/transport failure must not stop the main
+  chat or generate by replaying history.
+- A real `agent_start` clears the previous row, regardless of the selected
+  composer or whether prediction is enabled. Submitting a draft or a handled
+  slash command with no new turn does not clear it. Delete rows when deleting
+  their project or session. A settings change rejects in-flight old revisions;
+  disabling hides existing text without consuming it.
+- Host consumes its own result widgets and publishes an identity-only
+  `extension_ui_request` (`setWidget`, `pilo.next-prompt.changed.v1`,
+  `id: sessionId`, envelope `projectId`, no `sessionKey`). The event is only a
+  reason to reread; late/replayed events cannot supply a suggestion themselves.
+- `createComposerAssistance` reads through Host methods when available. Use the
+  live Pi Session ID or the saved session index, not the draft/runtime key.
+  Refetch on selection, reconnect, foreground and matching invalidation. Only
+  show in the selected, idle, loaded composer with no draft, attachments or
+  blocking UI. Those conditions hide the suggestion, rather than consuming it.
+- Adoption and explicit dismissal remove the matching Host request. If another
+  turn already generated a newer request, a late dismissal is a no-op.
+- `createNextPromptSessionCache` remains a view-owned, in-memory fallback for
+  older Hosts and temporary chats. Only live end events trigger its requests;
+  replay and view hydration do not. Its existing per-session invalidation and
+  timeout do not affect the Host-owned record.
 - `randomId()` is a correlation ID helper, not a pairing proof. It works on
   ordinary HTTP LAN origins where `crypto.randomUUID()` may not exist.
 - Ghost Text uses textarea placeholder, never its value. Empty-draft sizing uses
@@ -374,7 +380,8 @@ are not a source for Connection-owned choices.
 | Unknown Connection | Command error / HTTP 400; no settings write |
 | Empty/overlong model provider or ID (>256/>512 bytes) | Reject save; retain old settings |
 | Invalid request ID (empty, >128 bytes, not ASCII alphanumeric/_/-), empty/>256-byte Session ID or >4096-byte session key | Reject request |
-| Disabled/stale settings revision | Reject generation; cancellation may still proceed |
+| Disabled/stale settings revision | Reject generation; cancellation may still proceed; existing text is hidden while disabled |
+| Missing saved suggestion, unverified/changed JSONL, or stale dismissal request ID | Read returns null or dismissal is a no-op; never affect another session or newer suggestion |
 | Process absent, replaced, busy, uninitialized or not prediction-ready | Reject without starting Pi or ordinary prompt fallback |
 | Missing model/auth, unsupported API, complete failure | Lightweight unavailable or no suggestion; primary chat unaffected |
 | No next intent / invalid output | Null/empty; no automatic retry or generic continue |
@@ -391,20 +398,23 @@ log SSH config, model credentials, prediction context or suggestion body.
 
 ## 5. Good / Base / Bad Cases
 
-- Good: two clients receive one live settled leaf and request the same config;
-  one complete call publishes their separate request IDs. One client typing
-  cancels only its own interest. Adoption fills but does not send.
-- Good session switching: send in A, select B before A settles, and generate/cache
-  A's suggestion from its live completion. Switching during prediction retains
-  the request; returning after completion shows the cached result without a new
-  call. Typing or dismissing in B must not clear A. Hydration temporarily hides,
-  but does not invalidate, A's cached result.
+- Good: A settles while all clients are disconnected. Reopen A by its saved
+  identity and read the suggestion without another model call. Typing or
+  adding an attachment hides it; clearing the draft reveals it again. Adoption
+  fills the draft but does not send, and removes the suggestion for all clients.
+- Good session switching: leave A for B before A settles. Reopen A after
+  completion and read its saved suggestion. Editing or dismissing in B does not
+  change A.
 - Good stream recovery: an open SSE stream stalls, the watchdog settles the
   turn with a persisted error, and the user's next prompt completes normally.
 - Base: default disabled or viewing idle history starts neither Pi nor prediction;
   absent cached models still allows follow-chat configuration.
-- Bad: old Web replay, changed settings, typed draft, fork or new run cannot
-  resurrect a suggestion. Explicit unavailable targets must not use another model.
+- Wrong: regenerate when opening history or delete the row on draft edits.
+  Correct: read the latest Host row and hide it until the draft is cleared.
+  A fork uses a different Pi identity; a new turn cannot resurrect an old row.
+  Wrong: trust the index's last scan or write after delete without checking the
+  file. Correct: use the live JSONL fingerprint and serialize with removal.
+  Explicit unavailable targets must not use another model.
 
 ## 6. Tests Required (When Explicitly Authorized)
 
@@ -435,7 +445,13 @@ new token budget or diagnostic fields.
 Remaining assertion points for future verification are not claims that these
 behaviors have been run:
 
-- Session cache: background completion after selection changes, switching while
+- Host-owned suggestions: disconnect or close all clients during a live turn,
+  reopen after completion, and assert the same request is returned after
+  refresh, switching sessions and restarting the Host. Assert draft/attachment
+  changes only hide it, guarded dismissal clears it for both clients, a rejected
+  prompt leaves it intact, and a real next turn invalidates it before a new
+  result can be saved. Check no suggestion text enters the event replay or Pi JSONL.
+- Legacy session cache: background completion after selection changes, switching while
   pending/ready, repeated A/B switches, per-session typing/Esc isolation, new-draft
   identity resolution after leaving during startup, loading/hydration retention,
   per-Connection settings invalidation, disconnect/resync and replay suppression.

@@ -76,7 +76,6 @@ export function createComposerEnhancement(
 				store.draftRevision === revision &&
 				options.canApply() &&
 				assistance.canEnhance();
-			assistance.dismiss();
 			undo.set(null);
 			enhancing.set(true);
 			try {

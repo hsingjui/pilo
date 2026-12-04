@@ -64,7 +64,7 @@ import {
 	StartupFailure,
 	StartupLoading,
 } from "./startup-frame";
-import { openChatTarget } from "./open-chat";
+import { indexedChatSessionId, openChatTarget } from "./open-chat";
 import {
 	canOpenToolFilePath,
 	openMarkdownFileLink,
@@ -304,9 +304,13 @@ export function AppShell(props: AppShellProps) {
 						? currentProject.connection.id
 						: "",
 				sessionKey,
-				sessionId: currentConfig?.session?.sessionId ?? null,
+				sessionId:
+					currentConfig?.session?.sessionId ??
+					indexedChatSessionId(store.state(), target),
 				draft: draft.value,
-				hasAttachments: draft.images.length > 0,
+				hasAttachments:
+					draft.images.length > 0 ||
+					composer.mentionDraft().references.length > 0,
 				active: status().type === "ready" && sessionKey === chatSessionKey(),
 				busy:
 					draft.sending ||

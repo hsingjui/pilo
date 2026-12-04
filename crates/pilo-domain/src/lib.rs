@@ -12,7 +12,7 @@ pub use desktop::DEFAULT_SHOW_SHORTCUT;
 mod next_prompt;
 mod project;
 mod prompt_enhancement;
-pub use next_prompt::{NextPromptModel, NextPromptRequest, NextPromptSettings};
+pub use next_prompt::{NextPromptModel, NextPromptRequest, NextPromptSettings, SavedNextPrompt};
 pub use prompt_enhancement::{PromptEnhancementModel, PromptEnhancementSettings};
 mod remote;
 mod session;

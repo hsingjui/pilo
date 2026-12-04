@@ -1,14 +1,18 @@
 use super::PiloRuntime;
 use serde_json::json;
 
-use pilo_domain::{NextPromptModel, NextPromptRequest, NextPromptSettings};
+use pilo_domain::{NextPromptModel, NextPromptRequest, NextPromptSettings, SavedNextPrompt};
+
+mod observer;
+pub(crate) use observer::NextPromptObserver;
 
 use super::{
     Runtime, RuntimeEventBus,
     debug_trace::runtime_trace,
     events::{RuntimeEvent, RuntimeEventEnvelope},
     host_paths::HostPaths,
-    storage,
+    pi_event_adapters::adapt_extension_ui_request,
+    session_api, session_history, storage,
 };
 
 pub(crate) fn load(paths: &HostPaths, connection_id: &str) -> Result<NextPromptSettings, String> {
@@ -47,6 +51,7 @@ pub(crate) async fn request(
 ) -> Result<(), String> {
     if request.request_id.is_empty()
         || request.request_id.len() > 128
+        || request.request_id.starts_with(observer::REQUEST_PREFIX)
         || !request
             .request_id
             .bytes()
@@ -91,16 +96,25 @@ pub(crate) async fn request(
         );
         return Err("prediction settings changed".to_owned());
     }
-    // Cancellation identifies only this client's request, even after settings change.
+    send_command(runtime, &state.project_id, request, settings.model).await
+}
+
+async fn send_command(
+    runtime: &PiloRuntime,
+    project_id: &str,
+    request: NextPromptRequest,
+    model: Option<NextPromptModel>,
+) -> Result<(), String> {
+    // Cancellation identifies only its own request, even after settings change.
     let payload = json!({
         "requestId": request.request_id,
         "sessionId": request.session_id,
         "revision": request.revision,
-        "model": settings.model,
+        "model": model,
         "cancel": request.cancel,
     });
     runtime.chat_sessions.send_input_assistance(
-        &request.session_key, &state.project_id, request.generation, request.cancel,
+        &request.session_key, project_id, request.generation, request.cancel,
         json!({ "id": format!("pilo-next-prompt-{}-{}", request.request_id, request.cancel), "type": "prompt", "message": format!("/pilo-next-prompt {payload}") }),
     ).await
 }
@@ -125,6 +139,87 @@ pub fn next_prompt_settings_set(
         enabled,
         model,
     )
+}
+
+fn notify(runtime: &Runtime, project_id: &str, session_id: String) {
+    // Replay carries only an invalidation; the text stays in the session record.
+    for event in adapt_extension_ui_request(
+        0,
+        &json!({ "id": session_id, "method": "setWidget", "widgetKey": "pilo.next-prompt.changed.v1" }),
+    ) {
+        runtime.events.send(RuntimeEventEnvelope {
+            project_id: Some(project_id.to_owned()),
+            ..RuntimeEventEnvelope::global(event)
+        });
+    }
+}
+
+async fn saved_session_fingerprint(
+    runtime: &Runtime,
+    project_id: &str,
+    session_path: &str,
+) -> Option<session_history::SessionFileFingerprint> {
+    let host = runtime.clone();
+    let project_id = project_id.to_owned();
+    let project = tokio::task::spawn_blocking(move || {
+        session_api::session_runtime_project(&host, &project_id)
+    })
+    .await
+    .ok()?
+    .ok()?;
+    // The index can lag changes made by another Pi process; probe the file itself.
+    session_history::read_fingerprint(&runtime.servers, &project, session_path)
+        .await
+        .ok()
+        .flatten()
+}
+
+pub async fn next_prompt_get(
+    runtime: &Runtime,
+    project_id: String,
+    session_id: String,
+) -> Result<Option<SavedNextPrompt>, String> {
+    validate_saved_identity(&session_id, None)?;
+    let paths = runtime.paths.clone();
+    let project = project_id.clone();
+    let record = tokio::task::spawn_blocking(move || {
+        storage::get_saved_next_prompt(&storage::open_with_paths(&paths)?, &project, &session_id)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let Some(record) = record else {
+        return Ok(None);
+    };
+    let current = saved_session_fingerprint(runtime, &project_id, &record.session_path).await;
+    Ok((current == Some(record.fingerprint)).then_some(record.suggestion))
+}
+
+pub fn next_prompt_dismiss(
+    runtime: &Runtime,
+    project_id: String,
+    session_id: String,
+    request_id: String,
+) -> Result<(), String> {
+    validate_saved_identity(&session_id, Some(&request_id))?;
+    if storage::dismiss_saved_next_prompt(
+        &storage::open_with_paths(&runtime.paths)?,
+        &project_id,
+        &session_id,
+        &request_id,
+    )? {
+        notify(runtime, &project_id, session_id);
+    }
+    Ok(())
+}
+
+fn validate_saved_identity(session_id: &str, request_id: Option<&str>) -> Result<(), String> {
+    if session_id.is_empty()
+        || session_id.len() > 256
+        || request_id.is_some_and(|id| id.is_empty() || id.len() > 128)
+    {
+        return Err("invalid saved prediction identity".to_owned());
+    }
+    Ok(())
 }
 
 pub async fn next_prompt_request(

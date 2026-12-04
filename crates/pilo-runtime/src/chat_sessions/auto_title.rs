@@ -175,10 +175,18 @@ pub(super) struct AutoTitleSink {
     pub(super) chat: ChatEventSink,
     pub(super) process: Weak<ChatProcess>,
     pub(super) servers: Weak<ServerManager>,
+    pub(super) prediction: Option<crate::next_prompt::NextPromptObserver>,
 }
 
 impl RuntimeEventSink for AutoTitleSink {
     fn send(&self, event: RuntimeEvent) {
+        let prediction = self
+            .prediction
+            .as_ref()
+            .filter(|_| !self.chat.closed.load(Ordering::Acquire));
+        if prediction.is_some_and(|prediction| prediction.observe(&event)) {
+            return;
+        }
         let work = match &event {
             RuntimeEvent::RpcMessage {
                 generation,
@@ -238,7 +246,20 @@ impl RuntimeEventSink for AutoTitleSink {
     }
 
     fn send_at(&self, event: RuntimeEvent, timestamp_ms: i64) {
+        let settled = match &event {
+            RuntimeEvent::AssistantMessageEnd {
+                generation,
+                stop_reason,
+                ..
+            } if !matches!(stop_reason.as_deref(), Some("error" | "aborted")) => Some(*generation),
+            _ => None,
+        };
         self.chat.send_at(event, timestamp_ms);
+        if let (Some(prediction), Some(generation)) = (&self.prediction, settled)
+            && !self.chat.closed.load(Ordering::Acquire)
+        {
+            prediction.settled(generation);
+        }
     }
 
     fn send_user_message_start(&self, generation: u64, text: String, content: Value) {

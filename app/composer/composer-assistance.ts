@@ -8,10 +8,12 @@ import {
 	type NextPromptSessionOptions,
 } from "@shared/chat/next-prompt-session-cache";
 import type { NextPromptSettings } from "@shared/next-prompt";
+import type { SavedNextPrompt } from "@shared/next-prompt-types";
 import { promptEnhancementModel } from "@shared/prompt-enhancement";
 import type { PromptEnhancementSettings } from "@shared/prompt-enhancement-types";
 import { requestPiRpc } from "../client/chat-rpc";
 import type { HostClient } from "@shared/api/host-client";
+import { isTemporarySessionKey } from "../state/app-state";
 import type { AppStore } from "../state/app-store";
 
 export type ComposerAssistanceClient = Pick<
@@ -22,13 +24,14 @@ export type ComposerAssistanceClient = Pick<
 	| "enhancePrompt"
 	| "sendChatCommand"
 	| "connectEvents"
->;
+> &
+	Partial<Pick<HostClient, "call" | "hasMethod">>;
 
 type Options = Omit<NextPromptSessionOptions, "client" | "getSessionState"> & {
 	projectId: string | null;
 };
 
-/** Binds the Host's event stream and editor signals to the session cache. */
+/** Reads saved suggestions from the Host, with an in-memory fallback for old Hosts and temporary chats. */
 export function createComposerAssistance(
 	client: ComposerAssistanceClient,
 	store: AppStore,
@@ -38,6 +41,63 @@ export function createComposerAssistance(
 	const cache = createNextPromptSessionCache();
 	const connectionId = computed(() => options().connectionId);
 	const connected = computed(() => options().connected !== false);
+	const supportsSaved = signal(false);
+	const readCapabilities = () => {
+		supportsSaved.set(
+			!!client.call &&
+				client.hasMethod?.("nextPrompt.get") === true &&
+				client.hasMethod?.("nextPrompt.dismiss") === true,
+		);
+	};
+	readCapabilities();
+	const usesSaved = (sessionKey: string | null | undefined) =>
+		supportsSaved() && !!sessionKey && !isTemporarySessionKey(sessionKey);
+	const savedTarget = computed(
+		() => {
+			const { projectId, sessionId, sessionKey } = options();
+			return projectId && sessionId && usesSaved(sessionKey)
+				? { projectId, sessionId }
+				: null;
+		},
+		{
+			equals: (a, b) =>
+				a?.projectId === b?.projectId && a?.sessionId === b?.sessionId,
+		},
+	);
+	const saved = signal<{
+		projectId: string;
+		sessionId: string;
+		value: SavedNextPrompt | null;
+	} | null>(null);
+	const savedRefresh = signal(0);
+	const refreshSaved = () => savedRefresh.update((value) => value + 1);
+	let savedReads = 0;
+	effect(() => {
+		const id = ++savedReads;
+		const target = savedTarget();
+		savedRefresh();
+		if (!target || !connected()) {
+			saved.set(null);
+			return;
+		}
+		void client.call?.("nextPrompt.get", target).then(
+			(value) => {
+				if (savedReads === id) saved.set({ ...target, value });
+			},
+			() => {
+				if (savedReads === id) saved.set(null);
+			},
+		);
+	});
+	const savedResult = () => {
+		const target = savedTarget();
+		const value = saved();
+		return target &&
+			value?.projectId === target.projectId &&
+			value.sessionId === target.sessionId
+			? value.value
+			: null;
+	};
 	const nextSettings = signal<NextPromptSettings | null>(null);
 	const enhancement = signal<PromptEnhancementSettings | null>(null);
 	const revision = signal(0);
@@ -86,6 +146,7 @@ export function createComposerAssistance(
 	});
 	const update = () => {
 		const selected = selection();
+		if (usesSaved(selected.sessionKey)) return;
 		const settings = nextSettings();
 		cache.update(
 			selected,
@@ -94,8 +155,20 @@ export function createComposerAssistance(
 		);
 	};
 	const result = computed(() => {
+		const selected = selection();
+		if (usesSaved(selected.sessionKey)) {
+			return connected() &&
+				selected.active &&
+				!selected.loading &&
+				!selected.busy &&
+				!selected.blocked &&
+				!selected.draft &&
+				!selected.hasAttachments
+				? savedResult()
+				: null;
+		}
 		revision();
-		return cache.getResult(selection());
+		return cache.getResult(selected);
 	});
 	const unsubscribeCache = cache.subscribe(() =>
 		revision.set(cache.getSnapshot()),
@@ -103,12 +176,30 @@ export function createComposerAssistance(
 	const resync = () => {
 		cache.invalidate("transport_resync");
 		refreshSettings();
+		refreshSaved();
 	};
 	const handleEvent = (event: PiloClientEvent, live = true) => {
-		if (event.type === "next_prompt_settings_changed")
+		if (event.type === "next_prompt_settings_changed") {
 			acceptNext(event.settings);
+			if (event.settings.connectionId === connectionId()) refreshSaved();
+		}
 		if (event.type === "prompt_enhancement_settings_changed")
 			acceptEnhancement(event.settings);
+		if (
+			event.type === "extension_ui_request" &&
+			event.method === "setWidget" &&
+			event.widgetKey === "pilo.next-prompt.changed.v1"
+		) {
+			const target = savedTarget();
+			if (
+				target &&
+				target.projectId === event.projectId &&
+				target.sessionId === event.id
+			)
+				refreshSaved();
+			return;
+		}
+		if (usesSaved(event.sessionKey)) return;
 		if (
 			live &&
 			event.type === "assistant_message_end" &&
@@ -122,6 +213,8 @@ export function createComposerAssistance(
 	let liveSequence = 0;
 	const unsubscribeHello = remoteStream?.onHello?.((hello) => {
 		liveSequence = hello.latestSequence;
+		readCapabilities();
+		refreshSaved();
 	});
 	const unsubscribeEvents = remoteStream
 		? store.subscribeEventMessages((message) => {
@@ -146,8 +239,10 @@ export function createComposerAssistance(
 		let previousLifecycle = untracked(lifecycle);
 		effect(() => {
 			const current = lifecycle();
-			if (current === "active" && previousLifecycle !== current)
+			if (current === "active" && previousLifecycle !== current) {
 				untracked(refreshSettings);
+				refreshSaved();
+			}
 			previousLifecycle = current;
 		});
 	}
@@ -155,6 +250,7 @@ export function createComposerAssistance(
 	effect(update);
 	cleanup(() => {
 		settingsRead++;
+		savedReads++;
 		unsubscribeHello?.();
 		unsubscribeEvents();
 		unsubscribeCache();
@@ -162,7 +258,24 @@ export function createComposerAssistance(
 	});
 	return {
 		result,
-		dismiss: () => cache.dismiss(options().sessionKey),
+		dismiss: () => {
+			const { sessionKey } = options();
+			if (!usesSaved(sessionKey)) {
+				cache.dismiss(sessionKey);
+				return;
+			}
+			const target = savedTarget();
+			const suggestion = savedResult();
+			if (!target || !suggestion) return;
+			savedReads++;
+			saved.set(null);
+			void client
+				.call?.("nextPrompt.dismiss", {
+					...target,
+					requestId: suggestion.requestId,
+				})
+				.then(refreshSaved, refreshSaved);
+		},
 		refreshSettings: () => untracked(refreshSettings),
 		canEnhance: () => {
 			const settings = enhancement();
