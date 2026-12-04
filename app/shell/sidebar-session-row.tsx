@@ -157,10 +157,12 @@ export function SessionRow(props: {
 	store: AppStore;
 	session: Accessor<SidebarSession>;
 	onSelectChat?: (projectId: string) => void;
+	/** Background Hosts allow opening sessions without showing management actions. */
+	navigationOnly?: boolean;
 	/** The session's project, for a list that mixes projects. */
 	projectName?: Accessor<string | undefined>;
 }) {
-	const { store } = props;
+	const { store, navigationOnly } = props;
 	const session = props.session;
 	const now = SidebarSessionClock();
 	const age = computed(() => {
@@ -216,6 +218,7 @@ export function SessionRow(props: {
 		});
 	});
 	const selected = computed(() => {
+		if (navigationOnly) return false;
 		const open = store.openSession();
 		const current = session();
 		if (open?.projectId !== current.projectId) return false;
@@ -347,8 +350,10 @@ export function SessionRow(props: {
 				: "pilo-sidebar-session-height",
 		),
 	});
-	const shownWhileMenu = (hidden: string, shown: string) =>
-		menuOpen() ? shown : hidden;
+	const shownWhileMenu = (hidden: string, shown: string) => {
+		if (navigationOnly) return "";
+		return menuOpen() ? shown : hidden;
+	};
 
 	const title = () => (
 		<View class="min-h-6 min-w-0 flex-row items-center">
@@ -444,7 +449,8 @@ export function SessionRow(props: {
 		!session().unseenSendIssue &&
 		!session().active &&
 		session().unread &&
-		!store.isViewingSession(session().projectId, session().sessionPath) ? (
+		(navigationOnly ||
+			!store.isViewingSession(session().projectId, session().sessionPath)) ? (
 			<View
 				testID={`session:${session().id}:unread`}
 				class={`size-1.5 -translate-y-px rounded-full bg-sidebar-primary transition-opacity duration-100 ${shownWhileMenu(
@@ -458,7 +464,7 @@ export function SessionRow(props: {
 		<View class="relative h-6 w-4 shrink-0 items-center justify-center">
 			{unreadMarker}
 			{() =>
-				saved() ? (
+				!navigationOnly && saved() ? (
 					<Menu
 						class="absolute top-0 -left-1 z-20 size-6"
 						open={menuOpen()}
@@ -500,7 +506,7 @@ export function SessionRow(props: {
 		</View>
 	);
 	const ageInArchiveSlotClass = () => {
-		if (!saved()) return "";
+		if (navigationOnly || !saved()) return "";
 		if (archiveFocused() || menuOpen()) return "opacity-0";
 		return "group-hover:opacity-0";
 	};
@@ -561,7 +567,7 @@ export function SessionRow(props: {
 				}
 				{() => (age() ? ageLabel(ageInArchiveSlotClass) : null)}
 				{() =>
-					saved() ? (
+					!navigationOnly && saved() ? (
 						<Button
 							testID={`session:${session().id}:archive-button`}
 							class={`absolute top-0 right-0 z-20 size-6 items-center justify-center rounded-sm hover:bg-sidebar-foreground/15 ${shownWhileMenu(
@@ -630,7 +636,7 @@ export function SessionRow(props: {
 			}
 		>
 			{() =>
-				archived() ? (
+				archived() || navigationOnly ? (
 					rowTrigger()
 				) : (
 					<ContextMenu

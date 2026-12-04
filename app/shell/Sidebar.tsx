@@ -23,7 +23,6 @@ import { chatPx } from "../chat/layout";
 import { HostList } from "../hosts/host-list";
 import type { HostEntry, HostRegistry } from "../hosts/host-registry";
 import type { HostSession } from "../hosts/host-session";
-import { Foreground } from "../ui/foreground";
 import { Icon } from "../ui/icon";
 import { Menu } from "../ui/menu";
 import { MenuItem } from "../ui/menu-item";
@@ -36,9 +35,7 @@ import { type ArchiveView, useArchivedSessions } from "./archived-sessions";
 import { connectionLabel } from "./connection-label";
 import { t } from "./i18n";
 import {
-	createSidebarProjectRowAppearance,
 	MiniSwitch,
-	SIDEBAR_PROJECT_LABEL,
 	SidebarAction,
 	sidebarFocusRing,
 	sidebarProjectName,
@@ -573,6 +570,11 @@ function BackgroundConnectionSection(props: {
 }) {
 	const { hosts, owner, name, primary } = props;
 	const settings = owner.sidebarSettings;
+	const activate = (projectId?: string) => {
+		if (settings.settings().view !== "projects")
+			void settings.setView("projects");
+		hosts.activate(owner.hostId, { projectId });
+	};
 	const toasts = AppToaster();
 	const connection = () => props.group().connection;
 	const section = () => connectionSection(connection().id);
@@ -665,41 +667,22 @@ function BackgroundConnectionSection(props: {
 							) : null
 						}
 						<Each of={projects()} key={(project) => project.id}>
-							{(project) => {
-								const appearance = createSidebarProjectRowAppearance();
-								const name = () => sidebarProjectName(project());
-								return (
-									<Foreground.Provider value={appearance.foreground}>
-										<Button
-											{...appearance.hover}
-											testID={`${testID()}:${projectSection(project().id)}:select`}
-											class={appearance.rowClass()}
-											style={appearance.rowStyle()}
-											focusVisibleStyle={sidebarFocusRing()}
-											accessibilityLabel={name()}
-											onPress={() => {
-												if (settings.settings().view !== "projects")
-													void settings.setView("projects");
-												hosts.activate(owner.hostId, {
-													projectId: project().id,
-												});
-											}}
-										>
-											<View class="-mx-1 size-6 shrink-0 items-center justify-center">
-												<Icon name="Folder" size={14} class="opacity-80" />
-											</View>
-											<View class="min-w-0 flex-1 self-stretch justify-center">
-												<Text
-													class={SIDEBAR_PROJECT_LABEL}
-													style={appearance.labelStyle()}
-												>
-													{name}
-												</Text>
-											</View>
-										</Button>
-									</Foreground.Provider>
-								);
-							}}
+							{(project) => (
+								<ProjectSection
+									store={owner.store}
+									settings={settings}
+									project={project}
+									background={{
+										testIDPrefix: testID(),
+										onSelectProject: activate,
+									}}
+									onSelectChat={(projectId) => {
+										owner.terminals.select(null);
+										owner.workspace.selectChat(projectId);
+										activate();
+									}}
+								/>
+							)}
 						</Each>
 					</View>
 				}

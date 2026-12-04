@@ -102,7 +102,7 @@ store.acknowledgeOpenSession();
 - 设置键与默认值沿用 WebView（`pilo.collapsedSections` 等；`env:` 分组默认展开，`ws:` 默认折叠），清单见[功能对齐清单](../../tasks/11-19-nsh-desktop-migration/feature-parity.md#webview-localstorage-清单)。
 - `AppShell` 使用 `ResizablePanelGroup` 原生拖动侧栏，默认 292pt，范围 240–480pt。拖动结束由 `SidebarSettingsStore` 将宽度存入 nsh Storage 的 `pilo.sidebarWidth`；折叠按钮只隐藏侧栏，不改保存的宽度。
 - 项目视图：按连接分组，本地在前；展开项目时读取会话，运行中的在前，再取最近五条，其余由「查看全部」原地展开。排序复用 `shared/sidebar/session-list.ts` 的 `summarizeProjectSessions`。
-- 桌面项目视图中，本机、SSH/WSL 和已配对的 Pilo 主机平铺显示。远程 Pilo 只显示一个主机标题，它配置的 SSH/WSL 显示为「主机名 / 连接名」，本机配置的连接不加前缀。每组从所属 Host 读取名称、项目和可见性，不使用当前工作区推断归属。每组独立折叠；点击标题不切换工作区或断开连接，只有点击项目才打开所属 Host 的工作区。
+- 桌面项目视图中，本机、SSH/WSL 和已配对的 Pilo 主机平铺显示。远程 Pilo 只显示一个主机标题，它配置的 SSH/WSL 显示为「主机名 / 连接名」，本机配置的连接不加前缀。每组从所属 Host 读取名称、项目和可见性，不使用当前工作区推断归属。每组独立折叠；点击标题不切换工作区或断开连接。前台和后台项目行均可用文件夹图标展开或收起，展开状态和会话读取归所属 Host，不切换工作区。点击项目名或会话才打开所属 Host 的工作区。
 - 已手动断开的远程 Pilo 提供独立连接按钮，只恢复连接，不切换工作区。后台分组只有隐藏的默认工作区时，展开后可选择「显示默认工作区」，只更新所属 Host 上该连接的可见性；再点击项目才切换工作区。
 - 最近视图：所有项目的会话合并，运行中的在前，再取最近 50 条，复用 `sortSidebarSessionsActiveFirst`。
 - 最近会话、项目内展开的会话和「查看全部」共用 `sidebar-session-glide.tsx`：首次悬停在目标行原地淡入，同一列表内换行才启动位移动画；离开时停在当前位置淡出。点选会话时立即隐藏悬停背景，选中背景由会话行直接更新。虚拟化列表的行布局坐标相对于复用单元格，悬停层用鼠标事件换算成视口坐标；列表滚动时清除旧高亮，下次鼠标移动再定位。

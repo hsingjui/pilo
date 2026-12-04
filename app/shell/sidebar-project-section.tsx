@@ -62,29 +62,41 @@ import type { SidebarSettingsStore } from "./sidebar-settings";
 export function ProjectSection(props: {
 	store: AppStore;
 	settings: SidebarSettingsStore;
-	onViewProject: (projectId: string) => void;
-	onViewArchived: (projectId: string) => void;
+	onViewProject?: (projectId: string) => void;
+	onViewArchived?: (projectId: string) => void;
 	onSelectChat?: (projectId: string) => void;
 	/** `false` leaves removing the project out of its menu. */
 	canRemove?: boolean;
 	project: Accessor<Project>;
-	sort: SidebarProjectSort;
+	sort?: SidebarProjectSort;
+	background?: {
+		testIDPrefix: string;
+		onSelectProject: (projectId: string) => void;
+	};
 }) {
-	const { store, settings, sort } = props;
+	const { store, settings, sort, background, onViewProject, onViewArchived } =
+		props;
 	const toasts = AppToaster();
 	const id = () => props.project().id;
-	const dragging = () => sort.draggedId() === id();
-	cleanup(() => sort.removeRow(id()));
+	const dragging = () => sort?.draggedId() === id();
+	cleanup(() => sort?.removeRow(id()));
 	const name = () => sidebarProjectName(props.project());
 	const selectProject = () => {
+		if (background) {
+			background.onSelectProject(id());
+			return;
+		}
 		props.onSelectChat?.(id());
 		store.selectProject(id());
 	};
 	const section = () => projectSection(id());
+	const testID = () =>
+		background ? `${background.testIDPrefix}:${section()}` : section();
 	const collapsed = () =>
 		settings.settings().collapsedSections[section()] ?? true;
-	const canDrag = () => collapsed() && sort.enabled();
+	const canDrag = () => collapsed() && sort?.enabled() === true;
 	const selected = computed(() => {
+		if (background) return false;
 		const open = store.openSession();
 		if (open === null) return activeProject(store.state())?.id === id();
 		if (open.projectId !== id() || open.sessionId === undefined) return false;
@@ -124,7 +136,7 @@ export function ProjectSection(props: {
 	};
 	// A project that starts expanded has not read its sessions yet.
 	effect(() => {
-		if (collapsed()) return;
+		if (!settings.loaded() || collapsed()) return;
 		const projectId = id();
 		if (!untracked(() => store.state().sessionIndexes[projectId])) {
 			void store.loadSessions(projectId);
@@ -139,23 +151,25 @@ export function ProjectSection(props: {
 	const hoverAction = () => (menuOpen() ? "opacity-100" : HOVER_ACTION);
 	return (
 		<View
-			testID={section()}
+			testID={testID()}
 			class="w-full min-w-0 gap-(--pilo-sidebar-row-gap)"
-			style={{
-				...viewTransition(sort.draggedId() === null ? "none" : "transform"),
-				transform: [{ translateY: sort.offset(id()) }],
-				opacity: sort.preview()?.id === id() ? 0 : 1,
-			}}
-			onLayout={({ bounds }) => sort.recordRow(id(), bounds)}
+			style={
+				sort && {
+					...viewTransition(sort.draggedId() === null ? "none" : "transform"),
+					transform: [{ translateY: sort.offset(id()) }],
+					opacity: sort.preview()?.id === id() ? 0 : 1,
+				}
+			}
+			onLayout={sort && (({ bounds }) => sort.recordRow(id(), bounds))}
 		>
 			<Foreground.Provider value={appearance.foreground}>
-				<View ref={row.set} testID={`${section()}:row`}>
+				<View ref={row.set} testID={`${testID()}:row`}>
 					<Button
-						testID={`${section()}:select`}
+						testID={`${testID()}:select`}
 						onMouseEnter={() => {
 							appearance.hover.onMouseEnter();
 							cancelDetailsTimer();
-							if (!detailsOpen() && !menuOpen() && sort.draggedId() === null) {
+							if (!detailsOpen() && !menuOpen() && !sort?.draggedId()) {
 								detailsTimer = setTimeout(
 									() => detailsOpen.set(!menuOpen()),
 									600,
@@ -177,14 +191,14 @@ export function ProjectSection(props: {
 						}
 						onPressDown={closeDetails}
 						onPress={() => {
-							if (!refreshing() && !dragging()) selectProject();
+							if (background || (!refreshing() && !dragging())) selectProject();
 						}}
 					>
 						<Button
-							testID={`${section()}:toggle`}
+							testID={`${testID()}:toggle`}
 							class="relative -mx-1 size-6 shrink-0 items-center justify-center rounded-sm"
 							focusVisibleStyle={sidebarFocusRing()}
-							disabled={refreshing()}
+							disabled={!settings.loaded() || refreshing()}
 							accessibilityLabel={
 								collapsed()
 									? t("sidebar.expandProject")
@@ -225,11 +239,11 @@ export function ProjectSection(props: {
 							onResponderGrant={(event) => {
 								if (!canDrag()) return;
 								closeDetails();
-								return sort.start(id(), event, row());
+								return sort?.start(id(), event, row());
 							}}
-							onResponderMove={sort.track}
-							onResponderRelease={sort.release}
-							onResponderTerminate={sort.cancel}
+							onResponderMove={sort?.track}
+							onResponderRelease={sort?.release}
+							onResponderTerminate={sort?.cancel}
 						>
 							<Text
 								class={SIDEBAR_PROJECT_LABEL}
@@ -242,7 +256,7 @@ export function ProjectSection(props: {
 							{() =>
 								refreshing() ? (
 									<View
-										testID={`${section()}:loading`}
+										testID={`${testID()}:loading`}
 										class="size-6 items-center justify-center"
 										accessibilityLabel={t("sidebar.refreshingSessions")}
 									>
@@ -250,37 +264,41 @@ export function ProjectSection(props: {
 									</View>
 								) : null
 							}
-							<ProjectMenu
-								section={section}
-								actionClass={hoverAction}
-								refreshing={refreshing}
-								open={menuOpen}
-								removable={
-									props.canRemove !== false &&
-									!isDefaultWorkspace(props.project())
-								}
-								confirmingRemove={confirmingRemove}
-								onRefresh={() => void store.loadSessions(id())}
-								onViewArchived={() => props.onViewArchived(id())}
-								onRemove={() =>
-									void store.removeProject(id()).catch((error: unknown) => {
-										console.error("Removing the project failed", error);
-										showToast(toasts, {
-											variant: "error",
-											title: t("project.removeFailed"),
-											description: userErrorMessage(error),
-										});
-									})
-								}
-							/>
-							<SidebarAction
-								testID={`${section()}:new-chat`}
-								class={hoverAction()}
-								label={t("sidebar.newSession")}
-								onPress={selectProject}
-							>
-								<Icon name="SquarePen" size={14} />
-							</SidebarAction>
+							{onViewArchived && (
+								<ProjectMenu
+									section={testID}
+									actionClass={hoverAction}
+									refreshing={refreshing}
+									open={menuOpen}
+									removable={
+										props.canRemove !== false &&
+										!isDefaultWorkspace(props.project())
+									}
+									confirmingRemove={confirmingRemove}
+									onRefresh={() => void store.loadSessions(id())}
+									onViewArchived={() => onViewArchived(id())}
+									onRemove={() =>
+										void store.removeProject(id()).catch((error: unknown) => {
+											console.error("Removing the project failed", error);
+											showToast(toasts, {
+												variant: "error",
+												title: t("project.removeFailed"),
+												description: userErrorMessage(error),
+											});
+										})
+									}
+								/>
+							)}
+							{!background && (
+								<SidebarAction
+									testID={`${testID()}:new-chat`}
+									class={hoverAction()}
+									label={t("sidebar.newSession")}
+									onPress={selectProject}
+								>
+									<Icon name="SquarePen" size={14} />
+								</SidebarAction>
+							)}
 						</View>
 					</Button>
 				</View>
@@ -337,11 +355,16 @@ export function ProjectSection(props: {
 					<ProjectSessions
 						store={store}
 						projectId={id}
+						testID={testID}
+						navigationOnly={!!background}
 						onSelectChat={props.onSelectChat}
-						onViewAll={() => {
-							props.onViewProject(id());
-							void store.loadSessions(id());
-						}}
+						onViewAll={
+							onViewProject &&
+							(() => {
+								onViewProject(id());
+								void store.loadSessions(id());
+							})
+						}
 					/>
 				}
 			/>
@@ -435,11 +458,12 @@ function ProjectMenu(props: {
 function ProjectSessions(props: {
 	store: AppStore;
 	projectId: Accessor<string>;
+	testID: Accessor<string>;
+	navigationOnly: boolean;
 	onSelectChat?: (projectId: string) => void;
-	onViewAll: () => void;
+	onViewAll?: () => void;
 }) {
-	const { store } = props;
-	const section = () => projectSection(props.projectId());
+	const { store, testID } = props;
 	const index = computed(() => store.state().sessionIndexes[props.projectId()]);
 	const externalActivity = computed(
 		() => store.state().externalActivity[props.projectId()],
@@ -574,14 +598,15 @@ function ProjectSessions(props: {
 								<SessionRow
 									store={store}
 									session={session}
+									navigationOnly={props.navigationOnly}
 									onSelectChat={props.onSelectChat}
 								/>
 							)}
 						</Each>
 						{() =>
-							sessions().hiddenCount > 0 ? (
+							sessions().hiddenCount > 0 && props.onViewAll ? (
 								<ViewAllRow
-									testID={`${section()}:view-all`}
+									testID={`${testID()}:view-all`}
 									onPress={props.onViewAll}
 								/>
 							) : null
@@ -594,7 +619,7 @@ function ProjectSessions(props: {
 				if (!hasSessions() && current?.status === "loaded") {
 					return (
 						<Text
-							testID={`${section()}:empty`}
+							testID={`${testID()}:empty`}
 							class="px-8 py-1.5 font-sans text-sidebar-foreground-muted"
 							style={sidebarText("xs")}
 						>
@@ -611,7 +636,7 @@ function ProjectSessions(props: {
 				}
 				return (
 					<View
-						testID={`${section()}:failed`}
+						testID={`${testID()}:failed`}
 						role="alert"
 						class="items-center gap-1.5 px-3 py-2"
 					>
@@ -622,7 +647,7 @@ function ProjectSessions(props: {
 							{current.message ?? t("common.loadFailed")}
 						</Text>
 						<Button
-							testID={`${section()}:retry`}
+							testID={`${testID()}:retry`}
 							class="rounded-md px-2 py-0.5 hover:bg-sidebar-hover"
 							focusVisibleStyle={sidebarFocusRing()}
 							accessibilityLabel={t("common.retry")}
