@@ -12,7 +12,6 @@ use tokio::sync::mpsc;
 use pilo_domain::PiRuntime;
 
 use super::{
-    PiloRuntime,
     pi_oneshot::{OneshotEventSink, request},
     server_pi::ServerPiSession,
     storage,
@@ -57,11 +56,11 @@ pub(crate) fn invalidate(connection_id: &str) {
 }
 
 pub(crate) async fn load(
-    paths: &super::host_paths::HostPaths,
-    runtime: &PiloRuntime,
+    runtime: &crate::Runtime,
     connection_id: &str,
 ) -> Result<Vec<Value>, String> {
-    let scope = paths
+    let scope = runtime
+        .paths
         .database_path()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -100,21 +99,25 @@ pub(crate) async fn load(
         None,
         json!({ "connectionId": connection_id }),
     );
-    let connection = {
-        let db = storage::open(paths)?;
-        let connection = if connection_id == "local" {
-            storage::ensure_local_connection(&db)?
-        } else {
-            storage::get_connection(&db, connection_id)?
-                .ok_or_else(|| format!("Connection '{connection_id}' was not found"))?
-        };
-        // SSH workspaces configured to run Pi locally use Local Pi's user catalog.
-        if connection.pi_runtime == PiRuntime::Local {
-            storage::ensure_local_connection(&db)?
-        } else {
-            connection
-        }
-    };
+    let id = connection_id.to_owned();
+    let connection = runtime
+        .db
+        .write(move |db| {
+            let connection_id = id.as_str();
+            let connection = if connection_id == "local" {
+                storage::ensure_local_connection(db)?
+            } else {
+                storage::get_connection(db, connection_id)?
+                    .ok_or_else(|| format!("Connection '{connection_id}' was not found"))?
+            };
+            // SSH workspaces configured to run Pi locally use Local Pi's user catalog.
+            if connection.pi_runtime == PiRuntime::Local {
+                storage::ensure_local_connection(db)
+            } else {
+                Ok(connection)
+            }
+        })
+        .await?;
     let mut session = ServerPiSession::default();
     let result = tokio::time::timeout(Duration::from_secs(35), async {
         let (sender, mut receiver) = mpsc::unbounded_channel();

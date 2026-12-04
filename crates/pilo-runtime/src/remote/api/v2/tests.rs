@@ -42,7 +42,8 @@ impl TestHost {
             storage::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+        let runtime =
+            Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
         let port = pick_free_port();
         runtime.remote.set_port(&runtime, port).await.unwrap();
         let state = runtime.remote.set_enabled(&runtime, true).await.unwrap();
@@ -67,13 +68,16 @@ impl TestHost {
         std::fs::write(&pi, "#!/bin/sh\necho 0.0.0-test\n").unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(&pi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let local = crate::connections::local_connection_get(&host.runtime).unwrap();
+        let local = crate::connections::local_connection_get(&host.runtime)
+            .await
+            .unwrap();
         crate::connections::connection_settings_update(
             &host.runtime,
             local.id,
             local.name,
             Some(pi.to_string_lossy().into_owned()),
         )
+        .await
         .unwrap();
         host
     }
@@ -608,7 +612,9 @@ async fn project_mutations_notify_native_and_web_clients() {
                 "{method} did not publish the same event over WebSocket (local={local}): {batch}"
             );
 
-            let projects = crate::project_api::project_list(&host.runtime).unwrap();
+            let projects = crate::project_api::project_list(&host.runtime)
+                .await
+                .unwrap();
             let id = remove["projectId"].as_str().unwrap();
             assert_eq!(
                 projects.iter().any(|project| project.id == id),

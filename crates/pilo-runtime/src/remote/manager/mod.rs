@@ -85,8 +85,10 @@ impl RemoteServerManager {
         if runtime.servers.is_shutting_down() {
             return Ok(());
         }
-        let paths = runtime.paths.clone();
-        let config = storage::get_remote_host_config(&storage::open_with_paths(&paths)?)?;
+        let config = runtime
+            .db
+            .write(|db| storage::get_remote_host_config(db))
+            .await?;
         if !config.enabled {
             return Ok(());
         }
@@ -103,8 +105,10 @@ impl RemoteServerManager {
         enabled: bool,
     ) -> Result<RemoteHostState, String> {
         let _lifecycle = self.lifecycle.lock().await;
-        let paths = runtime.paths.clone();
-        let mut config = storage::get_remote_host_config(&storage::open_with_paths(&paths)?)?;
+        let mut config = runtime
+            .db
+            .write(|db| storage::get_remote_host_config(db))
+            .await?;
         if enabled {
             self.start(runtime, config.port).await?;
             config.enabled = true;
@@ -112,9 +116,16 @@ impl RemoteServerManager {
             self.stop_listener().await;
             runtime.terminals.close_all_remote().await;
             config.enabled = false;
-            storage::clear_remote_pairing(&storage::open_with_paths(&paths)?)?;
         }
-        storage::set_remote_host_config(&storage::open_with_paths(&paths)?, &config)?;
+        runtime
+            .db
+            .write(move |db| {
+                if !enabled {
+                    storage::clear_remote_pairing(db)?;
+                }
+                storage::set_remote_host_config(db, &config)
+            })
+            .await?;
         self.snapshot(runtime).await
     }
 
@@ -129,8 +140,7 @@ impl RemoteServerManager {
             ));
         }
         let _lifecycle = self.lifecycle.lock().await;
-        let paths = runtime.paths.clone();
-        let (mut config, stored) = read_host_access(&paths).await?;
+        let (mut config, stored) = read_host_access(&runtime.db).await?;
         if config.port == port {
             return self.snapshot(runtime).await;
         }
@@ -175,23 +185,27 @@ impl RemoteServerManager {
             runtime.terminals.close_all_remote().await;
         }
         config.port = port;
-        tokio::task::spawn_blocking(move || {
-            let mut db = storage::open_with_paths(&paths)?;
-            let transaction = db
-                .transaction()
-                .map_err(|error| format!("failed to begin Remote WebUI port update: {error}"))?;
-            // Preserve the existing port-change policy; address edits do not take this path.
-            storage::clear_remote_devices(&transaction)?;
-            storage::set_remote_host_config(&transaction, &config)?;
-            if let Some((access_config, managed_lan_ip)) = access_config {
-                storage::set_remote_access_config(&transaction, &access_config, &managed_lan_ip)?;
-            }
-            transaction
-                .commit()
-                .map_err(|error| format!("failed to commit Remote WebUI port update: {error}"))
-        })
-        .await
-        .map_err(|_| "Remote WebUI port task failed".to_owned())??;
+        runtime
+            .db
+            .write(move |db| {
+                let transaction = db.transaction().map_err(|error| {
+                    format!("failed to begin Remote WebUI port update: {error}")
+                })?;
+                // Preserve the existing port-change policy; address edits do not take this path.
+                storage::clear_remote_devices(&transaction)?;
+                storage::set_remote_host_config(&transaction, &config)?;
+                if let Some((access_config, managed_lan_ip)) = access_config {
+                    storage::set_remote_access_config(
+                        &transaction,
+                        &access_config,
+                        &managed_lan_ip,
+                    )?;
+                }
+                transaction
+                    .commit()
+                    .map_err(|error| format!("failed to commit Remote WebUI port update: {error}"))
+            })
+            .await?;
         if was_running && let Err(error) = self.start(runtime, port).await {
             self.inner.lock().await.last_error = Some(error.clone());
             return Err(error);
@@ -200,7 +214,6 @@ impl RemoteServerManager {
     }
 
     pub(crate) async fn snapshot(&self, runtime: &Runtime) -> Result<RemoteHostState, String> {
-        let paths = runtime.paths.clone();
         let inner = self.inner.lock().await;
         let running = inner
             .running
@@ -210,17 +223,17 @@ impl RemoteServerManager {
         let last_error = inner.last_error.clone();
         let last_lan_ip = inner.last_lan_ip;
         drop(inner);
-        let (host, devices, config, pairing) = tokio::task::spawn_blocking(move || {
-            let db = storage::open_with_paths(&paths)?;
-            let host = storage::get_remote_host_config(&db)?;
-            let _ = storage::delete_expired_remote_devices(&db, storage::now_ms());
-            let devices = storage::list_remote_devices(&db)?;
-            let config = storage::get_remote_access_config(&db)?;
-            let pairing = pairing.and_then(|pairing| pairing.snapshot());
-            Ok::<_, String>((host, devices, config, pairing))
-        })
-        .await
-        .map_err(|_| "Remote WebUI snapshot task failed".to_owned())??;
+        let (host, devices, config, pairing) = runtime
+            .db
+            .write(move |db| {
+                let host = storage::get_remote_host_config(db)?;
+                let _ = storage::delete_expired_remote_devices(db, storage::now_ms());
+                let devices = storage::list_remote_devices(db)?;
+                let config = storage::get_remote_access_config(db)?;
+                let pairing = pairing.and_then(|pairing| pairing.snapshot());
+                Ok::<_, String>((host, devices, config, pairing))
+            })
+            .await?;
         let port = running.as_ref().map_or(host.port, |(port, _)| *port);
         let config = match config.addresses {
             Some(addresses) => RemoteAccessConfig {
@@ -344,8 +357,7 @@ impl RemoteServerManager {
             .local_addr()
             .map_err(|error| format!("failed to read Remote WebUI listener address: {error}"))?
             .port();
-        let paths = runtime.paths.clone();
-        let (host, stored) = read_host_access(&paths).await?;
+        let (host, stored) = read_host_access(&runtime.db).await?;
         let (config, lan_base_url) = match stored.addresses {
             Some(addresses) => {
                 // Classify a legacy direct LAN address once, while its startup IP is known.
@@ -355,15 +367,10 @@ impl RemoteServerManager {
                     let ip = resolve_managed_lan_ip(&addresses, actual_port, None).await;
                     // A mismatch can mean the original interface is temporarily down.
                     if !ip.is_empty() {
-                        let paths = paths.clone();
-                        tokio::task::spawn_blocking(move || {
-                            storage::set_remote_managed_lan_ip(
-                                &storage::open_with_paths(&paths)?,
-                                &ip,
-                            )
-                        })
-                        .await
-                        .map_err(|_| "Remote WebUI address task failed".to_owned())??;
+                        runtime
+                            .db
+                            .write(move |db| storage::set_remote_managed_lan_ip(db, &ip))
+                            .await?;
                     }
                 }
                 (
@@ -386,13 +393,14 @@ impl RemoteServerManager {
         };
         let pairing = Arc::new(PairingSession::default());
         let pairing_for_init = pairing.clone();
-        let addresses = tokio::task::spawn_blocking(move || {
-            let addresses = access::pairing_addresses(&config);
-            pairing_for_init.regenerate(&paths, addresses.clone())?;
-            Ok::<_, String>(addresses)
-        })
-        .await
-        .map_err(|_| "Remote WebUI pairing task failed".to_owned())??;
+        let addresses = runtime
+            .db
+            .write(move |db| {
+                let addresses = access::pairing_addresses(&config);
+                pairing_for_init.regenerate(db, addresses.clone())?;
+                Ok::<_, String>(addresses)
+            })
+            .await?;
         if runtime.servers.is_shutting_down() {
             return Err("Remote WebUI cannot start while Pilo is shutting down".to_owned());
         }

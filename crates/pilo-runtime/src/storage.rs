@@ -5,6 +5,7 @@ pub(crate) use appearance::*;
 mod cache_keep_alive;
 pub(crate) use cache_keep_alive::*;
 mod connections;
+mod database;
 mod desktop;
 pub use desktop::*;
 mod next_prompt;
@@ -18,10 +19,10 @@ mod session_reads;
 mod sessions;
 
 pub use connections::*;
+pub use database::Database;
 pub use projects::*;
 pub(crate) use remote::*;
-pub(crate) use schema::open_with_paths;
-pub use schema::{now_ms, open};
+pub use schema::now_ms;
 pub(crate) use session_reads::*;
 pub use sessions::*;
 

@@ -99,12 +99,10 @@ impl Runtime {
         config: LocalIpcConfig,
     ) -> Result<LocalIpcServer, String> {
         pilo_ipc::validate_app_id(&config.app_id)?;
-        let paths = self.paths.clone();
-        let host_id = tokio::task::spawn_blocking(move || {
-            storage::get_or_create_host_id(&storage::open_with_paths(&paths)?)
-        })
-        .await
-        .map_err(|error| format!("failed to read the Host ID: {error}"))??;
+        let host_id = self
+            .db
+            .write(|db| storage::get_or_create_host_id(db))
+            .await?;
         let mut capabilities = serde_json::to_value(crate::remote::api::v2::host_capabilities())
             .map_err(|error| error.to_string())?;
         capabilities["sessionCreateOptions"] = Value::Bool(true);

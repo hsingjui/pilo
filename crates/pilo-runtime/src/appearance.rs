@@ -1,37 +1,12 @@
-use super::{Runtime, host_paths::HostPaths};
+use super::Runtime;
 use serde::Serialize;
 
 use pilo_domain::{ThemeSettings, ThemeSettingsUpdate};
 
 use super::{
-    RuntimeEventBus,
     events::{RuntimeEvent, RuntimeEventEnvelope},
     storage,
 };
-
-pub(crate) async fn load(paths: HostPaths) -> Result<ThemeSettings, String> {
-    tokio::task::spawn_blocking(move || storage::get_theme_settings(&storage::open(&paths)?))
-        .await
-        .map_err(|error| format!("failed to load theme settings: {error}"))?
-}
-
-pub(crate) async fn save(
-    paths: HostPaths,
-    events: RuntimeEventBus,
-    update: ThemeSettingsUpdate,
-) -> Result<ThemeSettings, String> {
-    tokio::task::spawn_blocking(move || {
-        let settings = storage::update_theme_settings(&mut storage::open(&paths)?, update)?;
-        events.send(RuntimeEventEnvelope::global(
-            RuntimeEvent::ThemeSettingsChanged {
-                settings: settings.clone(),
-            },
-        ));
-        Ok(settings)
-    })
-    .await
-    .map_err(|error| format!("failed to save theme settings: {error}"))?
-}
 
 /// 单个系统字体族及其等宽判定。
 ///
@@ -134,14 +109,26 @@ fn enumerate_system_font_families() -> Result<Vec<SystemFontFamily>, String> {
 }
 
 pub async fn theme_settings_get(runtime: &Runtime) -> Result<ThemeSettings, String> {
-    load(runtime.paths.clone()).await
+    runtime.db.read(storage::get_theme_settings).await
 }
 
 pub async fn theme_settings_set(
     runtime: &Runtime,
     update: ThemeSettingsUpdate,
 ) -> Result<ThemeSettings, String> {
-    save(runtime.paths.clone(), runtime.events.clone(), update).await
+    let events = runtime.events.clone();
+    runtime
+        .db
+        .write(move |db| {
+            let settings = storage::update_theme_settings(db, update)?;
+            events.send(RuntimeEventEnvelope::global(
+                RuntimeEvent::ThemeSettingsChanged {
+                    settings: settings.clone(),
+                },
+            ));
+            Ok(settings)
+        })
+        .await
 }
 
 pub async fn system_font_families(_runtime: &Runtime) -> Result<Vec<SystemFontFamily>, String> {

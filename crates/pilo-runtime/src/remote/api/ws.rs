@@ -4,7 +4,7 @@ use axum::extract::ws::{Message, WebSocket};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::{events::SequencedRuntimeEvent, host_paths::HostPaths, remote::auth};
+use crate::{events::SequencedRuntimeEvent, remote::auth, storage::Database};
 
 use super::AuthSession;
 
@@ -17,19 +17,16 @@ pub(super) struct EventQuery {
 }
 
 pub(super) async fn refresh_auth_session(
-    paths: &HostPaths,
+    database: &Database,
     session: &mut AuthSession,
     auth_generation: u64,
 ) -> bool {
-    let paths = paths.clone();
     let token = session.token.clone();
-    let device = tokio::task::spawn_blocking(move || {
-        auth::authenticate_cached(&paths, &token, auth_generation)
-    })
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .flatten();
+    let device = database
+        .write(move |db| auth::authenticate_cached(db, &token, auth_generation))
+        .await
+        .ok()
+        .flatten();
     let Some(device) = device else {
         return false;
     };

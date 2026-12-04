@@ -203,7 +203,6 @@ mod tests {
     use crate::{
         Runtime,
         events::{RuntimeEvent, RuntimeEventBus, RuntimeEventEnvelope},
-        host_paths::HostPaths,
     };
 
     fn limits(max_events: usize) -> EventQueueLimits {
@@ -227,7 +226,7 @@ mod tests {
     }
 
     fn runtime() -> Runtime {
-        Runtime::new(HostPaths::for_test(std::path::PathBuf::new()))
+        Runtime::in_memory_for_test()
     }
 
     fn pending_reader(

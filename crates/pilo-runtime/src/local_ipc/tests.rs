@@ -33,6 +33,7 @@ impl Scratch {
 
     fn runtime(&self) -> Runtime {
         Runtime::new(HostPaths::new(self.0.join("data"), self.0.join("resources")).unwrap())
+            .unwrap()
     }
 }
 

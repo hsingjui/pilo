@@ -436,11 +436,17 @@ impl WatchEvents {
         if runtime.servers.is_shutting_down() {
             return;
         }
-        let Ok(project) = project::get(runtime, &self.project_id) else {
+        let id = self.project_id.clone();
+        let Ok(project) = runtime
+            .db
+            .read(move |db| project::get_with_connection(db, &id))
+            .await
+        else {
             return;
         };
         let Ok(session_project) =
-            pi_workspace::resolve_session_project_with_paths(&runtime.paths, &project)
+            pi_workspace::resolve_session_project_with_paths(&runtime.paths, &runtime.db, &project)
+                .await
         else {
             return;
         };
@@ -451,6 +457,7 @@ impl WatchEvents {
         if !full_refresh {
             match session_index::reconcile_paths(
                 &runtime.paths,
+                &runtime.db,
                 client,
                 &project,
                 paths,

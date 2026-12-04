@@ -130,11 +130,15 @@ impl ServerManager {
         self.connect_client(connection, true).await
     }
 
-    fn ssh_target_is_current(&self, connection: &Connection) -> Result<bool, String> {
+    async fn ssh_target_is_current(&self, connection: &Connection) -> Result<bool, String> {
         use crate::storage;
-        let db = storage::open(&self.host_runtime()?.paths)?;
-        Ok(storage::get_connection(&db, &connection.id)?
-            .is_some_and(|current| current.kind == connection.kind))
+        let id = connection.id.clone();
+        let current = self
+            .host_runtime()?
+            .db
+            .read(move |db| storage::get_connection(db, &id))
+            .await?;
+        Ok(current.is_some_and(|current| current.kind == connection.kind))
     }
 
     async fn connect_client(
@@ -157,7 +161,7 @@ impl ServerManager {
             .until_shutdown(async { Ok(connection_lock.lock().await) })
             .await?;
         self.ensure_running()?;
-        if recovering && !self.ssh_target_is_current(connection)? {
+        if recovering && !self.ssh_target_is_current(connection).await? {
             return Ok(None);
         }
         if let Some(client) = self.cached_client(connection).await {
@@ -181,7 +185,7 @@ impl ServerManager {
             .until_shutdown(ServerClient::connect(connection, true))
             .await?;
         if recovering {
-            let current = self.ssh_target_is_current(connection);
+            let current = self.ssh_target_is_current(connection).await;
             if !matches!(current, Ok(true)) {
                 client.stop().await;
                 return current.map(|_| None);

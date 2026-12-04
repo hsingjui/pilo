@@ -234,13 +234,11 @@ impl NextPromptObserver {
 }
 
 async fn clear_saved(runtime: &Runtime, project_id: &str, path: String) -> Result<(), String> {
-    let paths = runtime.paths.clone();
     let project = project_id.to_owned();
-    let removed = tokio::task::spawn_blocking(move || {
-        storage::clear_next_prompts_for_path(&storage::open_with_paths(&paths)?, &project, &path)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let removed = runtime
+        .db
+        .write(move |db| storage::clear_next_prompts_for_path(db, &project, &path))
+        .await?;
     for session_id in removed {
         super::notify(runtime, project_id, session_id);
     }
@@ -257,17 +255,18 @@ async fn apply(
 ) -> Result<(), String> {
     match work {
         Work::Settled(generation, unavailable) => {
-            let paths = runtime.paths.clone();
             *pending = None;
             let project = project_id.to_owned();
-            let settings = tokio::task::spawn_blocking(move || {
-                let db = storage::open_with_paths(&paths)?;
-                storage::get_project(&db, &project)?
-                    .map(|project| storage::get_next_prompt_settings(&db, &project.connection.id))
-                    .transpose()
-            })
-            .await
-            .map_err(|error| error.to_string())??;
+            let settings = runtime
+                .db
+                .read(move |db| {
+                    storage::get_project(db, &project)?
+                        .map(|project| {
+                            storage::get_next_prompt_settings(db, &project.connection.id)
+                        })
+                        .transpose()
+                })
+                .await?;
             if let Some(settings) = settings.filter(|settings| settings.enabled && is_current()) {
                 let id = format!(
                     "{REQUEST_PREFIX}{}-{}",
@@ -407,43 +406,42 @@ async fn save_result(
         return Ok(());
     };
     let project = project_id.to_owned();
-    let paths = runtime.paths.clone();
     let session_id = request.session_id.clone();
     let can_store = is_current.clone();
-    let stored = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-        let _scan = scan;
-        let db = storage::open_with_paths(&paths)?;
-        if !can_store() {
-            return Ok(false);
-        }
-        let stored = storage::put_saved_next_prompt(
-            &db,
-            &project,
-            &request.session_id,
-            request.revision,
-            &storage::SavedNextPromptRecord {
-                session_path,
-                fingerprint,
-                suggestion: SavedNextPrompt {
-                    request_id: request.request_id.clone(),
-                    unavailable: text.is_none(),
-                    text,
-                },
-            },
-        )?;
-        if stored && !can_store() {
-            storage::dismiss_saved_next_prompt(
-                &db,
+    let stored = runtime
+        .db
+        .write(move |db| {
+            let _scan = scan;
+            if !can_store() {
+                return Ok(false);
+            }
+            let stored = storage::put_saved_next_prompt(
+                db,
                 &project,
                 &request.session_id,
-                &request.request_id,
+                request.revision,
+                &storage::SavedNextPromptRecord {
+                    session_path,
+                    fingerprint,
+                    suggestion: SavedNextPrompt {
+                        request_id: request.request_id.clone(),
+                        unavailable: text.is_none(),
+                        text,
+                    },
+                },
             )?;
-            return Ok(false);
-        }
-        Ok(stored)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+            if stored && !can_store() {
+                storage::dismiss_saved_next_prompt(
+                    db,
+                    &project,
+                    &request.session_id,
+                    &request.request_id,
+                )?;
+                return Ok(false);
+            }
+            Ok(stored)
+        })
+        .await?;
     if stored && is_current() {
         super::notify(runtime, project_id, session_id);
     }

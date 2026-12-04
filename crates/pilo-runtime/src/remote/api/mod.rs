@@ -488,9 +488,7 @@ mod tests {
 
     #[tokio::test]
     async fn host_request_preserves_the_authenticated_workspace_scope() {
-        let runtime = Runtime::new(crate::host_paths::HostPaths::for_test(
-            std::path::PathBuf::new(),
-        ));
+        let runtime = Runtime::in_memory_for_test();
         let state = RemoteRouterState {
             runtime: runtime.downgrade(),
             pairing: Arc::new(PairingSession::default()),
@@ -515,9 +513,7 @@ mod tests {
 
     #[tokio::test]
     async fn request_state_upgrades_only_while_runtime_is_alive() {
-        let runtime = Runtime::new(crate::host_paths::HostPaths::for_test(
-            std::path::PathBuf::new(),
-        ));
+        let runtime = Runtime::in_memory_for_test();
         let state = RemoteRouterState {
             runtime: runtime.downgrade(),
             pairing: Arc::new(PairingSession::default()),

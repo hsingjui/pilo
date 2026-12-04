@@ -62,30 +62,46 @@ pub(crate) async fn load(
     include_ui_state: bool,
     include_local_pi_resources: bool,
 ) -> Result<HostBootstrap, String> {
+    load_with(
+        runtime,
+        include_preferences,
+        include_ui_state,
+        include_local_pi_resources,
+        || {},
+    )
+    .await
+}
+
+async fn load_with(
+    runtime: &Runtime,
+    include_preferences: bool,
+    include_ui_state: bool,
+    include_local_pi_resources: bool,
+    before_read: impl FnOnce() + Send + 'static,
+) -> Result<HostBootstrap, String> {
     let event_sequence = runtime.events.snapshot_sequence();
-    let rt = runtime.clone();
-    let (projects, preferences, ui_state, local_pi_resources) =
-        tokio::task::spawn_blocking(move || {
-            let projects = project::list(&rt)?;
-            let db = storage::open(&rt.paths)?;
+    let (projects, preferences, ui_state, local_pi_resources) = runtime
+        .db
+        .write(move |db| {
+            before_read();
+            let projects = project::list_with_connection(db)?;
             let preferences = include_preferences
-                .then(|| storage::get_preferences(&db))
+                .then(|| storage::get_preferences(db))
                 .transpose()?;
             let ui_state = include_ui_state
                 .then(|| {
                     Ok::<_, String>(BootstrapUiState {
-                        theme_settings: storage::get_theme_settings(&db)?,
-                        session_read_states: storage::list_session_read_states(&db)?,
+                        theme_settings: storage::get_theme_settings(db)?,
+                        session_read_states: storage::list_session_read_states(db)?,
                     })
                 })
                 .transpose()?;
             let local_pi_resources = include_local_pi_resources
-                .then(|| local_pi_resources_snapshot(&db))
+                .then(|| local_pi_resources_snapshot(db))
                 .transpose()?;
             Ok::<_, String>((projects, preferences, ui_state, local_pi_resources))
         })
-        .await
-        .map_err(|error| format!("bootstrap task failed: {error}"))??;
+        .await?;
     let chat_sessions = runtime.chat_sessions.states().await;
     let started_drafts = runtime.chat_sessions.started_drafts(&chat_sessions).await;
     Ok(HostBootstrap {
@@ -130,45 +146,18 @@ fn local_pi_resources_snapshot(db: &rusqlite::Connection) -> Result<HashMap<Stri
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        events::{
-            EventBatch, EventQueueLimits, RuntimeEvent, RuntimeEventBus, RuntimeEventEnvelope,
-        },
+        events::{EventBatch, EventQueueLimits, RuntimeEvent, RuntimeEventEnvelope},
         host_paths::HostPaths,
     };
-    use std::{
-        path::PathBuf,
-        sync::{
-            Arc, OnceLock,
-            atomic::{AtomicUsize, Ordering},
-        },
-    };
+    use std::path::PathBuf;
 
-    pub(crate) fn runtime_with_mid_snapshot_change(label: &str) -> (Runtime, PathBuf) {
+    fn test_runtime(label: &str) -> (Runtime, PathBuf) {
         let root = std::env::temp_dir().join(format!(
             "pilo-bootstrap-{label}-{}-{}",
             std::process::id(),
             storage::now_ms()
         ));
-        let directory = root.clone();
-        let events = Arc::new(OnceLock::<RuntimeEventBus>::new());
-        let bus = Arc::clone(&events);
-        let reads = AtomicUsize::new(0);
-        let paths = HostPaths::with_data_dir_resolver(PathBuf::new(), move || {
-            let read = reads.fetch_add(1, Ordering::SeqCst);
-            if read == 1 {
-                let db = storage::open_with_paths(&HostPaths::for_test(directory.clone())).unwrap();
-                db.execute_batch("INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
-                    VALUES('changed','local','changed','/changed','{\"cwd\":\"/changed\",\"gitBranch\":null,\"piVersion\":\"test\",\"refreshedAtMs\":0}',0,0);").unwrap();
-            }
-            if read <= 1 {
-                bus.get().unwrap().send(RuntimeEventEnvelope::global(
-                    RuntimeEvent::ConfigurationChanged,
-                ));
-            }
-            Ok(directory.clone())
-        });
-        let runtime = Runtime::new(paths);
-        assert!(events.set(runtime.events.clone()).is_ok());
+        let runtime = Runtime::new(HostPaths::for_test(root.clone())).unwrap();
         runtime.events.send(RuntimeEventEnvelope::global(
             RuntimeEvent::ConfigurationChanged,
         ));
@@ -177,12 +166,19 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn cut_precedes_first_snapshot_read_and_keeps_a_later_change_in_events() {
-        let (runtime, root) = runtime_with_mid_snapshot_change("runtime-cut");
+        let (runtime, root) = test_runtime("runtime-cut");
         let mut stream = runtime.subscribe_events(EventQueueLimits {
             max_events: 10,
             max_bytes: 4096,
         });
-        let snapshot = runtime.bootstrap_snapshot().await.unwrap();
+        let events = runtime.events.clone();
+        let snapshot = load_with(&runtime, true, false, false, move || {
+            events.send(RuntimeEventEnvelope::global(
+                RuntimeEvent::ConfigurationChanged,
+            ));
+        })
+        .await
+        .unwrap();
         assert_eq!(snapshot.event_sequence, 1);
         assert!(
             !snapshot
@@ -190,8 +186,17 @@ pub(crate) mod tests {
                 .iter()
                 .any(|project| project.id == "changed")
         );
+        runtime.db.write(|db| {
+            db.execute_batch("INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+                    VALUES('changed','local','changed','/changed','{\"cwd\":\"/changed\",\"gitBranch\":null,\"piVersion\":\"test\",\"refreshedAtMs\":0}',0,0);")
+                .map_err(|error| error.to_string())
+        }).await.unwrap();
+        runtime.events.send(RuntimeEventEnvelope::global(
+            RuntimeEvent::ConfigurationChanged,
+        ));
         assert!(
             project::list(&runtime)
+                .await
                 .unwrap()
                 .iter()
                 .any(|project| project.id == "changed")
@@ -218,7 +223,7 @@ pub(crate) mod tests {
             std::process::id(),
             storage::now_ms()
         ));
-        let runtime = Runtime::new(HostPaths::for_test(root.clone()));
+        let runtime = Runtime::new(HostPaths::for_test(root.clone())).unwrap();
         let snapshot = runtime.bootstrap_snapshot().await.unwrap();
         assert_eq!(snapshot.event_sequence, 0);
         assert_eq!(snapshot.projects.len(), 1);
@@ -228,13 +233,10 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[tokio::test]
-    async fn bootstrap_propagates_storage_errors() {
+    #[test]
+    fn runtime_construction_propagates_storage_errors() {
         let paths =
             HostPaths::with_data_dir_resolver(PathBuf::new(), || Err("data unavailable".into()));
-        let runtime = Runtime::new(paths);
-        assert!(
-            matches!(runtime.bootstrap_snapshot().await, Err(error) if error == "data unavailable")
-        );
+        assert!(matches!(Runtime::new(paths), Err(error) if error == "data unavailable"));
     }
 }

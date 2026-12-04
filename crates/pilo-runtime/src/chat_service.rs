@@ -8,9 +8,8 @@ use pilo_protocol::BuiltinExtension;
 use pilo_domain::Project;
 
 use super::{
-    PiloRuntime, RuntimeEventBus, chat_sessions::ChatSessionLaunch, host_paths::HostPaths,
-    pi_workspace, session_activity::reject_external_session_owner,
-    session_snapshot::PiSessionSnapshot,
+    Runtime, RuntimeEventBus, chat_sessions::ChatSessionLaunch, pi_workspace,
+    session_activity::reject_external_session_owner, session_snapshot::PiSessionSnapshot,
 };
 
 #[derive(Clone, Debug)]
@@ -32,8 +31,7 @@ impl ChatSessionRequest {
 }
 
 async fn resolve_launch(
-    paths: &HostPaths,
-    runtime: &PiloRuntime,
+    runtime: &Runtime,
     events: &RuntimeEventBus,
     request: &ChatSessionRequest,
 ) -> Result<(Project, ChatSessionLaunch, String), String> {
@@ -46,11 +44,16 @@ async fn resolve_launch(
             json!({ "projectId": request.project_id }),
         );
     }
-    let project =
-        super::project::ready_with_paths(paths, &runtime.servers, events, &request.project_id)
-            .await?;
+    let project = super::project::ready_with_database(
+        &runtime.db,
+        &runtime.servers,
+        events,
+        &request.project_id,
+    )
+    .await?;
     let profile = pi_workspace::resolve_checked_pi_runtime_with_paths(
-        paths,
+        &runtime.paths,
+        &runtime.db,
         &project,
         request.extensions.clone(),
     )
@@ -96,8 +99,7 @@ async fn resolve_launch(
 }
 
 async fn resolve_pending_launch(
-    paths: &HostPaths,
-    runtime: &PiloRuntime,
+    runtime: &Runtime,
     events: &RuntimeEventBus,
     request: &ChatSessionRequest,
 ) -> Result<(Project, ChatSessionLaunch, String, OwnedRwLockReadGuard<()>), String> {
@@ -111,7 +113,7 @@ async fn resolve_pending_launch(
         _ = stopped.wait_for(|cancelled| *cancelled) => Err("Pi session startup cancelled".to_owned()),
         result = async {
             let policy = runtime.pi_resource_policy.clone().read_owned().await;
-            let (project, mut launch, connection_id) = resolve_launch(paths, runtime, events, request).await?;
+            let (project, mut launch, connection_id) = resolve_launch(runtime, events, request).await?;
             launch.start = Some(start);
             Ok((project, launch, connection_id, policy))
         } => result,
@@ -119,13 +121,12 @@ async fn resolve_pending_launch(
 }
 
 pub(crate) async fn prepare(
-    paths: &HostPaths,
-    runtime: &PiloRuntime,
+    runtime: &Runtime,
     events: RuntimeEventBus,
     request: ChatSessionRequest,
 ) -> Result<PiSessionSnapshot, String> {
     let (project, launch, connection_id, policy) =
-        resolve_pending_launch(paths, runtime, &events, &request).await?;
+        resolve_pending_launch(runtime, &events, &request).await?;
     let snapshot = runtime
         .chat_sessions
         .prepare(
@@ -139,7 +140,6 @@ pub(crate) async fn prepare(
         .await?;
     if !request.is_model_probe()
         && let Err(error) = super::cache_keep_alive::configure_session(
-            paths,
             runtime,
             &request.session_key,
             &connection_id,
@@ -152,13 +152,12 @@ pub(crate) async fn prepare(
 }
 
 pub(crate) async fn start(
-    paths: &HostPaths,
-    runtime: &PiloRuntime,
+    runtime: &Runtime,
     events: RuntimeEventBus,
     request: ChatSessionRequest,
 ) -> Result<PiSessionSnapshot, String> {
     let (project, launch, connection_id, policy) =
-        resolve_pending_launch(paths, runtime, &events, &request).await?;
+        resolve_pending_launch(runtime, &events, &request).await?;
     let snapshot = runtime
         .chat_sessions
         .ensure(
@@ -172,7 +171,6 @@ pub(crate) async fn start(
         .await?;
     if !request.is_model_probe()
         && let Err(error) = super::cache_keep_alive::configure_session(
-            paths,
             runtime,
             &request.session_key,
             &connection_id,
