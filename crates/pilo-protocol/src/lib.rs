@@ -16,7 +16,8 @@ pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BINARY_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_CHAT_FILE_BYTES: usize = 10 * 1024 * 1024;
-pub const SERVER_CAPABILITIES: &[&str] = &[
+/// Methods the Host requires during the handshake; adding one rejects older servers.
+pub const REQUIRED_SERVER_CAPABILITIES: &[&str] = &[
     "server.ping",
     "server.status",
     "environment.inspect",
@@ -51,6 +52,23 @@ pub const SERVER_CAPABILITIES: &[&str] = &[
     "pi.interrupt",
     "pi.stop",
 ];
+/// Methods the server dispatches beyond the handshake baseline. The Host calls
+/// them without a handshake check and handles the error an older server returns.
+pub const OPTIONAL_SERVER_CAPABILITIES: &[&str] = &[
+    "pi.attach",
+    "pi.check_idle",
+    "workspace.ensure_default",
+    "environment.pi_probe",
+    "session.trash",
+];
+
+/// Every method a server advertises in `server.ping`.
+pub fn server_capabilities() -> impl Iterator<Item = &'static str> {
+    REQUIRED_SERVER_CAPABILITIES
+        .iter()
+        .chain(OPTIONAL_SERVER_CAPABILITIES)
+        .copied()
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Envelope {

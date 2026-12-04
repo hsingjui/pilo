@@ -135,10 +135,15 @@ export class HostClient implements PiloClient {
 		);
 	}
 
-	async bootstrap(): Promise<HostBootstrap> {
+	async bootstrap(
+		options: { includeLocalPiResources?: boolean } = {},
+	): Promise<HostBootstrap> {
 		const snapshot = await this.call("host.bootstrap", {
 			includePreferences: true,
 			...(this.includeBootstrapUiState ? { includeUiState: true } : {}),
+			...(options.includeLocalPiResources
+				? { includeLocalPiResources: true }
+				: {}),
 		});
 		return {
 			projects: snapshot.projects,

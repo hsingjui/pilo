@@ -30,8 +30,8 @@ use fs_ops::{
 };
 use output::ServerWriter;
 use pilo_protocol::{
-    Envelope, MAX_BINARY_PAYLOAD_BYTES, PROTOCOL_VERSION, SERVER_CAPABILITIES, ServerPing,
-    ServerStatus, read_frame,
+    Envelope, MAX_BINARY_PAYLOAD_BYTES, PROTOCOL_VERSION, ServerPing, ServerStatus, read_frame,
+    server_capabilities,
 };
 use runtime_streams::{
     PiProcess, TerminalSession, pi_check_idle, pi_interrupt, pi_send, pi_start, pi_stop,
@@ -419,6 +419,9 @@ async fn dispatch(
     params: Value,
     binary: Vec<Vec<u8>>,
 ) -> Result<ServerReply, String> {
+    if !server_capabilities().any(|capability| capability == method) {
+        return Err(unknown_method(method));
+    }
     if !matches!(
         method,
         "command.run" | "fs.write_file" | "chat.file_upload" | "terminal.write"
@@ -434,10 +437,7 @@ async fn dispatch(
             server_version: SERVER_VERSION.to_owned(),
             os: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
-            capabilities: SERVER_CAPABILITIES
-                .iter()
-                .map(|capability| (*capability).to_owned())
-                .collect(),
+            capabilities: server_capabilities().map(str::to_owned).collect(),
         })
         .map(ServerReply::json),
         "server.status" => server_status(state).await.map(ServerReply::json),
@@ -593,8 +593,12 @@ async fn dispatch(
         "pi.stop" => pi_stop(state, from_params(params)?)
             .await
             .map(ServerReply::json),
-        _ => Err(format!("unknown pilo-server method '{method}'")),
+        _ => Err(unknown_method(method)),
     }
+}
+
+fn unknown_method(method: &str) -> String {
+    format!("unknown pilo-server method '{method}'")
 }
 
 fn from_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, String> {
