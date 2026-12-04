@@ -192,27 +192,14 @@ export function WorkspaceComposer({
 						className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
 					>
 						<span className="min-w-0 break-words">{state.status}</span>
-						<div className="flex shrink-0 items-center gap-1">
-							{state.canRetry ? (
-								<button
-									type="button"
-									disabled={disabled || state.sending}
-									onClick={() => void composer.retrySend()}
-									className="inline-flex items-center gap-1 rounded bg-destructive/15 px-2 py-0.5 font-medium text-destructive hover:bg-destructive/25 disabled:opacity-40"
-								>
-									<RotateCcw className="h-3 w-3" />
-									<span>{t("common.retry")}</span>
-								</button>
-							) : null}
-							<button
-								type="button"
-								onClick={() => composer.dismissStatus()}
-								aria-label={t("common.close")}
-								className="shrink-0 rounded p-0.5 hover:bg-destructive/15"
-							>
-								<X className="h-3.5 w-3.5" />
-							</button>
-						</div>
+						<button
+							type="button"
+							onClick={() => composer.dismissStatus()}
+							aria-label={t("common.close")}
+							className="shrink-0 rounded p-0.5 hover:bg-destructive/15"
+						>
+							<X className="h-3.5 w-3.5" />
+						</button>
 					</div>
 				) : null}
 
