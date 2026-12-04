@@ -1,5 +1,8 @@
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -18,6 +21,7 @@ use super::{
     },
     ChatProcess, ChatSessionLaunch, ChatSessions,
     auto_title::AutoTitleSink,
+    draft,
     event_sink::ChatEventSink,
 };
 
@@ -98,6 +102,17 @@ impl ChatSessions {
                 "noSession": process.no_session,
             }),
         );
+        let draft = if !process.no_session
+            && session_path.is_none()
+            && draft::persistent_id(session_key, &project.id).is_some()
+        {
+            servers
+                .host_runtime()
+                .ok()
+                .map(|runtime| (runtime.db.clone(), Arc::new(AtomicBool::new(false))))
+        } else {
+            None
+        };
         let sink = AutoTitleSink {
             process: Arc::downgrade(process),
             servers: Arc::downgrade(&servers),
@@ -110,6 +125,8 @@ impl ChatSessions {
                 control_reply: Arc::clone(&process.control_reply),
                 initialization_stderr: Arc::clone(&process.initialization_stderr),
                 session_path: Arc::clone(&process.session_path),
+                no_session: process.no_session,
+                draft,
                 active_turn: Arc::clone(&process.active_turn),
                 compacting: Arc::clone(&process.compacting),
                 pending_prompt_id: Arc::clone(&process.pending_prompt_id),

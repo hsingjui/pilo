@@ -53,6 +53,8 @@ pub(super) fn sink(local: bool) -> ChatEventSink {
         control_reply: Arc::new(StdMutex::new(None)),
         initialization_stderr: Arc::new(StdMutex::new(String::new())),
         session_path: Arc::new(StdMutex::new(None)),
+        no_session: false,
+        draft: None,
         active_turn: Arc::new(AtomicBool::new(false)),
         compacting: Arc::new(AtomicBool::new(false)),
         pending_prompt_id: Arc::new(StdMutex::new(None)),

@@ -5,6 +5,49 @@ use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, p
 use pilo_domain::{SessionIndexEntry, SessionUiStateUpdate};
 
 use super::now_ms;
+use crate::chat_sessions::draft::SessionBinding;
+
+pub(crate) fn bind_draft(db: &SqliteConnection, binding: &SessionBinding) -> Result<bool, String> {
+    let [project, draft] = serde_json::from_str::<[String; 2]>(&binding.session_key)
+        .map_err(|error| error.to_string())?;
+    db.execute(
+        "INSERT INTO session_draft_bindings(project_id,draft_id,session_path,pi_session_id)
+         VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
+        params![project, draft, binding.session_path, binding.pi_session_id],
+    )
+    .map(|rows| rows != 0)
+    .map_err(|error| error.to_string())
+}
+
+fn read_draft_binding(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionBinding> {
+    let (project, draft): (String, String) = (row.get(0)?, row.get(1)?);
+    Ok(SessionBinding {
+        session_key: serde_json::json!([project, draft]).to_string(),
+        session_path: row.get(2)?,
+        pi_session_id: row.get(3)?,
+    })
+}
+
+pub(crate) fn draft_binding(
+    db: &SqliteConnection,
+    project: &str,
+    draft: &str,
+) -> Result<Option<SessionBinding>, String> {
+    db.query_row(
+        "SELECT project_id,draft_id,session_path,pi_session_id FROM session_draft_bindings
+         WHERE project_id=?1 AND (draft_id=?2 OR pi_session_id=?2)",
+        params![project, draft],
+        read_draft_binding,
+    )
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn draft_bindings(db: &SqliteConnection) -> Result<Vec<SessionBinding>, String> {
+    db.prepare("SELECT project_id,draft_id,session_path,pi_session_id FROM session_draft_bindings")
+        .and_then(|mut statement| statement.query_map([], read_draft_binding)?.collect())
+        .map_err(|error| error.to_string())
+}
 
 pub(crate) fn insert_cli_session_alias(
     db: &SqliteConnection,
@@ -224,7 +267,9 @@ pub(crate) fn session_names(
         names.push(pi_session_id.to_owned());
         let mut statement = db
             .prepare(
-                "SELECT request_id FROM cli_session_aliases WHERE project_id=?1 AND pi_session_id=?2",
+                "SELECT request_id FROM cli_session_aliases WHERE project_id=?1 AND pi_session_id=?2
+                 UNION ALL
+                 SELECT draft_id FROM session_draft_bindings WHERE project_id=?1 AND pi_session_id=?2",
             )
             .map_err(|error| error.to_string())?;
         let aliases = statement
@@ -260,6 +305,11 @@ fn delete_session_rows(
     )
     .map_err(|error| error.to_string())?;
     if !pi_session_id.is_empty() {
+        tx.execute(
+            "DELETE FROM session_draft_bindings WHERE project_id=?1 AND pi_session_id=?2",
+            params![project_id, pi_session_id],
+        )
+        .map_err(|error| error.to_string())?;
         tx.execute(
             "DELETE FROM cli_session_aliases WHERE project_id=?1 AND pi_session_id=?2",
             params![project_id, pi_session_id],

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use super::{
     Runtime,
-    chat_sessions::{ChatSessionState, StartedDraft},
+    chat_sessions::{ChatSessionState, StartedDraft, draft::SessionBinding},
     preferences::PreferencesSnapshot,
     project, storage,
 };
@@ -41,6 +41,8 @@ pub(crate) struct HostBootstrap {
     chat_sessions: Vec<ChatSessionState>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     started_drafts: HashMap<String, StartedDraft>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    session_bindings: Vec<SessionBinding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preferences: Option<PreferencesSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,6 +111,7 @@ async fn load_with(
         projects,
         chat_sessions,
         started_drafts,
+        session_bindings: runtime.db.read(storage::draft_bindings).await?,
         preferences,
         local_pi_resources,
         ui_state,

@@ -105,7 +105,12 @@ impl Runtime {
     /// Opens and migrates the host database before returning the runtime.
     pub fn new(paths: HostPaths) -> Result<Self, String> {
         let db = super::storage::Database::open(&paths)?;
-        Ok(Self::from_database(paths, db))
+        let bindings = db.read_blocking(super::storage::draft_bindings)?;
+        let runtime = Self::from_database(paths, db);
+        for binding in &bindings {
+            super::chat_sessions::draft::publish(&runtime.events, binding);
+        }
+        Ok(runtime)
     }
 
     #[cfg(any(test, debug_assertions))]

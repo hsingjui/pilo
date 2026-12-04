@@ -9,8 +9,12 @@ use crate::events::{
     LiveUserImage, PiProcessState, RuntimeEvent, RuntimeEventBus, RuntimeEventEnvelope,
     RuntimeEventSink, RuntimeLogStream,
 };
+use crate::storage::{self, Database};
 
-use super::InitializationReply;
+use super::{
+    InitializationReply,
+    draft::{self, SessionBinding},
+};
 
 /// Bridges raw Pi RPC events into runtime envelopes while tracking the session
 /// facts the registry exposes: active turn, resolved session path, and the
@@ -24,6 +28,8 @@ pub(super) struct ChatEventSink {
     pub(super) control_reply: Arc<StdMutex<Option<InitializationReply>>>,
     pub(super) initialization_stderr: Arc<StdMutex<String>>,
     pub(super) session_path: Arc<StdMutex<Option<String>>>,
+    pub(super) no_session: bool,
+    pub(super) draft: Option<(Database, Arc<AtomicBool>)>,
     pub(super) active_turn: Arc<AtomicBool>,
     pub(super) compacting: Arc<AtomicBool>,
     pub(super) pending_prompt_id: Arc<StdMutex<Option<String>>>,
@@ -39,6 +45,9 @@ impl RuntimeEventSink for ChatEventSink {
     fn send_user_message_start(&self, generation: u64, text: String, content: Value) {
         if self.closed.load(Ordering::Acquire) {
             return;
+        }
+        if let Some((_, started)) = &self.draft {
+            started.store(true, Ordering::Release);
         }
         let images = match content {
             Value::Array(blocks) if blocks.iter().any(|block| block["type"] == "image") => self
@@ -184,12 +193,8 @@ impl ChatEventSink {
                 && message.get("command").and_then(Value::as_str) == Some("get_state")
                 && message.get("success").and_then(Value::as_bool) == Some(true)
                 && response_id != Some("pilo-session-prepare")
-                && let Some(path) = message.pointer("/data/sessionFile").and_then(Value::as_str)
             {
-                *self
-                    .session_path
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(path.to_owned());
+                self.observe_session_path(&message["data"]);
             }
             if message.get("type").and_then(Value::as_str) == Some("response")
                 && matches!(
@@ -241,6 +246,54 @@ impl ChatEventSink {
         );
     }
 
+    fn observe_session_path(&self, data: &Value) {
+        if self.no_session {
+            return;
+        }
+        let Some(path) = data["sessionFile"].as_str().filter(|path| !path.is_empty()) else {
+            return;
+        };
+        let mut current = self.session_path.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((db, started)) = &self.draft {
+            if current.is_some()
+                || !started.load(Ordering::Acquire)
+                || self.closed.load(Ordering::Acquire)
+            {
+                return;
+            }
+            let Some(pi_session_id) = data["sessionId"].as_str().filter(|id| !id.is_empty()) else {
+                return;
+            };
+            let binding = SessionBinding {
+                session_key: self.session_key.clone(),
+                session_path: path.to_owned(),
+                pi_session_id: pi_session_id.to_owned(),
+            };
+            let db = db.clone();
+            let sink = self.clone();
+            tokio::spawn(async move {
+                if let Err(error) = db
+                    .write(move |db| {
+                        let mut path = sink.session_path.lock().unwrap_or_else(|e| e.into_inner());
+                        if path.is_none()
+                            && !sink.closed.load(Ordering::Acquire)
+                            && storage::bind_draft(db, &binding)?
+                        {
+                            *path = Some(binding.session_path.clone());
+                            draft::publish(&sink.events, &binding);
+                        }
+                        Ok(())
+                    })
+                    .await
+                {
+                    log::warn!(target: "chat", "could not bind draft session: {error}");
+                }
+            });
+        } else {
+            *current = Some(path.to_owned());
+        }
+    }
+
     fn fail_pending_initialization(&self, fallback: &str) {
         let Some(sender) = self
             .control_reply
@@ -285,6 +338,8 @@ mod tests {
             control_reply: Arc::default(),
             initialization_stderr: Arc::default(),
             session_path: Arc::default(),
+            no_session: false,
+            draft: None,
             active_turn: Arc::default(),
             compacting: Arc::default(),
             pending_prompt_id: Arc::default(),
@@ -325,6 +380,8 @@ mod tests {
             control_reply: Arc::new(StdMutex::new(None)),
             initialization_stderr: Arc::new(StdMutex::new(String::new())),
             session_path: Arc::new(StdMutex::new(Some("session.jsonl".to_owned()))),
+            no_session: false,
+            draft: None,
             active_turn: Arc::new(AtomicBool::new(true)),
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(None)),
@@ -367,6 +424,8 @@ mod tests {
             control_reply: Arc::new(StdMutex::new(None)),
             initialization_stderr: Arc::new(StdMutex::new(String::new())),
             session_path: Arc::new(StdMutex::new(Some("session.jsonl".to_owned()))),
+            no_session: false,
+            draft: None,
             active_turn: Arc::new(AtomicBool::new(true)),
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(Some("pilo-prompt-1".to_owned()))),
@@ -428,6 +487,8 @@ mod tests {
             control_reply: Arc::new(StdMutex::new(Some(sender))),
             initialization_stderr: Arc::new(StdMutex::new(String::new())),
             session_path: Arc::new(StdMutex::new(None)),
+            no_session: false,
+            draft: None,
             active_turn: Arc::new(AtomicBool::new(false)),
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(None)),

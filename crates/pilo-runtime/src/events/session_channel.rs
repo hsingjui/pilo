@@ -154,6 +154,10 @@ impl SessionChannel {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    pub(crate) fn latest_body(&self, kind: PatchKind) -> Option<Value> {
+        self.lock_ring().latest.get(&kind).cloned()
+    }
+
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Acquire) & !RETIRED
     }

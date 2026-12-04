@@ -133,6 +133,14 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
            PRIMARY KEY(project_id, request_id),
            UNIQUE(project_id, pi_session_id)
          );
+         CREATE TABLE IF NOT EXISTS session_draft_bindings (
+           project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+           draft_id TEXT NOT NULL,
+           session_path TEXT NOT NULL,
+           pi_session_id TEXT NOT NULL,
+           PRIMARY KEY(project_id, draft_id),
+           UNIQUE(project_id, pi_session_id)
+         );
          CREATE TABLE IF NOT EXISTS session_ui_state (
            session_path TEXT PRIMARY KEY,
            pinned INTEGER NOT NULL DEFAULT 0,

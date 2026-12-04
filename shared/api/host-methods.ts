@@ -46,6 +46,12 @@ export type SessionPatch = {
 	truncated?: boolean;
 };
 
+export type SessionBinding = {
+	sessionKey: string;
+	sessionPath: string;
+	piSessionId: string;
+};
+
 export type SessionSyncResult =
 	| { type: "session.patch"; patches: SessionPatch[] }
 	| {
@@ -193,6 +199,7 @@ export type HostBootstrapWire = {
 	projects: Project[];
 	chatSessions: ChatSessionRuntimeState[];
 	startedDrafts?: Record<string, { title: string; startedAt?: number }>;
+	sessionBindings?: SessionBinding[];
 	preferences: PreferencesSnapshot;
 	localPiResources?: Record<string, boolean>;
 	uiState?: {
@@ -202,7 +209,10 @@ export type HostBootstrapWire = {
 };
 
 export type HostBootstrap = PiloClientBootstrap &
-	Pick<HostBootstrapWire, "preferences" | "startedDrafts" | "uiState">;
+	Pick<
+		HostBootstrapWire,
+		"preferences" | "startedDrafts" | "sessionBindings" | "uiState"
+	>;
 
 /** The messages of a session's saved history a transcript snapshot reads. */
 export type ChatTranscriptWindow = Omit<
@@ -603,6 +613,10 @@ export type HostApiMethods = {
 		params: { projectId: string; sessionPath: string; revision: number };
 		result: SessionReadState;
 	};
+	"session.draft.create": {
+		params: { projectId: string; temporary: boolean };
+		result: { sessionKey: string };
+	};
 	"chat.start": {
 		params: PiloClientStartChatInput;
 		result: PiSessionSnapshot;
@@ -617,7 +631,7 @@ export type HostApiMethods = {
 	};
 	"chat.state": {
 		params: { sessionKey: string };
-		result: ChatSessionRuntimeState | null;
+		result: (ChatSessionRuntimeState & { binding?: SessionBinding }) | null;
 	};
 	"chat.transcript": {
 		params: { sessionKey: string; window?: ChatTranscriptWindow };
@@ -787,6 +801,7 @@ export const HOST_API_METHOD_META: Record<
 	"desktop.open": { scope: "admin", kind: "json" },
 	"session.readStates": { scope: "chat", kind: "json" },
 	"session.markRead": { scope: "chat", kind: "json" },
+	"session.draft.create": { scope: "chat", kind: "json" },
 	"chat.start": { scope: "chat", kind: "json" },
 	"chat.stop": { scope: "chat", kind: "json" },
 	"chat.interrupt": { scope: "chat", kind: "json" },
