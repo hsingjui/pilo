@@ -7,6 +7,7 @@ use std::{
 use pilo_protocol::BuiltinExtension;
 
 const SOURCES: &[(&str, &str)] = &[
+    ("markers.js", include_str!("../extensions/markers.js")),
     (
         "cache-keep-alive.js",
         include_str!("../extensions/cache-keep-alive.js"),
@@ -105,5 +106,27 @@ pub(crate) fn filename(extension: &BuiltinExtension) -> &'static str {
         BuiltinExtension::StreamGuard => "stream-guard.js",
         BuiltinExtension::ModelCatalog => "model-catalog.js",
         BuiltinExtension::SshWorkspace { .. } => "ssh-workspace.js",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sources_include_markers_module_alongside_extensions() {
+        assert!(SOURCES.iter().any(|&(name, _)| name == "markers.js"));
+        for extension in [
+            BuiltinExtension::NextPrompt,
+            BuiltinExtension::CacheKeepAlive,
+            BuiltinExtension::StreamGuard,
+            BuiltinExtension::ModelCatalog,
+        ] {
+            let file = filename(&extension);
+            assert!(
+                SOURCES.iter().any(|&(name, _)| name == file),
+                "missing source for {file}"
+            );
+        }
     }
 }
