@@ -11,10 +11,8 @@ import type {
 } from "@shared/api/pilo-client";
 import type { Project } from "@shared/api/projects-types";
 import type { SessionDeleteResult } from "@shared/api/sessions-types";
-import type { SessionReadState } from "@shared/session-read-state";
-import type { ThemeSettings } from "@shared/theme-settings-types";
 import type { HostClient } from "@shared/api/host-client";
-import type { HostBootstrap as DesktopHostBootstrap } from "@shared/api/host-methods";
+import type { HostBootstrap } from "@shared/api/host-methods";
 import { t } from "../shell/i18n";
 import {
 	type AppAction,
@@ -38,12 +36,7 @@ import type {
 	ChatTranscriptTarget,
 } from "./chat-transcript-store";
 
-export type AppStoreBootstrap = DesktopHostBootstrap & {
-	uiState?: {
-		themeSettings: ThemeSettings;
-		sessionReadStates: SessionReadState[];
-	};
-};
+export type AppStoreBootstrap = HostBootstrap;
 
 export type AppStoreClient = Partial<
 	// Optional: a client without the probe shows no external Pi turns.

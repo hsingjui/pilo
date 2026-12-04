@@ -32,14 +32,15 @@ import { createWorkspaceComposer } from "../app/state/chat-workspace";
 import { ModelCatalogStore } from "../app/state/model-catalog";
 import { Button } from "../app/ui/button";
 import { Spinner } from "../app/ui/spinner";
-import { MobileAppShell } from "./mobile-app-shell";
+import { ErrorState } from "../app/ui/state-view";
 import {
 	createWebQueuePersistence,
 	RemoteChatQueue,
 } from "./remote-chat-queue";
 import { ChatExtensionUi } from "../app/chat/chat-extension-ui";
 import { webDesktopShell } from "./web-desktop-shell";
-import { browserSessionStorage } from "./web-remote-browser";
+import { dismissEarlyBootShell } from "./web-early-boot";
+import { browserSessionStorage, reloadRemotePage } from "./web-remote-browser";
 import {
 	canUseWebWorkspace,
 	createWebHostTransport,
@@ -48,7 +49,11 @@ import {
 } from "./web-host-transport";
 import { createWebWorkspaceStorage } from "./web-workspace-storage";
 
+type MobileShellModule = typeof import("./mobile-app-shell");
+export type MobileShellLoadState = MobileShellModule | "error" | null;
+
 export interface MobileRemoteWorkspaceProps {
+	shellModule: () => MobileShellLoadState;
 	token: string;
 	onAuthExpired: () => void;
 	onSignOut?: () => void;
@@ -56,7 +61,7 @@ export interface MobileRemoteWorkspaceProps {
 
 export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 	const transport = createWebHostTransport(props.token, props.onAuthExpired);
-	const client = new HostClient(transport);
+	const client = new HostClient(transport, { includeBootstrapUiState: true });
 	const stream = client.eventStream();
 	const hello = signal<HostHelloMessage | null>(null);
 	const connectionState = signal<WebRemoteConnectionState>(
@@ -123,6 +128,7 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 				}
 				return id ? (
 					<ConnectedWorkspace
+						shellModule={props.shellModule}
 						client={client}
 						hostId={id}
 						deviceId={untracked(hello)?.deviceId}
@@ -135,32 +141,41 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 						onSignOut={props.onSignOut}
 					/>
 				) : (
-					<View class="flex-1 items-center justify-center gap-3 p-6">
-						<Text class="text-center font-sans text-foreground">
-							{() => {
-								switch (connectionState()) {
-									case "incompatible":
-										return t("settings.remoteProtocolIncompatible");
-									case "offline":
-										return t("settings.remoteOffline");
-									case "connecting":
-										return t("errors.timeout");
-									default:
-										return t("settings.remoteReconnecting");
+					(() => {
+						dismissEarlyBootShell();
+						return (
+							<View class="flex-1 items-center justify-center gap-3 p-6">
+								<Text class="text-center font-sans text-foreground">
+									{() => {
+										switch (connectionState()) {
+											case "incompatible":
+												return t("settings.remoteProtocolIncompatible");
+											case "offline":
+												return t("settings.remoteOffline");
+											case "connecting":
+												return t("errors.timeout");
+											default:
+												return t("settings.remoteReconnecting");
+										}
+									}}
+								</Text>
+								{() =>
+									connectionState() === "incompatible" ? null : (
+										<Button class="min-h-11" onPress={reconnect}>
+											<Text>{() => t("common.retry")}</Text>
+										</Button>
+									)
 								}
-							}}
-						</Text>
-						{() =>
-							connectionState() === "incompatible" ? null : (
-								<Button class="min-h-11" onPress={reconnect}>
-									<Text>{() => t("common.retry")}</Text>
+								<Button
+									class="min-h-11"
+									variant="ghost"
+									onPress={props.onSignOut}
+								>
+									<Text>{() => t("settings.remoteSignOut")}</Text>
 								</Button>
-							)
-						}
-						<Button class="min-h-11" variant="ghost" onPress={props.onSignOut}>
-							<Text>{() => t("settings.remoteSignOut")}</Text>
-						</Button>
-					</View>
+							</View>
+						);
+					})()
 				);
 			}}
 		</View>
@@ -168,6 +183,7 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 }
 
 function ConnectedWorkspace(props: {
+	shellModule: () => MobileShellLoadState;
 	client: HostClient;
 	hostId: string;
 	deviceId?: string;
@@ -315,10 +331,9 @@ function ConnectedWorkspace(props: {
 		store.stop();
 	});
 
-	void store.preloadThemeSettings().catch(() => undefined);
 	void store.start();
 
-	return (
+	const renderShell = (MobileAppShell: MobileShellModule["MobileAppShell"]) => (
 		<MobileAppShell
 			store={store}
 			shell={webDesktopShell}
@@ -366,4 +381,25 @@ function ConnectedWorkspace(props: {
 			toasts={toasts}
 		/>
 	);
+	return () => {
+		const loaded = props.shellModule();
+		if (loaded === "error") {
+			dismissEarlyBootShell();
+			return (
+				<ErrorState
+					class="flex-1"
+					title={() => t("common.loadFailed")}
+					retryLabel={() => t("common.retry")}
+					onRetry={reloadRemotePage}
+				/>
+			);
+		}
+		return loaded ? (
+			renderShell(loaded.MobileAppShell)
+		) : (
+			<View class="flex-1 items-center justify-center">
+				<Spinner accessibilityLabel={t("common.loading")} />
+			</View>
+		);
+	};
 }

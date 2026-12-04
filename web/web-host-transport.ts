@@ -8,7 +8,16 @@ import {
 	type HostTransportConnectionState,
 	type NetworkSignals,
 } from "@shared/api/host-transport";
+import {
+	defaultCreateWebSocket,
+	defaultFetch,
+} from "@shared/api/host-transport-support";
 import { hostStorageKey, LOCAL_HOST_ID } from "@shared/host-id";
+import {
+	createEarlyBootFetch,
+	createEarlyBootWebSocketFactory,
+} from "@shared/remote-early-boot";
+import { readEarlyBootHandle } from "./web-early-boot";
 import {
 	browserGlobal,
 	clearRemoteDeviceToken,
@@ -19,6 +28,18 @@ import {
 } from "./web-remote-browser";
 
 export const REMOTE_SEQUENCE_KEY = "pilo.nsh.remote.sequence.v1";
+export const REMOTE_HOST_ID_KEY = "pilo.nsh.remote.host-id.v1";
+
+function readSavedRemoteHostId(): string | undefined {
+	const value = readBrowserLocalStorage(REMOTE_HOST_ID_KEY)?.trim();
+	return value || undefined;
+}
+
+function writeSavedRemoteHostId(hostId: string): void {
+	const trimmed = hostId.trim();
+	if (!trimmed) return;
+	writeBrowserLocalStorage(REMOTE_HOST_ID_KEY, trimmed);
+}
 
 export type WebRemoteConnectionState = HostTransportConnectionState;
 export type WebRemoteRecoveryState = "idle" | "reconnecting" | "recovered";
@@ -96,9 +117,15 @@ export function createWebHostTransport(
 ) {
 	const transport = new HttpTransport({
 		origin: resolvePageOrigin(),
+		hostId: readSavedRemoteHostId(),
 		tokens: { getToken: () => token },
 		cursors: webCursorStore,
 		network: browserNetworkSignals(),
+		fetch: createEarlyBootFetch(readEarlyBootHandle, defaultFetch()),
+		createWebSocket: createEarlyBootWebSocketFactory(
+			readEarlyBootHandle,
+			defaultCreateWebSocket(),
+		),
 		foregroundProbeMinHiddenMs: 1_500,
 		probeTimeoutMs: 5_000,
 		onUnauthorized: () => {
@@ -106,6 +133,12 @@ export function createWebHostTransport(
 			onUnauthorized();
 		},
 	});
-	cleanup(() => transport.dispose());
+	const disconnectHello = transport.events().onHello?.((hello) => {
+		if (hello.hostId) writeSavedRemoteHostId(hello.hostId);
+	});
+	cleanup(() => {
+		disconnectHello?.();
+		transport.dispose();
+	});
 	return transport;
 }

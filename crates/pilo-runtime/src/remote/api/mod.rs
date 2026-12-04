@@ -373,7 +373,7 @@ fn serve_asset(
     if varies {
         response = response.header(header::VARY, "Accept-Encoding");
     }
-    if matches!(path, "index.html" | "manifest.webmanifest") {
+    if matches!(path, "index.html" | "manifest.webmanifest" | "sw.js") {
         let etag = format!("\"{:x}\"", Sha256::digest(&asset.bytes));
         response = response.header(header::ETAG, &etag);
         if matches!(method, Method::GET | Method::HEAD) && matches_etag(headers, &etag) {
@@ -740,9 +740,18 @@ mod tests {
     #[test]
     fn only_fingerprinted_assets_are_immutable() {
         assert_eq!(asset_cache_control("index.html"), "no-cache");
+        assert_eq!(asset_cache_control("sw.js"), "no-cache");
         assert_eq!(asset_cache_control("sessions/abc"), "no-cache");
         assert_eq!(asset_cache_control("manifest.webmanifest"), "no-cache");
         assert_eq!(asset_cache_control("pilo-192.png"), "no-cache");
+        assert_eq!(
+            asset_cache_control("pilo-boot.5f1a0c69b6.js"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            asset_cache_control("pilo-boot.0bed54b71e.css"),
+            "public, max-age=31536000, immutable"
+        );
         assert_eq!(
             asset_cache_control("app.50797f7b13.js"),
             "public, max-age=31536000, immutable"

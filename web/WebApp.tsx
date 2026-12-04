@@ -12,19 +12,33 @@ import { Head } from "nsh/web";
 import { isRemotePairingUrl } from "@shared/remote-pairing";
 import { resolveWebFontMetrics } from "@shared/web-font-scale";
 
-import { BUILTIN_THEMES, showStartupTheme } from "../app/shell/appearance";
-import { appLocale, initializeI18n, t } from "../app/shell/i18n";
+import {
+	BUILTIN_THEMES,
+	showStartupTheme,
+	showStartupThemeSync,
+} from "../app/shell/appearance";
+import {
+	appLocale,
+	initializeI18n,
+	isAppLocaleReady,
+	t,
+} from "../app/shell/i18n";
 import { Spinner } from "../app/ui/spinner";
 import { ErrorState } from "../app/ui/state-view";
 import { MobileAuthRequiredView } from "./mobile-auth-required-view";
-import type { MobileRemoteWorkspaceProps } from "./mobile-remote-workspace";
+import type {
+	MobileRemoteWorkspaceProps,
+	MobileShellLoadState,
+} from "./mobile-remote-workspace";
 import { installMobileViewportSync, MobileViewport } from "./mobile-viewport";
 import { RemotePairingPage } from "./pairing-page";
 import { createWebColorScheme, WebColorScheme } from "./web-color-scheme";
+import { dismissEarlyBootShell } from "./web-early-boot";
 import { createWebFontScale, WebFontScale } from "./web-font-scale";
 import {
 	clearRemoteDeviceToken,
 	loadRemoteDeviceToken,
+	readRemoteDeviceTokenSync,
 	reloadRemotePage,
 	resolveCurrentPageUrl,
 	saveRemoteDeviceToken,
@@ -35,6 +49,9 @@ initializeI18n();
 
 let workspaceModulePromise:
 	| Promise<typeof import("./mobile-remote-workspace")>
+	| undefined;
+let shellModulePromise:
+	| Promise<typeof import("./mobile-app-shell")>
 	| undefined;
 
 function loadWorkspaceModule() {
@@ -47,7 +64,18 @@ function loadWorkspaceModule() {
 	return workspaceModulePromise;
 }
 
-function LazyMobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
+function loadShellModule() {
+	shellModulePromise ??= import("./mobile-app-shell").catch((error) => {
+		shellModulePromise = undefined;
+		throw error;
+	});
+	return shellModulePromise;
+}
+
+function LazyMobileRemoteWorkspace(
+	props: Omit<MobileRemoteWorkspaceProps, "shellModule">,
+) {
+	const shellModule = signal<MobileShellLoadState>(null);
 	const workspace = signal<
 		typeof import("./mobile-remote-workspace") | "error" | null
 	>(null);
@@ -61,7 +89,22 @@ function LazyMobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 			if (alive) workspace.set(module);
 		},
 		() => {
-			if (alive) workspace.set("error");
+			if (alive) {
+				dismissEarlyBootShell();
+				workspace.set("error");
+			}
+		},
+	);
+	// Let the Host connection and chat UI WASM start without waiting on each other.
+	void loadShellModule().then(
+		(module) => {
+			if (alive) shellModule.set(module);
+		},
+		() => {
+			if (alive) {
+				dismissEarlyBootShell();
+				shellModule.set("error");
+			}
 		},
 	);
 
@@ -87,6 +130,7 @@ function LazyMobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 		const { MobileRemoteWorkspace } = loaded;
 		return (
 			<MobileRemoteWorkspace
+				shellModule={shellModule}
 				token={props.token}
 				onAuthExpired={props.onAuthExpired}
 				onSignOut={props.onSignOut}
@@ -101,13 +145,26 @@ function WebAppRoot() {
 	const webFontScale = createWebFontScale();
 	const currentUrl = signal(resolveCurrentPageUrl());
 	const isPairingRoute = computed(() => isRemotePairingUrl(currentUrl()));
-	const token = signal<string | null>(null);
-	const ready = signal(false);
+	const syncToken = isPairingRoute() ? null : readRemoteDeviceTokenSync();
+	const token = signal<string | null>(syncToken);
+	const ready = signal(syncToken !== null);
 	const authError = signal<string | null>(null);
 	const tokens = computed(() => {
 		const value = token();
 		return value ? [value] : [];
 	});
+
+	if (syncToken) {
+		const metrics = resolveWebFontMetrics(webFontScale.preference());
+		showStartupThemeSync({
+			schemeOverride: webColorScheme.preference(),
+			uiTextScale: metrics.uiTextScale,
+			codeFontSize: metrics.codeFontSize,
+		});
+		// Kick off both workspace and shell chunks immediately in parallel on frame 0.
+		void loadWorkspaceModule().catch(() => {});
+		void loadShellModule().catch(() => {});
+	}
 
 	const stopUrlWatch = UrlScheme.on("change", ({ url }) => {
 		currentUrl.set(url);
@@ -128,12 +185,14 @@ function WebAppRoot() {
 		loadRemoteDeviceToken().then((loadedToken) => {
 			if (loadedToken && !isPairingRoute()) {
 				void loadWorkspaceModule().catch(() => {});
+				void loadShellModule().catch(() => {});
 			}
 			return loadedToken;
 		}),
 	])
 		.then(([, loadedToken]) => {
-			token.set(loadedToken);
+			if (loadedToken !== token()) token.set(loadedToken);
+			if (!loadedToken || isPairingRoute()) dismissEarlyBootShell();
 		})
 		.finally(() => {
 			ready.set(true);
@@ -204,6 +263,10 @@ function WebAppRoot() {
 						/>
 						{() => {
 							if (isPairingRoute()) {
+								if (!isAppLocaleReady()) {
+									return <View class="flex-1 bg-background" />;
+								}
+								dismissEarlyBootShell();
 								return (
 									<RemotePairingPage
 										onPaired={(pairedToken) => enterWorkspace(pairedToken)}
@@ -213,6 +276,10 @@ function WebAppRoot() {
 							}
 							if (!ready()) return <View class="flex-1 bg-background" />;
 							if (!token()) {
+								if (!isAppLocaleReady()) {
+									return <View class="flex-1 bg-background" />;
+								}
+								dismissEarlyBootShell();
 								return (
 									<MobileAuthRequiredView
 										error={authError}

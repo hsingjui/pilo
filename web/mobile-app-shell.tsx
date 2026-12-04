@@ -35,7 +35,7 @@ import {
 	showToast,
 } from "../app/shell/app-toasts";
 import { followSavedAppearance } from "../app/shell/appearance";
-import { t } from "../app/shell/i18n";
+import { isAppLocaleReady, t } from "../app/shell/i18n";
 import { SessionLanding } from "../app/shell/landing";
 import { openChatTarget } from "../app/shell/open-chat";
 import {
@@ -91,6 +91,7 @@ import {
 } from "./mobile-textarea-composer";
 import { MobileViewport } from "./mobile-viewport";
 import { createWebColorScheme, WebColorScheme } from "./web-color-scheme";
+import { consumeEarlyBootDraft, dismissEarlyBootShell } from "./web-early-boot";
 import { createWebFontScale, WebFontScale } from "./web-font-scale";
 
 export { MobileAuthRequiredView } from "./mobile-auth-required-view";
@@ -521,6 +522,48 @@ export function MobileAppShell(props: MobileAppShellProps) {
 			if (sessionId) store.selectDraft(projectId, sessionId);
 			else store.selectProject(projectId);
 		});
+	});
+
+	// Dismiss the instant HTML pre-boot shell once the real mobile shell has status ready/failed/closed
+	// and the active locale catalog has settled, transferring any draft typed before WASM finished.
+	let earlyBootHandled = false;
+	effect(() => {
+		const current = status();
+		if (current === "starting") return;
+		if (!isAppLocaleReady()) return;
+		if (current !== "ready") {
+			dismissEarlyBootShell();
+			return;
+		}
+		if (!earlyBootHandled && composer.target()) {
+			earlyBootHandled = true;
+			untracked(() => {
+				const draft = consumeEarlyBootDraft();
+				if (draft?.text) {
+					const existing = composer.state().value;
+					const combined = existing ? `${existing}\n${draft.text}` : draft.text;
+					composer.setValue(
+						combined,
+						existing
+							? combined.length
+							: (draft.selectionEnd ?? draft.text.length),
+					);
+				}
+				dismissEarlyBootShell();
+			});
+		} else if (earlyBootHandled) {
+			dismissEarlyBootShell();
+		}
+	});
+	// Safety net: if a Host has zero projects (no composer target), still dismiss on ready.
+	effect(() => {
+		if (
+			status() === "ready" &&
+			isAppLocaleReady() &&
+			store.state().projects.length === 0
+		) {
+			dismissEarlyBootShell();
+		}
 	});
 
 	followSavedAppearance(store.state, {

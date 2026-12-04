@@ -13,6 +13,7 @@ import {
 import type { Theme } from "@shared/theme-settings-types";
 
 export const WEB_COLOR_SCHEME_KEY = "pilo.web.color-scheme.v1";
+export const WEB_BOOT_PALETTE_KEY = "pilo.web.boot-palette.v1";
 
 export type DocumentColorScheme = "light dark" | "dark" | "only light";
 
@@ -112,6 +113,41 @@ function writeLocalColorScheme(value: Theme): void {
 	}
 }
 
+function writeBootPalette(
+	scheme: "light" | "dark",
+	palette: {
+		bg: string;
+		fg: string;
+		muted: string;
+		"composer-bg": string;
+		"composer-border": string;
+		"composer-radius": string;
+		skeleton: string;
+		"skeleton-strong": string;
+	},
+): void {
+	try {
+		const storage = browserGlobal().localStorage;
+		if (!storage) return;
+		let existing: Record<string, unknown> = {};
+		const raw = storage.getItem(WEB_BOOT_PALETTE_KEY);
+		if (raw) {
+			try {
+				const parsed: unknown = JSON.parse(raw);
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+					existing = parsed as Record<string, unknown>;
+				}
+			} catch {
+				existing = {};
+			}
+		}
+		existing[scheme] = palette;
+		storage.setItem(WEB_BOOT_PALETTE_KEY, JSON.stringify(existing));
+	} catch {
+		// Ignore storage write failures in private/sandboxed browsing contexts.
+	}
+}
+
 function normalizeThemeColor(color: unknown, dark: boolean): string {
 	if (typeof color === "string") {
 		const trimmed = color.trim();
@@ -158,11 +194,22 @@ function installHostDocumentColorSchemeSync(preference: Accessor<Theme>): void {
 	effect(() => {
 		const pref = preference();
 		const resolved = colorScheme();
-		const background = normalizeThemeColor(
-			token("background"),
-			resolved === "dark",
-		);
+		const dark = resolved === "dark";
+		const background = normalizeThemeColor(token("background"), dark);
+		const foreground = normalizeThemeColor(token("foreground"), !dark);
+		const muted = normalizeThemeColor(token("muted-foreground"), !dark);
 		if (!alive) return;
+
+		writeBootPalette(dark ? "dark" : "light", {
+			bg: background,
+			fg: foreground,
+			muted,
+			"composer-bg": token("pilo-composer-background"),
+			"composer-border": token("pilo-composer-border"),
+			"composer-radius": `${token("pilo-mobile-composer-radius")}px`,
+			skeleton: token("skeleton-line"),
+			"skeleton-strong": token("skeleton-line-strong"),
+		});
 
 		const doc = resolveHostDocument();
 		if (!doc) return;

@@ -90,6 +90,21 @@ function removeBrowserLocalStorage(key: string): void {
 }
 
 /**
+ * Synchronously reads the paired device token from same-origin `localStorage`
+ * when no fresh `#token=` hash parameter needs to be consumed first.
+ */
+export function readRemoteDeviceTokenSync(): string | null {
+	try {
+		const parsed = resolvePageAddress();
+		const params = new URLSearchParams(parsed.hash.slice(1));
+		if (params.get("token")?.trim()) return null;
+	} catch {
+		// Fall back to localStorage lookup.
+	}
+	return readBrowserLocalStorage(REMOTE_TOKEN_KEY)?.trim() || null;
+}
+
+/**
  * Resolves the paired device token from URL hash (`#token=...`), same-origin
  * `localStorage` (shared with the React WebUI), or nsh's own `Storage`.
  */

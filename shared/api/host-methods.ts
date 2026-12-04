@@ -140,10 +140,14 @@ export type HostBootstrapWire = {
 	startedDrafts?: Record<string, { title: string; startedAt?: number }>;
 	preferences: PreferencesSnapshot;
 	localPiResources?: Record<string, boolean>;
+	uiState?: {
+		themeSettings: ThemeSettings;
+		sessionReadStates: SessionReadState[];
+	};
 };
 
 export type HostBootstrap = PiloClientBootstrap &
-	Pick<HostBootstrapWire, "preferences" | "startedDrafts">;
+	Pick<HostBootstrapWire, "preferences" | "startedDrafts" | "uiState">;
 
 /** The messages of a session's saved history a transcript snapshot reads. */
 export type ChatTranscriptWindow = Omit<
@@ -184,7 +188,7 @@ export type EmptyParams = Record<string, never>;
 
 export type HostApiMethods = {
 	"host.bootstrap": {
-		params: { includePreferences?: boolean };
+		params: { includePreferences?: boolean; includeUiState?: boolean };
 		result: HostBootstrapWire;
 	};
 	"host.shutdown": { params: EmptyParams; result: void };

@@ -92,7 +92,10 @@ export class HostClient implements PiloClient {
 	private isShutdown = false;
 	readonly rpcIdPrefix = `nsh-rpc-${randomId()}`;
 
-	constructor(transport: HostTransport) {
+	constructor(
+		transport: HostTransport,
+		private readonly options: { includeBootstrapUiState?: boolean } = {},
+	) {
 		this.transport = transport;
 	}
 
@@ -133,6 +136,7 @@ export class HostClient implements PiloClient {
 	async bootstrap(): Promise<HostBootstrap> {
 		const snapshot = await this.call("host.bootstrap", {
 			includePreferences: true,
+			...(this.options.includeBootstrapUiState ? { includeUiState: true } : {}),
 		});
 		return {
 			projects: snapshot.projects,
@@ -143,6 +147,7 @@ export class HostClient implements PiloClient {
 			latestSequence: snapshot.latestSequence ?? snapshot.eventSequence,
 			preferences: snapshot.preferences,
 			localPiResources: snapshot.localPiResources,
+			...(snapshot.uiState ? { uiState: snapshot.uiState } : {}),
 		};
 	}
 

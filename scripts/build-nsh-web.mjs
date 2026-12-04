@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { optimizeWebBundle } from "./optimize-web-bundle.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const webDir = path.join(root, "web");
@@ -52,6 +53,11 @@ if (!sourceDir) {
 	process.exit(1);
 }
 
+const optimized = optimizeWebBundle({ sourceDir, dev });
+console.log(
+	`[build-web] Optimized entry: ${optimized.modulePreloads.length} modulepreloads, ${optimized.prefetchedSideWasms.length} side WASMs prefetched`,
+);
+
 if (dev) {
 	const reloadFile = "pilo-dev-reload.js";
 	const html = fs.readFileSync(path.join(sourceDir, "index.html"), "utf8");
@@ -69,7 +75,7 @@ if (dev) {
 		path.join(root, "scripts", reloadFile),
 		path.join(outDir, reloadFile),
 	);
-	for (const file of ["index.html.br", "index.html.gz"]) {
+	for (const file of ["index.html.br", "index.html.gz", "sw.js"]) {
 		fs.rmSync(path.join(outDir, file), { force: true });
 	}
 	const nextIndex = path.join(outDir, "index.html.tmp");

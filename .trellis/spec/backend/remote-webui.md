@@ -741,8 +741,10 @@ remote_devices(id, name, pair_ip, token_hash, created_at_ms, last_seen_at_ms, ex
   events supply their project ID before filtering for the visible session;
   activity-only events refresh bootstrap without scanning all projects. Verify
   that a desktop-created background chat appears in WebUI without manual refresh.
-- **Online WebUI**: the remote workspace does not require a Service Worker,
-  an offline app shell, or a PWA update prompt.
+- **Online WebUI**: the workspace does not depend on a Service Worker. When
+  registered, the worker fetches app navigation HTML from the network first and
+  uses the cached shell only if the fetch fails. A new deployment can remove
+  the hashed chunks referenced by an old shell. Hashed assets remain cache-first.
 - **Web startup**: `web/WebApp.tsx` keeps pairing and manual token entry in the
   initial bundle. Only the non-pairing route with a device token imports
   `mobile-remote-workspace.tsx`; keep that import dynamic so chat, the composer,
@@ -750,7 +752,10 @@ remote_devices(id, name, pair_ip, token_hash, created_at_ms, last_seen_at_ms, ex
   the outer page, not the nsh iframe or the same chunk URL, so it picks up a new
   chunk map without clearing the device token. Check a cold `/pair` and signed-out
   `/` do not request the workspace chunk, that pairing into `/` loads it, and
-  that Retry recovers when a newer deployment has removed the old chunk.
+  that Retry recovers when a newer deployment has removed the old chunk. The
+  pre-WASM `host.bootstrap` response can only be reused once, by the connection
+  that adopted its still-open WebSocket. If adoption fails or that socket closes
+  before the response is available, fetch a fresh snapshot.
 
 ---
 
