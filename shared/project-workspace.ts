@@ -1,3 +1,5 @@
+import { strip_verbatim, windows_compare_key } from "@shared/windows-path";
+
 export type WorkspaceLineRange = {
 	start: number;
 	end: number;
@@ -45,13 +47,14 @@ export const EMPTY_PROJECT_WORKSPACE: ProjectWorkspace = {
 };
 
 export function normalizeWorkspaceFilePath(path: string): string {
-	// Windows canonicalize returns a verbatim drive path (\\\\?\\C:\\...), while links/sidebar use C:/....
-	return path.replace(/\\/g, "/").replace(/^\/\/\?\/([a-z]:\/)/i, "$1");
+	return strip_verbatim(path).replaceAll("\\", "/");
 }
 
 export function workspaceFileKey(path: string): string {
 	const normalized = normalizeWorkspaceFilePath(path);
-	return /^[a-z]:\//i.test(normalized) ? normalized.toLowerCase() : normalized;
+	return /^(?:[a-z]:\/|\/\/)/i.test(normalized)
+		? windows_compare_key(path)
+		: normalized;
 }
 
 type WorkspaceAction =

@@ -70,6 +70,19 @@ test("does not reuse stopped runtimes or keys from another project", () => {
 	);
 });
 
+test("matches Windows session spellings without folding POSIX case", () => {
+	const windows = runtime("windows", "//?/D:/Sessions/Chat.jsonl");
+	assert.equal(
+		findReusableChatRuntime([windows], "project-1", "d:\\sessions\\chat.jsonl"),
+		windows,
+	);
+	const posix = runtime("posix", "/sessions/Chat.jsonl");
+	assert.equal(
+		findReusableChatRuntime([posix], "project-1", "/sessions/chat.jsonl"),
+		null,
+	);
+});
+
 test("reports an open turn only while the Host runtime is actively running it", () => {
 	const running = runtime(
 		JSON.stringify(["project-1", "running-id"]),

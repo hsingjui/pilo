@@ -102,6 +102,20 @@ test("file locations support single lines, ranges and ignored columns", () => {
 		});
 });
 
+test("forward-slash verbatim drive links keep their spelling and UNC links stay blocked", () => {
+	const path = "//?/D:/Code/pilo/App.tsx:9";
+	const expected = {
+		url: "file:///D:/Code/pilo/App.tsx",
+		lineRange: { start: 9, end: 9 },
+	};
+	assert.deepEqual(resolveChatFileLink(path), expected);
+	assert.deepEqual(resolveInlineCodeFileLink(path), expected);
+	assert.deepEqual(splitPlainTextFileLinks(path), [
+		{ type: "link", text: path, link: expected },
+	]);
+	assert.equal(resolveChatFileLink("//?/UNC/Server/share/App.tsx"), null);
+});
+
 test("file locations reject invalid ranges, traversal and unsafe URLs", () => {
 	for (const value of [
 		"../secret.ts",
