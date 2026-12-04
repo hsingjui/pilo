@@ -133,25 +133,7 @@ pub(crate) async fn remove_saved_session(
         .to_owned();
     let id = project.id.clone();
     let path = indexed.session_path.clone();
-    // Forget the queue before its rows go, so no pending write brings them back.
-    let (names_project, names_path, pi_session_id) =
-        (id.clone(), path.clone(), indexed.pi_session_id.clone());
-    let names = runtime
-        .db
-        .read(move |db| storage::session_names(db, &names_project, &names_path, &pi_session_id))
-        .await?;
-    let names: Vec<_> = names.iter().map(String::as_str).collect();
-    runtime.chat_sessions.queues().forget_session(&id, &names);
-    runtime
-        .db
-        .write(move |db| {
-            let tx = db
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(|error| error.to_string())?;
-            storage::remove_session_for_project(&tx, &id, &path)?;
-            tx.commit().map_err(|error| error.to_string())
-        })
-        .await?;
+    remove_indexed_session(runtime, id, path).await?;
     runtime
         .session_history_cache
         .lock()
@@ -161,6 +143,27 @@ pub(crate) async fn remove_saved_session(
         publish_sessions_indexed(runtime, project_id);
     }
     Ok(SessionDeleteResult { method })
+}
+
+async fn remove_indexed_session(runtime: &Runtime, id: String, path: String) -> Result<(), String> {
+    let runtime = runtime.clone();
+    runtime
+        .db
+        .clone()
+        .write(move |db| {
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| error.to_string())?;
+            let names = storage::remove_session_for_project(&tx, &id, &path)?;
+            tx.commit().map_err(|error| error.to_string())?;
+            // Invalidate even a revival that finished while the transaction was pending.
+            if !names.is_empty() {
+                let names: Vec<_> = names.iter().map(String::as_str).collect();
+                runtime.chat_sessions.queues().forget_session(&id, &names);
+            }
+            Ok(())
+        })
+        .await
 }
 
 pub async fn session_update_ui_state(
@@ -647,6 +650,57 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn explicit_deletion_seals_its_queue_even_if_the_key_starts_before_commit() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let runtime = Runtime::in_memory_for_test();
+        runtime
+            .db
+            .write_blocking(|db| {
+                db.execute_batch(
+                    "INSERT INTO connections(id,name,kind_json,updated_at_ms)
+                       VALUES('local','Local','{\"type\":\"local\"}',0);
+                     INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+                       VALUES('p','local','P','/p','{}',0,0);
+                     INSERT INTO sessions(session_path,connection_id,project_id,pi_session_id,cwd,created_at,updated_at,message_count,file_size,file_mtime_ns,last_offset,indexed_at_ms)
+                       VALUES('/s.jsonl','local','p','pi','/p','t','t',0,0,0,0,0);",
+                )
+                .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        let key = r#"["p","/s.jsonl"]"#;
+        let queues = runtime.chat_sessions.queues();
+        rt.block_on(async {
+            let (release, hold) = std::sync::mpsc::channel();
+            let worker = tokio::task::spawn_blocking(move || hold.recv().unwrap());
+            let mut delete = Box::pin(remove_indexed_session(
+                &runtime,
+                "p".into(),
+                "/s.jsonl".into(),
+            ));
+            std::future::poll_fn(|cx| {
+                assert!(std::future::Future::poll(delete.as_mut(), cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            let before = queues.seal(key).unwrap();
+            queues.revive(key, before).unwrap();
+            assert!(queues.instance(key).is_ok());
+            release.send(()).unwrap();
+            worker.await.unwrap();
+            delete.await.unwrap();
+        });
+        assert_ne!(queues.seal(key).unwrap(), Default::default());
+        assert_eq!(
+            queues.instance(key).err().as_deref(),
+            Some(crate::chat_sessions::queue::DELETED_SESSION)
+        );
+    }
 
     #[tokio::test]
     async fn session_functions_preserve_cached_entries_and_ui_state_validation() {
