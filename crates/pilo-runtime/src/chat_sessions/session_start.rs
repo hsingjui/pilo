@@ -35,8 +35,6 @@ impl ChatSessions {
         if snapshot.state == PiProcessState::Running {
             return Ok(snapshot);
         }
-        // A session starting under this key may queue again, even if an earlier one was deleted.
-        self.queues.revive(session_key);
         process.prepared.store(false, Ordering::Release);
         process.initialized.store(false, Ordering::Release);
         *process
@@ -136,16 +134,21 @@ impl ChatSessions {
             result = session.spawn(servers, sink, project, options) => result,
         };
         match &result {
-            Ok(snapshot) => runtime_trace(
-                "chat.spawn.end",
-                Some(session_key),
-                session.stream_id(),
-                json!({
-                    "ok": true,
-                    "generation": snapshot.generation,
-                    "state": snapshot.state,
-                }),
-            ),
+            Ok(snapshot) => {
+                // A session that started under this key may queue again, even if an
+                // earlier one was deleted; a failed start leaves the key sealed.
+                self.queues.revive(session_key);
+                runtime_trace(
+                    "chat.spawn.end",
+                    Some(session_key),
+                    session.stream_id(),
+                    json!({
+                        "ok": true,
+                        "generation": snapshot.generation,
+                        "state": snapshot.state,
+                    }),
+                );
+            }
             Err(error) => runtime_trace(
                 "chat.spawn.end",
                 Some(session_key),
