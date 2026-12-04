@@ -2,6 +2,7 @@ mod auto_title;
 mod event_sink;
 mod idle_cache;
 mod project_lifecycle;
+mod queue;
 mod session_control;
 mod session_start;
 mod transcript;
