@@ -59,7 +59,7 @@ impl SessionPatch {
     }
 }
 
-/// The latest body of every kind published so far; each kind carries full state.
+/// The latest recovery state of every kind published so far.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSnapshot {
@@ -82,9 +82,10 @@ struct Ring {
 }
 
 impl Ring {
-    fn push(&mut self, patch: Arc<SessionPatch>) {
+    fn push(&mut self, patch: Arc<SessionPatch>, state: Option<Value>) {
         let bytes = patch.bytes;
-        self.latest.insert(patch.kind, patch.body.clone());
+        self.latest
+            .insert(patch.kind, state.unwrap_or_else(|| patch.body.clone()));
         if bytes > SESSION_RING_MAX_BYTES {
             // Too large to replay: readers behind it resync from the snapshot.
             self.patches.clear();
@@ -166,12 +167,17 @@ impl SessionChannel {
     pub fn publish(&self, kind: PatchKind, body: Value) -> Arc<SessionPatch> {
         let mut ring = self.lock_ring();
         let version = (self.version.fetch_add(1, Ordering::AcqRel) & !RETIRED) + 1;
-        self.publish_locked(&mut ring, version, kind, body)
+        self.publish_locked(&mut ring, version, kind, body, None)
     }
 
     /// Publishes unless the channel was retired; the check and the version
     /// step are one atomic update, so a retired channel never takes a patch.
-    fn try_publish(&self, kind: PatchKind, body: Value) -> Option<Arc<SessionPatch>> {
+    fn try_publish(
+        &self,
+        kind: PatchKind,
+        body: Value,
+        state: Option<Value>,
+    ) -> Option<Arc<SessionPatch>> {
         let mut ring = self.lock_ring();
         let previous = self
             .version
@@ -179,7 +185,7 @@ impl SessionChannel {
                 (version & RETIRED == 0).then_some(version + 1)
             })
             .ok()?;
-        Some(self.publish_locked(&mut ring, previous + 1, kind, body))
+        Some(self.publish_locked(&mut ring, previous + 1, kind, body, state))
     }
 
     // Versions are assigned under the ring lock so the ring stays ordered.
@@ -189,6 +195,7 @@ impl SessionChannel {
         version: u64,
         kind: PatchKind,
         body: Value,
+        state: Option<Value>,
     ) -> Arc<SessionPatch> {
         let patch = SessionPatch {
             session_key: self.session_key.clone(),
@@ -199,7 +206,7 @@ impl SessionChannel {
             bytes: 0,
         };
         let patch = measured(patch);
-        ring.push(Arc::clone(&patch));
+        ring.push(Arc::clone(&patch), state);
         let _ = self.live.send(Arc::clone(&patch));
         let feed = if patch.bytes <= ALL_SESSIONS_MAX_PATCH_BYTES {
             Arc::clone(&patch)
@@ -334,8 +341,31 @@ impl SessionChannels {
 
     /// Publishes on the session's current channel, even if an idle one is being dropped.
     pub fn publish(&self, session_key: &str, kind: PatchKind, body: Value) -> Arc<SessionPatch> {
+        self.publish_latest(session_key, kind, body, None)
+    }
+
+    pub(crate) fn publish_with_state(
+        &self,
+        session_key: &str,
+        kind: PatchKind,
+        body: Value,
+        state: Value,
+    ) -> Arc<SessionPatch> {
+        self.publish_latest(session_key, kind, body, Some(state))
+    }
+
+    fn publish_latest(
+        &self,
+        session_key: &str,
+        kind: PatchKind,
+        body: Value,
+        state: Option<Value>,
+    ) -> Arc<SessionPatch> {
         loop {
-            if let Some(patch) = self.channel(session_key).try_publish(kind, body.clone()) {
+            if let Some(patch) =
+                self.channel(session_key)
+                    .try_publish(kind, body.clone(), state.clone())
+            {
                 return patch;
             }
         }
@@ -477,7 +507,11 @@ mod tests {
         let stale = channels.get("s").unwrap();
         drop(lease);
         // `stale` was dropped from the map; publishing must not lose the patch to it.
-        assert!(stale.try_publish(PatchKind::Queue, json!(1)).is_none());
+        assert!(
+            stale
+                .try_publish(PatchKind::Queue, json!(1), None)
+                .is_none()
+        );
         let patch = channels.publish("s", PatchKind::Queue, json!(1));
         assert_eq!(channels.get("s").unwrap().version(), patch.version);
     }

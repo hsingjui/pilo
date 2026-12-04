@@ -22,9 +22,12 @@ pub struct TranscriptWindow {
 #[serde(rename_all = "camelCase")]
 /// A transcript cut. Truncated results require resynchronization, not replay.
 pub struct TranscriptSnapshot {
+    pub version: u64,
     pub event_sequence: u64,
     pub session_key: String,
     pub generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<u64>,
     pub history: Value,
     pub live: TurnLive,
     #[serde(skip_serializing_if = "Option::is_none")]
