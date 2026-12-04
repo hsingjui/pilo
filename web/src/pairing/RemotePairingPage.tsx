@@ -291,6 +291,44 @@ export function RemotePairingPage({
 		return () => clearTimeout(timer);
 	}, [boot.context, expiresAtMs]);
 
+	// Capture a new pairing secret if the user navigates to `/pair#pair=...` in the same tab.
+	useEffect(() => {
+		if (overrides?.url) return;
+		const handleUrlChange = () => {
+			const nextUrl = resolveCurrentPageUrl();
+			let parsed: URL;
+			try {
+				parsed = new URL(nextUrl);
+			} catch {
+				return;
+			}
+			const hasPairParam =
+				new URLSearchParams(parsed.hash.slice(1)).has("pair") ||
+				parsed.searchParams.has("pair");
+			if (!hasPairParam) return;
+			const nextBoot = capturePairingBootFromUrl(
+				nextUrl,
+				storage,
+				(pathname) => {
+					replaceUrl(new URL(pathname, origin).href);
+				},
+			);
+			setInfo(null);
+			setBoot(nextBoot);
+			setBusy(Boolean(nextBoot.context));
+			setFailure(
+				nextBoot.error ? classifyFailure(new Error(nextBoot.error)) : null,
+			);
+			setGeneration((n) => n + 1);
+		};
+		window.addEventListener("hashchange", handleUrlChange);
+		window.addEventListener("popstate", handleUrlChange);
+		return () => {
+			window.removeEventListener("hashchange", handleUrlChange);
+			window.removeEventListener("popstate", handleUrlChange);
+		};
+	}, [origin, overrides?.url, replaceUrl, storage]);
+
 	// Refresh pairing state when returning to foreground or coming back online.
 	useEffect(() => {
 		if (!boot.context) return;
