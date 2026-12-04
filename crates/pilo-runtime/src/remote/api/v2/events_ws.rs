@@ -503,3 +503,72 @@ async fn send_resync_with_queues(
     )
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{PatchKind, SessionChannels};
+
+    async fn next(messages: &mut mpsc::Receiver<Value>) -> Value {
+        tokio::time::timeout(Duration::from_secs(1), messages.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn subscriber_gets_missed_then_live_patches_in_order() {
+        let channel = SessionChannels::default().channel("s");
+        channel.publish(PatchKind::Queue, json!({"entries": [1]}));
+        channel.publish(PatchKind::Queue, json!({"entries": [1, 2]}));
+        let (sender, mut messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        subscriptions.subscribe(Arc::clone(&channel), "s", 1, sender);
+
+        let missed = next(&mut messages).await;
+        assert_eq!(missed["type"], "session.patch");
+        assert_eq!(missed["version"], 2);
+        tokio::task::yield_now().await;
+        channel.publish(PatchKind::Queue, json!({"entries": []}));
+        let live = next(&mut messages).await;
+        assert_eq!(
+            (live["version"].clone(), live["body"].clone()),
+            (json!(3), json!({"entries": []}))
+        );
+
+        subscriptions.unsubscribe("s");
+        channel.publish(PatchKind::Queue, json!({"entries": [4]}));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), messages.recv())
+                .await
+                .map_or(true, |message| message.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lagging_subscriber_resyncs_from_a_snapshot() {
+        let channel = SessionChannels::default().channel("s");
+        let (sender, mut messages) = mpsc::channel(1);
+        let _subscriptions = {
+            let mut subscriptions = SessionSubscriptions::default();
+            subscriptions.subscribe(Arc::clone(&channel), "s", 0, sender);
+            subscriptions
+        };
+        tokio::task::yield_now().await;
+        // Far more patches than the live channel and replay ring hold.
+        let total = 10_000_u64;
+        for value in 1..=total {
+            channel.publish(PatchKind::Queue, json!({"entries": [value]}));
+        }
+        let mut last = json!(null);
+        while last["version"] != json!(total) {
+            last = next(&mut messages).await;
+        }
+        let latest = if last["type"] == "session.snapshot" {
+            &last["state"]["queue"]
+        } else {
+            &last["body"]
+        };
+        assert_eq!(latest, &json!({"entries": [total]}));
+    }
+}
