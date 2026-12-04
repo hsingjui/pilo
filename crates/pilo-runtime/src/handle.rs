@@ -117,6 +117,10 @@ impl Runtime {
     fn from_database(paths: HostPaths, db: super::storage::Database) -> Self {
         let events = RuntimeEventBus::for_host();
         events.initialize_session_reads(db.clone());
+        let core = super::PiloRuntime::default();
+        core.chat_sessions
+            .queues()
+            .initialize(db.clone(), events.clone());
         let runtime = Self(Arc::new(RuntimeState {
             lifetime: tokio::sync::watch::channel(()).0,
             db,
@@ -125,7 +129,7 @@ impl Runtime {
             terminal_events: super::terminal::TerminalEventBus::default(),
             shell: OnceLock::new(),
             web_assets: OnceLock::new(),
-            core: super::PiloRuntime::default(),
+            core,
             remote: super::RemoteServerManager::default(),
             local_ipc: tokio::sync::Mutex::default(),
             navigator: Arc::default(),

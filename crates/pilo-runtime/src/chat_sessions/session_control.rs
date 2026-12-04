@@ -204,6 +204,16 @@ impl ChatSessions {
             .map_err(PiCommandError::into_message)
     }
 
+    /// Like `send`, but a session that is not running is reported as not accepted.
+    pub(crate) async fn send_command(
+        &self,
+        database: &Database,
+        session_key: &str,
+        command: Value,
+    ) -> Result<(), PiCommandError> {
+        self.send_inner(database, session_key, command, false).await
+    }
+
     pub(crate) async fn send_when_idle(
         &self,
         database: &Database,

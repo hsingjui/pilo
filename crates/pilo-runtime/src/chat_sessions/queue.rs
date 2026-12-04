@@ -3,10 +3,18 @@
 //! Clients edit the queue through Host APIs; the Host sends entries to Pi and
 //! reconciles them with Pi's `queue_update`, which reports message text only.
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::{
+    events::{PatchKind, RuntimeEventBus},
+    storage::{self, Database, QueueEntryRow},
+};
 
 /// Recent client request ids remembered per session for idempotent retries.
 const RECENT_REQUESTS: usize = 64;
@@ -19,8 +27,6 @@ pub(crate) enum QueueKind {
 }
 
 impl QueueKind {
-    pub(crate) const ALL: [Self; 2] = [Self::Steer, Self::FollowUp];
-
     pub(crate) fn command(self) -> &'static str {
         match self {
             Self::Steer => "steer",
@@ -68,7 +74,7 @@ impl QueueEntry {
         submission_message(&self.submission)
     }
 
-    fn in_pi(&self) -> bool {
+    pub(crate) fn in_pi(&self) -> bool {
         matches!(
             self.state,
             QueueEntryState::SentToPi | QueueEntryState::ObservedByPi
@@ -121,6 +127,9 @@ pub(crate) struct SessionQueue {
     entries: Vec<QueueEntry>,
     requests: VecDeque<(String, String)>,
     foreign_sequence: u64,
+    /// While the Host clears and replays Pi's queue, Pi's reports describe a
+    /// queue in transition; only the latest is applied once the replay ends.
+    rebuilding: Option<Option<(Vec<String>, Vec<String>)>>,
 }
 
 impl SessionQueue {
@@ -190,6 +199,73 @@ impl SessionQueue {
         self.entries.iter().filter(|entry| entry.in_pi())
     }
 
+    /// Pi's queue is gone with its process; owned entries wait for the user.
+    pub(crate) fn pi_stopped(&mut self) -> bool {
+        let previous = self.entries.len();
+        self.entries.retain(|entry| !entry.owner.is_empty());
+        let mut changed = self.entries.len() != previous;
+        for entry in &mut self.entries {
+            if entry.in_pi() {
+                entry.state = QueueEntryState::Pending;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Holds Pi's reports and returns the commands that replay every entry Pi had.
+    pub(crate) fn begin_rebuild(&mut self) -> Vec<(String, Value)> {
+        self.rebuilding = Some(None);
+        self.entries
+            .iter_mut()
+            .filter(|entry| entry.in_pi())
+            .map(|entry| {
+                entry.state = QueueEntryState::SentToPi;
+                (entry.id.clone(), entry.command())
+            })
+            .collect()
+    }
+
+    /// Removes the entries behind the texts a Stop cleared from Pi, in Pi's order.
+    pub(crate) fn take_cleared(
+        &mut self,
+        held: Vec<QueueEntry>,
+        steering: &[String],
+        follow_up: &[String],
+    ) -> Vec<QueueEntry> {
+        let mut cleared = SessionQueue {
+            entries: held,
+            foreign_sequence: self.foreign_sequence,
+            ..Self::default()
+        };
+        cleared.reconcile(steering, follow_up);
+        self.foreign_sequence = cleared.foreign_sequence;
+        let taken: Vec<_> = cleared
+            .entries
+            .into_iter()
+            .filter(|entry| entry.state == QueueEntryState::ObservedByPi)
+            .collect();
+        self.entries
+            .retain(|entry| !taken.iter().any(|taken| taken.id == entry.id));
+        taken
+    }
+
+    pub(crate) fn finish_rebuild(&mut self) -> bool {
+        match self.rebuilding.take().flatten() {
+            Some((steering, follow_up)) => self.reconcile(&steering, &follow_up),
+            None => false,
+        }
+    }
+
+    /// Applies a Pi `queue_update`, or holds it while the queue is rebuilt.
+    pub(crate) fn observe_pi(&mut self, steering: &[String], follow_up: &[String]) -> bool {
+        if let Some(held) = &mut self.rebuilding {
+            *held = Some((steering.to_vec(), follow_up.to_vec()));
+            return false;
+        }
+        self.reconcile(steering, follow_up)
+    }
+
     /// Applies Pi's text-only queue. Pi takes items in FIFO order, so texts
     /// are matched from the tail. Entries Pi no longer reports were consumed;
     /// texts with no entry were queued by another Pi client and are kept so
@@ -256,10 +332,222 @@ impl SessionQueue {
     }
 }
 
-/// Every session's queue, keyed by session key.
+/// The Host's queues for every session, published as `Queue` patches and
+/// persisted so a Host restart keeps them.
 #[derive(Default)]
-pub(crate) struct SessionQueues {
-    pub(crate) sessions: HashMap<String, SessionQueue>,
+pub(crate) struct ChatQueues {
+    sessions: StdMutex<HashMap<String, SessionQueue>>,
+    gates: StdMutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    revisions: Arc<StdMutex<HashMap<String, u64>>>,
+    store: OnceLock<(Database, RuntimeEventBus)>,
+    prompts: StdMutex<VecDeque<(String, Arc<PromptOutcome>)>>,
+}
+
+/// The confirmed result of one client prompt request.
+pub(crate) type PromptOutcome = tokio::sync::OnceCell<Result<Value, String>>;
+
+/// Recent prompt requests remembered for idempotent retries.
+const RECENT_PROMPTS: usize = 256;
+
+impl ChatQueues {
+    /// Loads persisted queues; restored entries are not resent automatically.
+    pub(crate) fn initialize(&self, database: Database, events: RuntimeEventBus) {
+        let rows = database
+            .read_blocking(storage::list_session_queues)
+            .unwrap_or_else(|error| {
+                log::warn!(target: "chat-queue", "failed to restore session queues: {error}");
+                Vec::new()
+            });
+        let mut restored: HashMap<String, Vec<QueueEntry>> = HashMap::new();
+        for (_, session_key, row) in rows {
+            if let Some(entry) = entry_from_row(row) {
+                restored.entry(session_key).or_default().push(entry);
+            }
+        }
+        let keys: Vec<_> = restored.keys().cloned().collect();
+        self.lock().extend(
+            restored
+                .into_iter()
+                .map(|(key, entries)| (key, SessionQueue::restored(entries))),
+        );
+        let _ = self.store.set((database, events));
+        for key in keys {
+            self.publish(&key);
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, SessionQueue>> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Serializes Host edits of one session's queue against each other.
+    pub(crate) fn gate(&self, session_key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut gates = self
+            .gates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        gates.retain(|_, gate| gate.strong_count() > 0);
+        if let Some(gate) = gates.get(session_key).and_then(Weak::upgrade) {
+            return gate;
+        }
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        gates.insert(session_key.to_owned(), Arc::downgrade(&gate));
+        gate
+    }
+
+    /// Runs `change` on the session's queue and publishes the result when it reports a change.
+    pub(crate) fn update<T>(
+        &self,
+        session_key: &str,
+        change: impl FnOnce(&mut SessionQueue) -> (bool, T),
+    ) -> T {
+        let (changed, value) = change(self.lock().entry(session_key.to_owned()).or_default());
+        if changed {
+            self.publish(session_key);
+        }
+        value
+    }
+
+    pub(crate) fn read<T>(&self, session_key: &str, read: impl FnOnce(&SessionQueue) -> T) -> T {
+        let sessions = self.lock();
+        match sessions.get(session_key) {
+            Some(queue) => read(queue),
+            None => read(&SessionQueue::default()),
+        }
+    }
+
+    /// The shared outcome for `key`; a retry with the same key reuses the first send.
+    pub(crate) fn prompt(&self, key: &str) -> Arc<PromptOutcome> {
+        let mut prompts = self
+            .prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, outcome)) = prompts.iter().find(|(request, _)| request == key) {
+            return Arc::clone(outcome);
+        }
+        if prompts.len() >= RECENT_PROMPTS {
+            prompts.pop_front();
+        }
+        let outcome = Arc::new(PromptOutcome::new());
+        prompts.push_back((key.to_owned(), Arc::clone(&outcome)));
+        outcome
+    }
+
+    /// Forgets a failed prompt request so a retry sends it again.
+    pub(crate) fn forget_prompt(&self, key: &str, outcome: &Arc<PromptOutcome>) {
+        self.prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(request, held)| request != key || !Arc::ptr_eq(held, outcome));
+    }
+
+    pub(crate) fn version(&self, session_key: &str) -> u64 {
+        self.store.get().map_or(0, |(_, events)| {
+            events.sessions().channel(session_key).version()
+        })
+    }
+
+    pub(crate) fn observe_pi(&self, session_key: &str, steering: &[String], follow_up: &[String]) {
+        self.update(session_key, |queue| {
+            (queue.observe_pi(steering, follow_up), ())
+        });
+    }
+
+    pub(crate) fn pi_stopped(&self, session_key: &str) {
+        self.update(session_key, |queue| (queue.pi_stopped(), ()));
+    }
+
+    fn publish(&self, session_key: &str) {
+        let Some((database, events)) = self.store.get() else {
+            return;
+        };
+        // Publish under the sessions lock so patches leave in the order the queue changed.
+        let sessions = self.lock();
+        let entries = sessions
+            .get(session_key)
+            .map(SessionQueue::entries)
+            .unwrap_or_default();
+        let body = json!({ "entries": entries });
+        let rows: Vec<_> = entries.iter().map(entry_row).collect();
+        let version = events
+            .sessions()
+            .channel(session_key)
+            .publish(PatchKind::Queue, body)
+            .version;
+        drop(sessions);
+        self.persist(database, session_key, version, rows);
+    }
+
+    fn persist(
+        &self,
+        database: &Database,
+        session_key: &str,
+        version: u64,
+        rows: Vec<QueueEntryRow>,
+    ) {
+        let Some(project_id) = project_of(session_key) else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let database = database.clone();
+        let revisions = Arc::clone(&self.revisions);
+        let session_key = session_key.to_owned();
+        handle.spawn(async move {
+            let key = session_key.clone();
+            let result = database
+                .write(move |db| {
+                    let mut revisions = revisions
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let written = revisions.entry(key.clone()).or_default();
+                    // Writes may finish out of order; never replace a newer queue.
+                    if *written >= version {
+                        return Ok(());
+                    }
+                    let tx = db.transaction().map_err(|error| error.to_string())?;
+                    storage::replace_session_queue(&tx, &project_id, &key, &rows)?;
+                    tx.commit().map_err(|error| error.to_string())?;
+                    *written = version;
+                    Ok(())
+                })
+                .await;
+            if let Err(error) = result {
+                log::warn!(target: "chat-queue", "failed to persist queue for {session_key}: {error}");
+            }
+        });
+    }
+}
+
+fn project_of(session_key: &str) -> Option<String> {
+    serde_json::from_str::<[String; 2]>(session_key)
+        .ok()
+        .map(|[project, _]| project)
+}
+
+fn entry_row(entry: &QueueEntry) -> QueueEntryRow {
+    QueueEntryRow {
+        entry_id: entry.id.clone(),
+        kind: entry.kind.command().to_owned(),
+        submission_json: entry.submission.to_string(),
+        owner: entry.owner.clone(),
+        state: serde_json::to_string(&entry.state).unwrap_or_default(),
+        created_at_ms: entry.created_at_ms,
+    }
+}
+
+fn entry_from_row(row: QueueEntryRow) -> Option<QueueEntry> {
+    Some(QueueEntry {
+        id: row.entry_id,
+        kind: QueueKind::parse(&row.kind)?,
+        submission: serde_json::from_str(&row.submission_json).ok()?,
+        owner: row.owner,
+        state: serde_json::from_str(&row.state).unwrap_or(QueueEntryState::Pending),
+        created_at_ms: row.created_at_ms,
+    })
 }
 
 #[cfg(test)]

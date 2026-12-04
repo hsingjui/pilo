@@ -866,7 +866,7 @@ async fn send_prompt(
 }
 
 /// Sends one Pi RPC command and waits for its correlated response.
-async fn call(
+pub(crate) async fn call(
     runtime: &Runtime,
     key: &str,
     mut command: Value,
@@ -886,9 +886,8 @@ async fn call(
     } else {
         runtime
             .chat_sessions
-            .send(&runtime.db, key, command)
+            .send_command(&runtime.db, key, command)
             .await
-            .map_err(PiCommandError::OutcomeUnknown)
     };
     write.map_err(|error| match error {
         PiCommandError::OutcomeUnknown(message) => unknown_outcome(&message),

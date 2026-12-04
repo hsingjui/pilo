@@ -2,7 +2,7 @@ mod auto_title;
 mod event_sink;
 mod idle_cache;
 mod project_lifecycle;
-mod queue;
+pub(crate) mod queue;
 mod session_control;
 mod session_start;
 mod transcript;
@@ -120,11 +120,16 @@ enum ProjectAvailability {
 #[derive(Clone, Default)]
 pub struct ChatSessions {
     registry: Arc<Mutex<ChatRegistry>>,
+    queues: Arc<queue::ChatQueues>,
 }
 
 type InitializationReply = oneshot::Sender<Result<(), String>>;
 
 impl ChatSessions {
+    pub(crate) fn queues(&self) -> &queue::ChatQueues {
+        &self.queues
+    }
+
     pub async fn state(&self, session_key: &str) -> Option<ChatSessionState> {
         self.state_inner(session_key, false).await
     }

@@ -28,6 +28,7 @@ pub(super) struct ChatEventSink {
     pub(super) compacting: Arc<AtomicBool>,
     pub(super) pending_prompt_id: Arc<StdMutex<Option<String>>>,
     pub(super) closed: Arc<AtomicBool>,
+    pub(super) queues: Arc<super::queue::ChatQueues>,
 }
 
 impl RuntimeEventSink for ChatEventSink {
@@ -59,6 +60,21 @@ impl RuntimeEventSink for ChatEventSink {
 
 impl ChatEventSink {
     fn publish(&self, event: RuntimeEvent, timestamp_ms: Option<i64>, images: Vec<LiveUserImage>) {
+        match &event {
+            RuntimeEvent::ProcessState {
+                state: PiProcessState::Failed | PiProcessState::Stopped,
+                ..
+            } => self.queues.pi_stopped(&self.session_key),
+            RuntimeEvent::QueueUpdate {
+                steering,
+                follow_up,
+                ..
+            } if !self.closed.load(Ordering::Acquire) => {
+                self.queues
+                    .observe_pi(&self.session_key, steering, follow_up)
+            }
+            _ => {}
+        }
         if self.closed.load(Ordering::Acquire) {
             return;
         }
@@ -273,6 +289,7 @@ mod tests {
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
+            queues: Arc::default(),
         };
         sink.send(RuntimeEvent::CompactionStart {
             generation: 1,
@@ -314,6 +331,7 @@ mod tests {
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(Some("pilo-prompt-1".to_owned()))),
             closed: Arc::new(AtomicBool::new(false)),
+            queues: Arc::default(),
         };
         // A rejection for another prompt must not clear a running turn.
         sink.send(RuntimeEvent::RpcMessage {
@@ -374,6 +392,7 @@ mod tests {
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
+            queues: Arc::default(),
         };
 
         sink.send(RuntimeEvent::RuntimeLog {

@@ -23,6 +23,7 @@ use super::{
 
 impl ChatSessions {
     async fn spawn_if_needed(
+        &self,
         process: &Arc<ChatProcess>,
         session: &mut ServerPiSession,
         servers: Arc<ServerManager>,
@@ -113,6 +114,7 @@ impl ChatSessions {
                 compacting: Arc::clone(&process.compacting),
                 pending_prompt_id: Arc::clone(&process.pending_prompt_id),
                 closed: Arc::clone(&process.closed),
+                queues: Arc::clone(&self.queues),
             },
         };
         let options = PiLaunchOptions {
@@ -267,15 +269,16 @@ impl ChatSessions {
         if process.closed.load(Ordering::Acquire) {
             return Err("project is closing".to_owned());
         }
-        let snapshot = Self::spawn_if_needed(
-            &process,
-            &mut session,
-            servers,
-            events,
-            &project,
-            &session_key,
-        )
-        .await?;
+        let snapshot = self
+            .spawn_if_needed(
+                &process,
+                &mut session,
+                servers,
+                events,
+                &project,
+                &session_key,
+            )
+            .await?;
         if process.prepared.load(Ordering::Acquire) {
             runtime_trace(
                 "chat.prepare.end",
@@ -372,15 +375,16 @@ impl ChatSessions {
         if process.closed.load(Ordering::Acquire) {
             return Err("project is closing".to_owned());
         }
-        let snapshot = Self::spawn_if_needed(
-            &process,
-            &mut session,
-            servers,
-            events,
-            &project,
-            &session_key,
-        )
-        .await?;
+        let snapshot = self
+            .spawn_if_needed(
+                &process,
+                &mut session,
+                servers,
+                events,
+                &project,
+                &session_key,
+            )
+            .await?;
         if process.initialized.load(Ordering::Acquire) {
             runtime_trace(
                 "chat.ensure.end",

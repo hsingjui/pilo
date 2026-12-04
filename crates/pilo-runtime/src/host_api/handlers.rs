@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    Runtime, TranscriptWindow, appearance, bootstrap, cache_keep_alive,
+    Runtime, TranscriptWindow, appearance, bootstrap, cache_keep_alive, chat_queue,
     chat_service::{self, ChatSessionRequest},
     connections::{self, ssh, wsl},
     handle, navigation, next_prompt, pi_workspace, preferences, project, project_api,
@@ -20,6 +20,14 @@ use super::{
     CallFuture, HostApiError, Limits, MethodKind, MethodParam, MethodSpec, Output, Principal,
     Scope, blocking, decode, json, validation,
 };
+
+/// The device a queued entry belongs to.
+fn queue_owner(who: &Principal) -> String {
+    match who {
+        Principal::Local => "local".to_owned(),
+        Principal::Device { id } => id.clone(),
+    }
+}
 
 macro_rules! register {
     ($(
@@ -420,8 +428,37 @@ register! {
     "chat.stop": Chat Json |rt, _who| (session_key: String, reason: Option<String>) {
         json(runtime_api::chat_session_stop(rt, session_key, reason).await.map_err(HostApiError::invalid)?)
     }
-    "chat.interrupt": Chat Json |rt, _who| (session_key: String, queue_owner: Option<String>) {
-        json(rt.chat_sessions.interrupt(session_key, queue_owner).await.map_err(HostApiError::invalid)?)
+    "chat.interrupt": Chat Json |rt, _who| (session_key: String) {
+        json(chat_queue::interrupt(rt, session_key).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.prompt": Chat Json |rt, who| (session_key: String, command: Value, client_request_id: String) {
+        validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
+        json(chat_queue::prompt(rt, session_key, command, client_request_id).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.queue.enqueue": Chat Json |rt, who| (session_key: String, kind: String, submission: Value, client_request_id: String) {
+        let command = chat_queue::queued_command(&kind, &submission).map_err(HostApiError::invalid)?;
+        validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
+        json(chat_queue::enqueue(rt, session_key, kind, submission, client_request_id, queue_owner(who)).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.queue.update": Chat Json |rt, who| (session_key: String, entry_id: String, submission: Value) {
+        let command = chat_queue::queued_command("follow_up", &submission).map_err(HostApiError::invalid)?;
+        validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
+        json(chat_queue::update(rt, session_key, entry_id, submission).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.queue.remove": Chat Json |rt, _who| (session_key: String, entry_id: String) {
+        json(chat_queue::remove(rt, session_key, entry_id).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.queue.clear": Chat Json |rt, _who| (session_key: String) {
+        json(chat_queue::clear(rt, session_key).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.queue.resend": Chat Json |rt, _who| (session_key: String, entry_id: String) {
+        json(chat_queue::resend(rt, session_key, entry_id).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.queue.get": Chat Json |rt, _who| (session_key: String) {
+        json(chat_queue::get(rt, &session_key))
+    }
+    "session.sync": Chat Json |rt, _who| (session_key: String, since: u64) {
+        json(chat_queue::sync(rt, &session_key, since))
     }
     "chat.state": Chat Json |rt, _who| (session_key: String) {
         json(runtime_api::chat_session_state(rt, session_key).await.map_err(HostApiError::internal)?)

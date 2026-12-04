@@ -24,13 +24,17 @@ impl ChatProcess {
 impl ChatSessions {
     pub(crate) fn start_idle_reaper(&self) {
         let registry = Arc::downgrade(&self.registry);
+        let queues = Arc::clone(&self.queues);
         crate::tasks::spawn(async move {
             loop {
                 tokio::time::sleep(IDLE_REAP_INTERVAL).await;
                 let Some(registry) = registry.upgrade() else {
                     break;
                 };
-                let sessions = Self { registry };
+                let sessions = Self {
+                    registry,
+                    queues: Arc::clone(&queues),
+                };
                 if sessions.registry.lock().await.shutting_down {
                     break;
                 }
