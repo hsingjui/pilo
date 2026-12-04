@@ -10,12 +10,17 @@ import type {
 import type { FsEntry } from "@shared/api/files-types";
 import type { GitStatus } from "@shared/api/git-types";
 import type {
+	ChatQueueEntry,
+	ChatQueueKind,
+	ChatQueueReceipt,
+	ChatQueueSubmission,
 	ChatTranscriptSnapshot,
 	ChatTranscriptWindow,
 	HostApiMethodName,
 	HostApiMethods,
 	HostBootstrap,
 	RunConfigPartial,
+	SessionSyncResult,
 	TerminalEvent,
 	TerminalInfo,
 	TerminalSnapshot,
@@ -25,6 +30,7 @@ import type {
 	HostCapabilities,
 	HostEventStream,
 	HostTransport,
+	SessionStreamMessage,
 	TerminalSubscriptionAck,
 } from "@shared/api/host-transport";
 import type { ProjectPiModels } from "@shared/api/pi-models-types";
@@ -655,15 +661,6 @@ export class HostClient implements PiloClient {
 		return this.call("chat.runConfig.set", { sessionKey, partial });
 	}
 
-	syncSession(
-		sessionKey: string,
-		since: number,
-		waitMs: number,
-		opts?: HostCallOptions,
-	) {
-		return this.call("session.sync", { sessionKey, since, waitMs }, opts);
-	}
-
 	chatTranscriptSnapshot(
 		sessionKey: string,
 		window?: ChatTranscriptWindow,
@@ -674,8 +671,110 @@ export class HostClient implements PiloClient {
 	async sendChatCommand(
 		sessionKey: string,
 		command: Record<string, unknown>,
+		clientRequestId?: string,
 	): Promise<void> {
-		await this.call("chat.rpc", { sessionKey, command });
+		await this.call(
+			"chat.rpc",
+			clientRequestId
+				? { sessionKey, command, clientRequestId }
+				: { sessionKey, command },
+		);
+	}
+
+	sendChatRpc(
+		sessionKey: string,
+		command: Record<string, unknown>,
+		clientRequestId?: string,
+	): Promise<{ response: unknown } | null> {
+		return this.call(
+			"chat.rpc",
+			clientRequestId
+				? { sessionKey, command, clientRequestId }
+				: { sessionKey, command },
+		);
+	}
+
+	get supportsHostQueue(): boolean {
+		return (
+			this.hasMethod("chat.queue.enqueue") &&
+			this.hasMethod("chat.queue.get") &&
+			this.hasMethod("chat.queue.resend")
+		);
+	}
+
+	enqueueChatQueue(
+		sessionKey: string,
+		kind: ChatQueueKind,
+		submission: ChatQueueSubmission,
+		clientRequestId: string,
+	): Promise<ChatQueueReceipt> {
+		return this.call("chat.queue.enqueue", {
+			sessionKey,
+			kind,
+			submission,
+			clientRequestId,
+		});
+	}
+
+	updateChatQueue(
+		sessionKey: string,
+		entryId: string,
+		submission: ChatQueueSubmission,
+	): Promise<ChatQueueReceipt> {
+		return this.call("chat.queue.update", {
+			sessionKey,
+			entryId,
+			submission,
+		});
+	}
+
+	removeChatQueue(
+		sessionKey: string,
+		entryId: string,
+	): Promise<ChatQueueReceipt> {
+		return this.call("chat.queue.remove", { sessionKey, entryId });
+	}
+
+	clearChatQueue(sessionKey: string): Promise<ChatQueueReceipt> {
+		return this.call("chat.queue.clear", { sessionKey });
+	}
+
+	resendChatQueue(
+		sessionKey: string,
+		entryId: string,
+	): Promise<ChatQueueReceipt> {
+		return this.call("chat.queue.resend", { sessionKey, entryId });
+	}
+
+	getChatQueue(
+		sessionKey: string,
+	): Promise<{ entries: ChatQueueEntry[]; version: number }> {
+		return this.call("chat.queue.get", { sessionKey });
+	}
+
+	syncSession(
+		sessionKey: string,
+		since: number,
+		waitMs?: number,
+		opts?: HostCallOptions,
+	): Promise<SessionSyncResult> {
+		return this.call(
+			"session.sync",
+			waitMs === undefined
+				? { sessionKey, since }
+				: { sessionKey, since, waitMs },
+			opts,
+		);
+	}
+
+	subscribeSession(
+		sessionKey: string,
+		since: number,
+		listener: (message: SessionStreamMessage) => void,
+	): () => void {
+		const stream = this.transport.events();
+		if (!stream.subscribeSession) return () => undefined;
+		return stream.subscribeSession(sessionKey, since, listener);
 	}
 
 	remoteHostState(): Promise<RemoteHostState> {

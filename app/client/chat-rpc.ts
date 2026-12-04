@@ -32,6 +32,7 @@ export function requestPiRpcOutcome<T>(
 	timeoutMs = PI_RPC_TIMEOUT_MS,
 	canDispatch?: () => boolean,
 	finishOnProcessExit?: () => boolean,
+	clientRequestId?: string,
 ): Promise<PiRpcOutcome<T>> {
 	const id = `${client.rpcIdPrefix ?? "nsh-rpc"}-${++rpcSequence}`;
 	return new Promise<PiRpcOutcome<T>>((resolve, reject) => {
@@ -67,7 +68,11 @@ export function requestPiRpcOutcome<T>(
 				return;
 			}
 			dispatched = true;
-			await client.sendChatCommand(sessionKey, { ...command, id });
+			await client.sendChatCommand(
+				sessionKey,
+				{ ...command, id },
+				clientRequestId,
+			);
 		};
 		client
 			.connectEvents({
