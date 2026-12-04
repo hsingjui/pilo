@@ -1,9 +1,15 @@
 //! Conversions from runtime values to the JSON the TSX client reads.
 
+use std::sync::Arc;
+
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use nsh_core::JsonValue;
-use pilo_runtime::{TerminalEvent, events::EventBatch};
+use pilo_runtime::{
+    TerminalEvent,
+    events::{EventBatch, SessionPatch},
+};
 use serde::Serialize;
+use tokio::sync::broadcast;
 
 pub(super) fn encode_list(values: Vec<impl Serialize>) -> Result<Vec<JsonValue>, String> {
     values
@@ -28,6 +34,42 @@ pub(super) fn encode_event_batch(batch: EventBatch) -> Result<JsonValue, String>
         }),
         EventBatch::Closed => serde_json::json!({ "type": "closed" }),
     })
+}
+
+/// Adds the session patches waiting beside an event batch. A reader that fell
+/// behind gets `sessionResync` instead of the patches it missed and resyncs
+/// each session it shows with `session.sync`.
+pub(super) fn with_session_patches(
+    mut batch: JsonValue,
+    first: Option<Result<Arc<SessionPatch>, broadcast::error::RecvError>>,
+    patches: &mut broadcast::Receiver<Arc<SessionPatch>>,
+    max: usize,
+) -> Result<JsonValue, String> {
+    let mut received = Vec::new();
+    let mut resync = false;
+    let mut next = first.map(|first| {
+        first.map_err(|error| match error {
+            broadcast::error::RecvError::Lagged(missed) => {
+                broadcast::error::TryRecvError::Lagged(missed)
+            }
+            broadcast::error::RecvError::Closed => broadcast::error::TryRecvError::Closed,
+        })
+    });
+    while received.len() < max {
+        match next.take().unwrap_or_else(|| patches.try_recv()) {
+            Ok(patch) => received.push(patch),
+            Err(broadcast::error::TryRecvError::Lagged(_)) => resync = true,
+            Err(_) => break,
+        }
+    }
+    if !received.is_empty() {
+        batch["sessionPatches"] =
+            serde_json::to_value(&received).map_err(|error| error.to_string())?;
+    }
+    if resync {
+        batch["sessionResync"] = JsonValue::Bool(true);
+    }
+    Ok(batch)
 }
 
 pub(super) fn encode_terminal_events(events: Vec<TerminalEvent>) -> Vec<JsonValue> {
@@ -91,4 +133,32 @@ pub(super) fn positive_count(value: f64, name: &str) -> Result<usize, String> {
         return Err(invalid());
     }
     usize::try_from(value as u64).map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod session_patch_tests {
+    use pilo_runtime::events::{PatchKind, SessionChannels};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn patches_ride_beside_the_batch_and_a_lag_asks_for_resync() {
+        let channels = SessionChannels::default();
+        let mut patches = channels.subscribe_all();
+        let channel = channels.channel("s");
+        channel.publish(PatchKind::Queue, json!({"entries": []}));
+        let batch = json!({"type": "events", "events": []});
+        let batch = with_session_patches(batch, None, &mut patches, 16).unwrap();
+        assert_eq!(batch["sessionPatches"][0]["version"], 1);
+        assert_eq!(batch["events"], json!([]));
+        assert!(batch.get("sessionResync").is_none());
+
+        for _ in 0..10_000 {
+            channel.publish(PatchKind::Queue, json!({"entries": []}));
+        }
+        let batch =
+            with_session_patches(json!({"type": "closed"}), None, &mut patches, 16).unwrap();
+        assert_eq!(batch["sessionResync"], true);
+    }
 }

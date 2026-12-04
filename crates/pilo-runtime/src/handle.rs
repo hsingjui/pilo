@@ -81,6 +81,13 @@ impl Drop for RuntimeState {
 }
 
 impl Runtime {
+    /// Every session's patches, delivered beside the event stream without its sequence numbers.
+    pub fn subscribe_session_patches(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<std::sync::Arc<super::events::SessionPatch>> {
+        self.events.sessions().subscribe_all()
+    }
+
     pub fn subscribe_events(
         &self,
         limits: super::events::EventQueueLimits,

@@ -211,6 +211,32 @@ pub fn set_session_name_scan(
     Ok(())
 }
 
+/// Every name a chat session key may use for the session: its file path, Pi
+/// session id and the CLI request ids aliased to it.
+pub(crate) fn session_names(
+    db: &SqliteConnection,
+    project_id: &str,
+    session_path: &str,
+    pi_session_id: &str,
+) -> Result<Vec<String>, String> {
+    let mut names = vec![session_path.to_owned()];
+    if !pi_session_id.is_empty() {
+        names.push(pi_session_id.to_owned());
+        let mut statement = db
+            .prepare(
+                "SELECT request_id FROM cli_session_aliases WHERE project_id=?1 AND pi_session_id=?2",
+            )
+            .map_err(|error| error.to_string())?;
+        let aliases = statement
+            .query_map(params![project_id, pi_session_id], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        for alias in aliases {
+            names.push(alias.map_err(|error| error.to_string())?);
+        }
+    }
+    Ok(names)
+}
+
 fn delete_session_rows(
     tx: &Transaction<'_>,
     project_id: &str,
@@ -218,7 +244,9 @@ fn delete_session_rows(
     pi_session_id: &str,
 ) -> Result<usize, String> {
     super::clear_next_prompts_for_path(tx, project_id, session_path)?;
-    super::session_queue::delete_session_queue_for_path(tx, project_id, session_path)?;
+    let names = session_names(tx, project_id, session_path, pi_session_id)?;
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    super::session_queue::delete_session_queues(tx, project_id, &names)?;
     tx.execute(
         "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
         params![project_id, session_path],

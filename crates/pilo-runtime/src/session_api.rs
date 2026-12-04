@@ -134,7 +134,14 @@ pub(crate) async fn remove_saved_session(
     let id = project.id.clone();
     let path = indexed.session_path.clone();
     // Forget the queue before its rows go, so no pending write brings them back.
-    runtime.chat_sessions.queues().forget_path(&id, &path);
+    let (names_project, names_path, pi_session_id) =
+        (id.clone(), path.clone(), indexed.pi_session_id.clone());
+    let names = runtime
+        .db
+        .read(move |db| storage::session_names(db, &names_project, &names_path, &pi_session_id))
+        .await?;
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    runtime.chat_sessions.queues().forget_session(&id, &names);
     runtime
         .db
         .write(move |db| {

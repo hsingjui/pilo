@@ -15,7 +15,7 @@ use crate::{
     Runtime,
     chat_sessions::{
         PiCommandError,
-        queue::{QueueEntry, QueueEntryState, QueueKind},
+        queue::{ChatQueues, QueueEntry, QueueEntryState, QueueKind},
     },
     events::SyncResult,
     session_ops, storage,
@@ -282,19 +282,20 @@ pub(crate) async fn sync(
     let result = match wait_ms.filter(|wait_ms| *wait_ms > 0) {
         None => channels.get(session_key).map(|channel| channel.sync(since)),
         Some(wait_ms) => {
-            let channel = channels.channel(session_key);
+            // The lease drops a channel this poll created, also when the poll is cancelled.
+            let channel = channels.lease(session_key);
             let (initial, mut live) = channel.subscribe(since);
-            let result = match initial {
+            match initial {
                 SyncResult::Patches(patches) if patches.is_empty() => {
                     let wait = Duration::from_millis(wait_ms.min(MAX_SYNC_WAIT_MS));
-                    let _ = tokio::time::timeout(wait, live.recv()).await;
-                    channel.sync(since)
+                    tokio::select! {
+                        _ = tokio::time::timeout(wait, live.recv()) => Some(channel.sync(since)),
+                        // A deleted session starts over from an empty state.
+                        () = channel.closed() => None,
+                    }
                 }
-                initial => initial,
-            };
-            drop(live);
-            channels.release(session_key, &channel);
-            Some(result)
+                initial => Some(initial),
+            }
         }
     };
     match result {
@@ -352,10 +353,7 @@ async fn rebuild(
 ) -> Result<(), String> {
     let queues = runtime.chat_sessions.queues();
     // Pi reports its queue while it is cleared and refilled; hold those reports.
-    queues.update(session_key, |queue| {
-        queue.begin_rebuild();
-        (false, ())
-    });
+    let mut rebuild = Rebuild::begin(queues, session_key);
     let cleared = {
         let _policy = runtime.pi_resource_policy.read().await;
         session_ops::call(
@@ -366,24 +364,141 @@ async fn rebuild(
         )
         .await
     };
-    if let Err(error) = cleared {
-        queues.update(session_key, |queue| (queue.finish_rebuild(), ()));
-        return Err(error.into_message());
-    }
+    cleared.map_err(PiCommandError::into_message)?;
+    rebuild.unsent = queues.read(session_key, |queue| {
+        queue
+            .in_pi()
+            .filter(|entry| !entry.owner.is_empty())
+            .map(|entry| entry.id.clone())
+            .collect()
+    });
     let replay = queues.update(session_key, |queue| {
         change(queue);
         (true, queue.replay())
     });
+    rebuild.unsent = replay
+        .iter()
+        .map(|(entry_id, _)| entry_id.clone())
+        .collect();
     for (entry_id, command) in replay {
+        rebuild.unsent.retain(|unsent| *unsent != entry_id);
         dispatch(runtime, session_key, &entry_id, command).await;
     }
-    queues.update(session_key, |queue| (queue.finish_rebuild(), ()));
     Ok(())
+}
+
+/// Resumes Pi reconciliation when a rebuild ends, also when its request is
+/// cancelled; entries cleared from Pi but not yet replayed go back to pending.
+struct Rebuild<'a> {
+    queues: &'a ChatQueues,
+    session_key: &'a str,
+    unsent: Vec<String>,
+}
+
+impl<'a> Rebuild<'a> {
+    fn begin(queues: &'a ChatQueues, session_key: &'a str) -> Self {
+        queues.update(session_key, |queue| {
+            queue.begin_rebuild();
+            (false, ())
+        });
+        Self {
+            queues,
+            session_key,
+            unsent: Vec::new(),
+        }
+    }
+}
+
+impl Drop for Rebuild<'_> {
+    fn drop(&mut self) {
+        let unsent = std::mem::take(&mut self.unsent);
+        self.queues.update(self.session_key, |queue| {
+            let unsent = queue.unsend(&unsent);
+            (queue.finish_rebuild() | unsent, ())
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn poll_pending<F: std::future::Future>(mut future: std::pin::Pin<&mut F>) {
+        std::future::poll_fn(|cx| {
+            assert!(future.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_sync_releases_its_channel() {
+        let runtime = Runtime::in_memory_for_test();
+        let mut wait = Box::pin(sync(&runtime, "unknown", 0, Some(30_000)));
+        poll_pending(wait.as_mut()).await;
+        drop(wait);
+        assert!(runtime.events.sessions().get("unknown").is_none());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_wakes_a_pending_sync() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = r#"["p","/s.jsonl"]"#;
+        let channel = runtime.events.sessions().channel(key);
+        channel.publish(crate::events::PatchKind::Queue, json!({"entries": [1]}));
+        drop(channel);
+        let mut wait = Box::pin(sync(&runtime, key, 1, Some(30_000)));
+        poll_pending(wait.as_mut()).await;
+        runtime
+            .chat_sessions
+            .queues()
+            .forget_session("p", &["/s.jsonl"]);
+        let result = tokio::time::timeout(Duration::from_millis(25), wait)
+            .await
+            .expect("deletion should wake a pending sync");
+        assert_eq!(result["snapshot"]["version"], 0);
+    }
+
+    #[tokio::test]
+    async fn cancelled_edit_resumes_pi_reconciliation() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = "session".to_owned();
+        let queues = runtime.chat_sessions.queues();
+        let mut original = new_entry(
+            QueueKind::FollowUp,
+            json!({"text": "original"}),
+            "device".into(),
+        )
+        .unwrap();
+        original.state = QueueEntryState::ObservedByPi;
+        let id = original.id.clone();
+        queues.update(&key, |queue| {
+            queue.push(original, "request".into());
+            (true, ())
+        });
+        let policy = runtime.pi_resource_policy.write().await;
+        let mut edit = Box::pin(remove(&runtime, key.clone(), id.clone()));
+        poll_pending(edit.as_mut()).await;
+        drop(edit);
+        drop(policy);
+        queues.observe_pi(&key, &[], &[]);
+        assert!(queues.read(&key, |queue| queue.entry(&id).is_none()));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_drops_queues_keyed_by_its_ids() {
+        let runtime = Runtime::in_memory_for_test();
+        let queues = runtime.chat_sessions.queues();
+        for key in [r#"["p","pi-session-id"]"#, r#"["p","cli-request"]"#] {
+            queues.observe_pi(key, &[], &["still queued".to_owned()]);
+        }
+        queues.forget_session("p", &["/saved.jsonl", "pi-session-id", "cli-request"]);
+        for key in [r#"["p","pi-session-id"]"#, r#"["p","cli-request"]"#] {
+            assert!(queues.snapshot(key).0.is_empty());
+            assert!(queues.read(key, |queue| queue.entries().is_empty()));
+            assert!(runtime.events.sessions().get(key).is_none());
+        }
+    }
 
     #[tokio::test]
     async fn failed_clear_keeps_existing_submission() {

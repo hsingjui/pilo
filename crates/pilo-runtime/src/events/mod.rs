@@ -27,7 +27,8 @@ pub mod turn_projection;
 pub(crate) use live_images::LIVE_IMAGE_PREFIX;
 pub use model::*;
 pub use session_channel::{
-    PatchKind, SessionChannel, SessionChannels, SessionPatch, SessionSnapshot, SyncResult,
+    ChannelLease, PatchKind, SessionChannel, SessionChannels, SessionPatch, SessionSnapshot,
+    SyncResult,
 };
 pub use stream::{EventBatch, EventQueueLimits, EventStream};
 use trace::traceable_runtime_event;

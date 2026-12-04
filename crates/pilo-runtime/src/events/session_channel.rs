@@ -13,7 +13,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use super::{
     PayloadSize, WEB_EVENT_CHANNEL_CAPACITY, WEB_EVENT_REPLAY_CAPACITY, WEB_EVENT_REPLAY_MAX_BYTES,
@@ -22,6 +22,7 @@ use super::{
 const SESSION_RING_CAPACITY: usize = WEB_EVENT_REPLAY_CAPACITY / 8;
 const SESSION_RING_MAX_BYTES: usize = WEB_EVENT_REPLAY_MAX_BYTES / 4;
 const SESSION_LIVE_CAPACITY: usize = WEB_EVENT_CHANNEL_CAPACITY / 8;
+const ALL_SESSIONS_CAPACITY: usize = WEB_EVENT_CHANNEL_CAPACITY / 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,15 +94,35 @@ pub struct SessionChannel {
     version: AtomicU64,
     ring: Mutex<Ring>,
     live: broadcast::Sender<Arc<SessionPatch>>,
+    all: broadcast::Sender<Arc<SessionPatch>>,
+    closed: watch::Sender<bool>,
 }
 
 impl SessionChannel {
-    fn new(session_key: String) -> Self {
+    fn new(session_key: String, all: broadcast::Sender<Arc<SessionPatch>>) -> Self {
         Self {
             session_key,
             version: AtomicU64::new(0),
             ring: Mutex::default(),
             live: broadcast::channel(SESSION_LIVE_CAPACITY).0,
+            all,
+            closed: watch::Sender::new(false),
+        }
+    }
+
+    /// Resolves once the session was deleted and this channel dropped.
+    pub async fn closed(&self) {
+        let mut closed = self.closed.subscribe();
+        let _ = closed.wait_for(|closed| *closed).await;
+    }
+
+    /// The latest state of every kind and the version it was published at, read together.
+    pub fn snapshot(&self) -> SessionSnapshot {
+        let ring = self.lock_ring();
+        SessionSnapshot {
+            session_key: self.session_key.clone(),
+            version: self.version(),
+            state: ring.latest.clone(),
         }
     }
 
@@ -128,6 +149,7 @@ impl SessionChannel {
         });
         ring.push(Arc::clone(&patch));
         let _ = self.live.send(Arc::clone(&patch));
+        let _ = self.all.send(Arc::clone(&patch));
         patch
     }
 
@@ -169,9 +191,39 @@ impl SessionChannel {
 }
 
 /// All session channels; the map lock is held only to create or drop a channel.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SessionChannels {
     map: Arc<Mutex<HashMap<String, Arc<SessionChannel>>>>,
+    all: broadcast::Sender<Arc<SessionPatch>>,
+}
+
+impl Default for SessionChannels {
+    fn default() -> Self {
+        Self {
+            map: Arc::default(),
+            all: broadcast::channel(ALL_SESSIONS_CAPACITY).0,
+        }
+    }
+}
+
+/// A reader's hold on a session channel; dropping it releases an idle channel.
+pub struct ChannelLease {
+    channels: SessionChannels,
+    channel: Arc<SessionChannel>,
+}
+
+impl std::ops::Deref for ChannelLease {
+    type Target = SessionChannel;
+
+    fn deref(&self) -> &SessionChannel {
+        &self.channel
+    }
+}
+
+impl Drop for ChannelLease {
+    fn drop(&mut self) {
+        self.channels.release(&self.channel);
+    }
 }
 
 impl SessionChannels {
@@ -185,29 +237,57 @@ impl SessionChannels {
         Arc::clone(
             self.lock()
                 .entry(session_key.to_owned())
-                .or_insert_with(|| Arc::new(SessionChannel::new(session_key.to_owned()))),
+                .or_insert_with(|| {
+                    Arc::new(SessionChannel::new(
+                        session_key.to_owned(),
+                        self.all.clone(),
+                    ))
+                }),
         )
+    }
+
+    /// The channel for `session_key`, dropped again with the lease if nothing is published.
+    pub fn lease(&self, session_key: &str) -> ChannelLease {
+        ChannelLease {
+            channels: self.clone(),
+            channel: self.channel(session_key),
+        }
+    }
+
+    /// Every session's patches, for a reader that follows all sessions (the desktop app).
+    pub fn subscribe_all(&self) -> broadcast::Receiver<Arc<SessionPatch>> {
+        self.all.subscribe()
     }
 
     pub fn get(&self, session_key: &str) -> Option<Arc<SessionChannel>> {
         self.lock().get(session_key).cloned()
     }
 
-    /// Drops every channel whose key `drop` matches.
+    /// Drops every channel whose key `drop` matches and wakes its readers.
     pub fn remove_matching(&self, mut drop: impl FnMut(&str) -> bool) {
-        self.lock().retain(|key, _| !drop(key));
+        let mut removed = Vec::new();
+        self.lock().retain(|key, channel| {
+            let keep = !drop(key);
+            if !keep {
+                removed.push(Arc::clone(channel));
+            }
+            keep
+        });
+        for channel in removed {
+            channel.closed.send_replace(true);
+        }
     }
 
-    /// Drops `channel` once its last reader leaves, if nothing was ever published on it.
-    pub fn release(&self, session_key: &str, channel: &Arc<SessionChannel>) {
+    fn release(&self, channel: &Arc<SessionChannel>) {
         let mut map = self.lock();
-        // The map and the caller hold the only references to an idle channel.
+        // The map and the releasing lease hold the only references to an idle channel.
         if map
-            .get(session_key)
-            .is_some_and(|held| Arc::ptr_eq(held, channel) && Arc::strong_count(channel) == 2)
+            .get(&channel.session_key)
+            .is_some_and(|held| Arc::ptr_eq(held, channel))
+            && Arc::strong_count(channel) == 2
             && channel.version() == 0
         {
-            map.remove(session_key);
+            map.remove(&channel.session_key);
         }
     }
 }

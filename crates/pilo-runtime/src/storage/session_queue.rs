@@ -81,16 +81,19 @@ pub(crate) fn saved_session_key(project_id: &str, session_path: &str) -> String 
     serde_json::to_string(&[project_id, session_path]).unwrap_or_default()
 }
 
-pub(super) fn delete_session_queue_for_path(
+/// Deletes the session's stored queues under every name that keys them.
+pub(super) fn delete_session_queues(
     tx: &Transaction<'_>,
     project_id: &str,
-    session_path: &str,
+    names: &[&str],
 ) -> Result<(), String> {
-    tx.execute(
-        "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2",
-        params![project_id, saved_session_key(project_id, session_path)],
-    )
-    .map_err(|error| error.to_string())?;
+    for name in names {
+        tx.execute(
+            "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2",
+            params![project_id, saved_session_key(project_id, name)],
+        )
+        .map_err(|error| error.to_string())?;
+    }
     Ok(())
 }
 
@@ -133,7 +136,7 @@ mod tests {
             .collect();
         assert_eq!(ids, ["b", "a"]);
         let tx = db.transaction().unwrap();
-        delete_session_queue_for_path(&tx, "p", "/s.jsonl").unwrap();
+        delete_session_queues(&tx, "p", &["/s.jsonl"]).unwrap();
         tx.commit().unwrap();
         assert!(list_session_queues(&db).unwrap().is_empty());
     }

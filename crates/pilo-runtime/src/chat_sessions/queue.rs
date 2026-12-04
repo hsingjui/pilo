@@ -224,6 +224,18 @@ impl SessionQueue {
         self.rebuilding = Some(None);
     }
 
+    /// Marks entries Pi no longer has as waiting for the user to send them again.
+    pub(crate) fn unsend(&mut self, ids: &[String]) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            if ids.contains(&entry.id) && entry.in_pi() {
+                entry.state = QueueEntryState::Pending;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The commands that resend this Host's entries after its owned queue was cleared.
     pub(crate) fn replay(&mut self) -> Vec<(String, Value)> {
         self.entries
@@ -354,6 +366,14 @@ pub(crate) struct ChatQueues {
     prompts: StdMutex<VecDeque<(String, Arc<PromptOutcome>)>>,
 }
 
+/// A published queue waiting to be stored.
+struct QueueWrite {
+    session_key: String,
+    epoch: u64,
+    version: u64,
+    rows: Vec<QueueEntryRow>,
+}
+
 /// The confirmed result of one client prompt request.
 pub(crate) type PromptOutcome = tokio::sync::OnceCell<Result<Value, PiCommandError>>;
 
@@ -414,9 +434,15 @@ impl ChatQueues {
         session_key: &str,
         change: impl FnOnce(&mut SessionQueue) -> (bool, T),
     ) -> T {
-        let (changed, value) = change(self.lock().entry(session_key.to_owned()).or_default());
-        if changed {
-            self.publish(session_key);
+        let mut sessions = self.lock();
+        let (changed, value) = change(sessions.entry(session_key.to_owned()).or_default());
+        // Publish before the lock is released so readers never see an unpublished queue.
+        let written = changed
+            .then(|| self.publish_locked(&sessions, session_key))
+            .flatten();
+        drop(sessions);
+        if let Some(written) = written {
+            self.persist(written);
         }
         value
     }
@@ -471,20 +497,32 @@ impl ChatQueues {
     }
 
     /// The session's entries and the version they were published at, read together.
-    pub(crate) fn snapshot(&self, session_key: &str) -> (Vec<QueueEntry>, u64) {
-        let sessions = self.lock();
-        let entries = sessions
-            .get(session_key)
-            .map(|queue| queue.entries().to_vec())
-            .unwrap_or_default();
-        (entries, self.version(session_key))
+    pub(crate) fn snapshot(&self, session_key: &str) -> (Vec<Value>, u64) {
+        let Some(channel) = self
+            .store
+            .get()
+            .and_then(|(_, events)| events.sessions().get(session_key))
+        else {
+            return (Vec::new(), 0);
+        };
+        let mut snapshot = channel.snapshot();
+        let entries = match snapshot.state.remove(&PatchKind::Queue) {
+            Some(Value::Object(mut body)) => match body.remove("entries") {
+                Some(Value::Array(entries)) => entries,
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        (entries, snapshot.version)
     }
 
-    /// Drops a deleted session file's queues and channels; queued writes for them are skipped.
-    pub(crate) fn forget_path(&self, project_id: &str, path: &str) {
+    /// Drops a deleted session's queues and channels, whichever of `names` (its
+    /// file path, Pi session id or CLI request ids) keys them; queued writes are skipped.
+    pub(crate) fn forget_session(&self, project_id: &str, names: &[&str]) {
         let deleted = |key: &str| {
-            serde_json::from_str::<[String; 2]>(key)
-                .is_ok_and(|[project, session]| project == project_id && session == path)
+            serde_json::from_str::<[String; 2]>(key).is_ok_and(|[project, session]| {
+                project == project_id && names.contains(&session.as_str())
+            })
         };
         let mut sessions = self.lock();
         sessions.retain(|key, _| !deleted(key));
@@ -517,11 +555,22 @@ impl ChatQueues {
     }
 
     fn publish(&self, session_key: &str) {
-        let Some((database, events)) = self.store.get() else {
-            return;
-        };
-        // Publish under the sessions lock so patches leave in the order the queue changed.
         let sessions = self.lock();
+        let written = self.publish_locked(&sessions, session_key);
+        drop(sessions);
+        if let Some(written) = written {
+            self.persist(written);
+        }
+    }
+
+    /// Publishes the session's queue; the caller holds the sessions lock, so
+    /// patches leave in the order the queue changed.
+    fn publish_locked(
+        &self,
+        sessions: &HashMap<String, SessionQueue>,
+        session_key: &str,
+    ) -> Option<QueueWrite> {
+        let (_, events) = self.store.get()?;
         let entries = sessions
             .get(session_key)
             .map(SessionQueue::entries)
@@ -533,9 +582,12 @@ impl ChatQueues {
             .channel(session_key)
             .publish(PatchKind::Queue, body)
             .version;
-        let epoch = self.epoch(session_key);
-        drop(sessions);
-        self.persist(database, session_key, epoch, version, rows);
+        Some(QueueWrite {
+            session_key: session_key.to_owned(),
+            epoch: self.epoch(session_key),
+            version,
+            rows,
+        })
     }
 
     /// The write epoch of the session's stored queue; forgetting a session starts a new one.
@@ -549,15 +601,17 @@ impl ChatQueues {
             .0
     }
 
-    fn persist(
-        &self,
-        database: &Database,
-        session_key: &str,
-        epoch: u64,
-        version: u64,
-        rows: Vec<QueueEntryRow>,
-    ) {
-        let Some(project_id) = project_of(session_key) else {
+    fn persist(&self, write: QueueWrite) {
+        let QueueWrite {
+            session_key,
+            epoch,
+            version,
+            rows,
+        } = write;
+        let Some((database, _)) = self.store.get() else {
+            return;
+        };
+        let Some(project_id) = project_of(&session_key) else {
             return;
         };
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
@@ -565,7 +619,6 @@ impl ChatQueues {
         };
         let database = database.clone();
         let revisions = Arc::clone(&self.revisions);
-        let session_key = session_key.to_owned();
         handle.spawn(async move {
             let key = session_key.clone();
             let result = database
@@ -947,6 +1000,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_matches_its_version_between_a_change_and_its_patch() {
+        let queues = ChatQueues::default();
+        let events = RuntimeEventBus::for_host();
+        queues
+            .store
+            .set((Database::open_in_memory().unwrap(), events.clone()))
+            .ok();
+        let key = "s";
+        queues.observe_pi(key, &[], &texts(&["previous"]));
+        // A change that has not been published yet must not show up in `get`.
+        queues
+            .lock()
+            .get_mut(key)
+            .unwrap()
+            .observe_pi(&[], &texts(&["next"]));
+        let (entries, version) = queues.snapshot(key);
+        let channel = events.sessions().get(key).unwrap();
+        let crate::events::SyncResult::Patches(patches) = channel.sync(0) else {
+            panic!("expected replay");
+        };
+        assert_eq!(version, patches[0].version);
+        assert_eq!(json!(entries), patches[0].body["entries"]);
+    }
+
+    #[tokio::test]
     async fn deleting_a_session_drops_its_queue_and_pending_writes() {
         let database = Database::open_in_memory().unwrap();
         database
@@ -976,7 +1054,7 @@ mod tests {
             (true, ())
         });
         // The write queued above runs after the session is deleted.
-        queues.forget_path("p", "/s.jsonl");
+        queues.forget_session("p", &["/s.jsonl"]);
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let rows = database.read(storage::list_session_queues).await.unwrap();
         assert!(
