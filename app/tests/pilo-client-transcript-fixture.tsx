@@ -45,11 +45,11 @@ async function run() {
 			await new Promise<void>((resolve) => (wake = resolve));
 		}
 	};
-	const prompt = (key: string) =>
+	const prompt = (key: string, truncate = false) =>
 		// The fixture's stand-in for Pi leaves a turn open on this command id.
 		client.sendChatCommand(key, {
 			type: "prompt",
-			id: "fixture-transcript-turn",
+			id: truncate ? "fixture-truncated-turn" : "fixture-transcript-turn",
 			message: "new question",
 		});
 	try {
@@ -119,20 +119,27 @@ async function run() {
 		);
 		await client.stopChat(sessionKey);
 
-		// A turn of a chat with no saved session cannot be rebuilt from a cut.
+		// A turn that exceeds the projection budget cannot be rebuilt from a cut.
 		const unsaved = await client.startChat({
 			projectId,
 			sessionKey: unsavedKey,
 			noSession: true,
 		});
-		await prompt(unsavedKey);
-		const unsavedDelta = await replyDelta(unsavedKey);
-		const truncated = await client.chatTranscriptSnapshot(unsavedKey);
+		await prompt(unsavedKey, true);
+		let truncated = await client.chatTranscriptSnapshot(unsavedKey);
+		for (
+			let retry = 0;
+			truncated.live.type !== "truncated" && retry < 100;
+			retry += 1
+		) {
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			truncated = await client.chatTranscriptSnapshot(unsavedKey);
+		}
 		assert(
 			truncated.sessionKey === unsavedKey &&
 				truncated.generation === unsaved.generation &&
 				truncated.live.type === "truncated" &&
-				truncated.eventSequence >= unsavedDelta.sequence &&
+				truncated.eventSequence > delta.sequence &&
 				truncated.history.fingerprint === null &&
 				truncated.history.history.events.length === 0,
 			`unexpected truncated snapshot: ${JSON.stringify(truncated)}`,

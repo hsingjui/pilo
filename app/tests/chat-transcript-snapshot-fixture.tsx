@@ -125,19 +125,19 @@ async function fake(pilo: Pilo, fixture: ChatFixture) {
 	) {
 		throw new Error(`unexpected idle snapshot: ${JSON.stringify(idle)}`);
 	}
-	async function promptAndWait(sessionKey: string) {
+	async function prompt(sessionKey: string, id: string) {
 		await hostClient.sendChatCommand(sessionKey, {
 			type: "prompt",
-			id: "fixture-transcript-turn",
+			id,
 			message: "new question",
 		});
-		return waitFor(
-			pilo,
-			sessionKey,
-			(event) => event.type === "assistant_text_delta",
-		);
 	}
-	const delta = await promptAndWait(key);
+	await prompt(key, "fixture-transcript-turn");
+	const delta = await waitFor(
+		pilo,
+		key,
+		(event) => event.type === "assistant_text_delta",
+	);
 	const active = await snapshot(pilo, key, generation);
 	if (
 		active.live.type !== "active" ||
@@ -160,11 +160,19 @@ async function fake(pilo: Pilo, fixture: ChatFixture) {
 
 	const unsavedKey = `${key}-unsaved`;
 	const unsavedGeneration = await start(pilo, unsavedKey, undefined, true);
-	const unsavedDelta = await promptAndWait(unsavedKey);
-	const truncated = await snapshot(pilo, unsavedKey, unsavedGeneration);
+	await prompt(unsavedKey, "fixture-truncated-turn");
+	let truncated = await snapshot(pilo, unsavedKey, unsavedGeneration);
+	for (
+		let retry = 0;
+		truncated.live.type !== "truncated" && retry < 100;
+		retry += 1
+	) {
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		truncated = await snapshot(pilo, unsavedKey, unsavedGeneration);
+	}
 	if (
 		truncated.live.type !== "truncated" ||
-		truncated.eventSequence < unsavedDelta.sequence ||
+		truncated.eventSequence <= delta.sequence ||
 		truncated.history.fingerprint !== null ||
 		truncated.history.history.events.length !== 0
 	) {
