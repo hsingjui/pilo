@@ -305,8 +305,8 @@ export class ChatTranscriptStore {
 	private fresh = false;
 	/** The prompt sent from this app that Pi has not echoed yet. */
 	private local: LocalTurn | undefined;
-	/** Unconfirmed prompts of drafts switched away from before Pi could replay them. */
-	private readonly parkedDraftTurns = new Map<string, LocalTurn>();
+	/** Unconfirmed prompts of chats switched away from before Pi could replay them. */
+	private readonly parkedLocalTurns = new Map<string, LocalTurn>();
 	/** Retain local images and the submit clock if a snapshot rebuilds this turn. */
 	private localPromptEcho:
 		| (LocalPromptEcho & { generation: number })
@@ -361,8 +361,8 @@ export class ChatTranscriptStore {
 		this.target = target;
 		this.fresh = !!freshDraft;
 		this.external = options?.external ?? false;
-		this.local = this.parkedDraftTurns.get(target.sessionKey);
-		this.parkedDraftTurns.delete(target.sessionKey);
+		this.local = this.parkedLocalTurns.get(target.sessionKey);
+		this.parkedLocalTurns.delete(target.sessionKey);
 		if (
 			!freshDraft &&
 			!this.local &&
@@ -406,7 +406,7 @@ export class ChatTranscriptStore {
 			sessionKey: target.sessionKey,
 			status: freshDraft ? "ready" : "loading",
 			conversation:
-				freshDraft || this.local
+				freshDraft || (!target.sessionPath && this.local)
 					? this.withLocal(createConversationState())
 					: null,
 			historyPrefix: noMessages,
@@ -530,12 +530,12 @@ export class ChatTranscriptStore {
 		if (this.idleThrough() !== null) this.finishTemporaryRecovery();
 		const timestampMs = this.context.now();
 		const clientMessageId = this.context.createMessageId("user");
+		const priorUserMessages =
+			historyPrefix.filter((message) => message.role === "user").length +
+			conversation.messages.filter((message) => message.role === "user").length;
 		this.local = {
 			clientMessageId,
-			firstInDraft:
-				!this.target.sessionPath &&
-				conversation.messages.length === 0 &&
-				historyPrefix.length === 0,
+			priorUserMessages,
 			actions: [
 				{
 					type: "local_user_submit",
@@ -572,7 +572,7 @@ export class ChatTranscriptStore {
 			this.applyLocal([action]);
 			return;
 		}
-		for (const parked of this.parkedDraftTurns.values()) {
+		for (const parked of this.parkedLocalTurns.values()) {
 			if (parked.clientMessageId !== clientMessageId) continue;
 			parked.actions.push(action);
 			break;
@@ -585,9 +585,9 @@ export class ChatTranscriptStore {
 			transcript.dropLocal(clientMessageId);
 		}
 		if (this.local?.clientMessageId !== clientMessageId) {
-			for (const [sessionKey, parked] of this.parkedDraftTurns) {
+			for (const [sessionKey, parked] of this.parkedLocalTurns) {
 				if (parked.clientMessageId !== clientMessageId) continue;
-				this.parkedDraftTurns.delete(sessionKey);
+				this.parkedLocalTurns.delete(sessionKey);
 				break;
 			}
 			return;
@@ -621,13 +621,16 @@ export class ChatTranscriptStore {
 		});
 	}
 
-	/** A draft's first user message may already be saved without a streamed echo. */
+	/** A local prompt may already be saved in history without a streamed echo. */
 	private acknowledgeSavedLocal(history: SessionHistory) {
-		if (
-			this.local?.firstInDraft &&
-			(history.events.some((event) => event.type === "user_message_start") ||
-				history.messageIndex?.some((message) => message.role === "user"))
-		) {
+		if (!this.local) return;
+		const savedUserMessages = Math.max(
+			history.messageIndex?.filter((message) => message.role === "user")
+				.length ?? 0,
+			history.events.filter((event) => event.type === "user_message_start")
+				.length,
+		);
+		if (savedUserMessages > this.local.priorUserMessages) {
 			this.local = undefined;
 		}
 	}
@@ -648,10 +651,9 @@ export class ChatTranscriptStore {
 		if (
 			this.local &&
 			this.target &&
-			!this.target.sessionPath &&
 			!isTemporarySessionKey(this.target.sessionKey)
 		) {
-			this.parkedDraftTurns.set(this.target.sessionKey, this.local);
+			this.parkedLocalTurns.set(this.target.sessionKey, this.local);
 		}
 		this.reads += 1;
 		this.historyRead = undefined;
@@ -750,7 +752,7 @@ export class ChatTranscriptStore {
 		for (const transcript of this.temporary.values())
 			transcript.receive(events);
 		const sessionKey = this.target?.sessionKey;
-		if (sessionKey === undefined && this.parkedDraftTurns.size === 0) return;
+		if (sessionKey === undefined && this.parkedLocalTurns.size === 0) return;
 		const temporary =
 			sessionKey !== undefined &&
 			!this.target?.sessionPath &&
@@ -762,10 +764,10 @@ export class ChatTranscriptStore {
 			if (sessionKey === undefined || event.sessionKey !== sessionKey) {
 				if (
 					event.sessionKey !== undefined &&
-					this.parkedDraftTurns.has(event.sessionKey) &&
+					this.parkedLocalTurns.has(event.sessionKey) &&
 					(event.type === "user_message_start" || settles(event))
 				) {
-					this.parkedDraftTurns.delete(event.sessionKey);
+					this.parkedLocalTurns.delete(event.sessionKey);
 				}
 				continue;
 			}

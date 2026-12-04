@@ -2139,3 +2139,56 @@ test("segmented accessors expose historyPrefix, liveMessages, and messageCount w
 	expect(store.messageCount()).toBe(602);
 	expect(store.liveMessages().at(-1)?.text).toBe("hello world");
 });
+
+test("switching away from a saved session while a local turn is pending preserves it on return until Pi echoes or saves it", async () => {
+	const { store, answers } = fakeClient();
+	const targetA = {
+		sessionKey: "kA",
+		projectId: "p1",
+		sessionPath: "/a.jsonl",
+	};
+	const targetB = {
+		sessionKey: "kB",
+		projectId: "p1",
+		sessionPath: "/b.jsonl",
+	};
+	answers.runtime = null;
+	answers.history = history("older question");
+	await store.open(targetA, true);
+	expect(store.messages().map((message) => message.text)).toEqual([
+		"older question",
+	]);
+
+	const localId = store.submitLocal(targetA.sessionKey, "new prompt", []);
+	expect(localId).not.toBeNull();
+	store.setLocalStatus(localId!, "starting");
+
+	// Switch to B and back to A before Pi echoes `user_message_start`.
+	answers.history = history("session B");
+	await store.open(targetB, true);
+	answers.history = history("older question");
+	await store.open(targetA, true);
+
+	expect(
+		store
+			.messages()
+			.filter((message) => message.role === "user")
+			.map((message) => message.text),
+	).toEqual(["older question", "new prompt"]);
+	expect(store.hasLiveTurn(targetA.sessionKey)).toBe(true);
+
+	// Switch to B again; once saved history includes the new user message,
+	// returning to A drops the parked local turn instead of duplicating it.
+	answers.history = history("session B");
+	await store.open(targetB, true);
+	answers.history = history("older question", "new prompt");
+	await store.open(targetA, true);
+
+	expect(
+		store
+			.messages()
+			.filter((message) => message.role === "user")
+			.map((message) => message.text),
+	).toEqual(["older question", "new prompt"]);
+	expect(store.hasLiveTurn(targetA.sessionKey)).toBe(false);
+});
