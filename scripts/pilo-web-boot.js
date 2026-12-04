@@ -6,6 +6,7 @@
 	const BOOT_PALETTE_KEY = "pilo.web.boot-palette.v1";
 	const LOCALE_KEY = "pilo.web.locale.v1";
 	const STARTUP_THEME_KEY = "pilo.startupTheme";
+	const WS_OPEN = 1;
 	const MAX_EARLY_MESSAGES = 512;
 	const EARLY_SOCKET_IDLE_MS = 20_000;
 	const BOOT_SHELL_SAFETY_MS = 15_000;
@@ -215,7 +216,7 @@
 		let liveOnMessage = null;
 		let liveOnClose = null;
 		let earlyBootstrap = null;
-		const isOpen = () => !closed && ws.readyState === WebSocket.OPEN;
+		const isOpen = () => !closed && ws.readyState === WS_OPEN;
 
 		const cleanupEarly = () => {
 			if (!adopted && !closed) {
@@ -308,7 +309,7 @@
 			url: wsUrl,
 			protocols,
 			adopt() {
-				if (adopted || closed || ws.readyState > WebSocket.OPEN) return null;
+				if (adopted || closed || ws.readyState > WS_OPEN) return null;
 				adopted = true;
 				clearTimeout(idleTimer);
 				return {

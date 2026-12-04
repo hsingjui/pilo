@@ -88,15 +88,17 @@ import type {
  */
 export class HostClient implements PiloClient {
 	private readonly transport: HostTransport;
+	private readonly includeBootstrapUiState: boolean;
 	private readonly noSessionStarts = new Map<string, Set<Promise<unknown>>>();
 	private isShutdown = false;
 	readonly rpcIdPrefix = `nsh-rpc-${randomId()}`;
 
 	constructor(
 		transport: HostTransport,
-		private readonly options: { includeBootstrapUiState?: boolean } = {},
+		options: { includeBootstrapUiState?: boolean } = {},
 	) {
 		this.transport = transport;
+		this.includeBootstrapUiState = options.includeBootstrapUiState ?? false;
 	}
 
 	get closed(): boolean {
@@ -136,7 +138,7 @@ export class HostClient implements PiloClient {
 	async bootstrap(): Promise<HostBootstrap> {
 		const snapshot = await this.call("host.bootstrap", {
 			includePreferences: true,
-			...(this.options.includeBootstrapUiState ? { includeUiState: true } : {}),
+			...(this.includeBootstrapUiState ? { includeUiState: true } : {}),
 		});
 		return {
 			projects: snapshot.projects,
