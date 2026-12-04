@@ -84,7 +84,7 @@ pub(crate) async fn remove_saved_session(
         None
     };
     let project = session_runtime_project(runtime, &project_id)?;
-    let db = storage::open(&runtime.paths)?;
+    let mut db = storage::open(&runtime.paths)?;
     let indexed = storage::get_session(&db, &session_path, Some(&project.id))?
         .ok_or_else(|| format!("session '{session_path}' is not indexed"))?;
     if indexed.project_id != project.id {
@@ -123,7 +123,13 @@ pub(crate) async fn remove_saved_session(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("unlink")
         .to_owned();
-    storage::remove_session_for_project(&db, &project.id, &indexed.session_path)?;
+    {
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        storage::remove_session_for_project(&tx, &project.id, &indexed.session_path)?;
+        tx.commit().map_err(|error| error.to_string())?;
+    }
     runtime
         .session_history_cache
         .lock()
