@@ -218,6 +218,7 @@ fn delete_session_rows(
     pi_session_id: &str,
 ) -> Result<usize, String> {
     super::clear_next_prompts_for_path(tx, project_id, session_path)?;
+    super::session_queue::delete_session_queue_for_path(tx, project_id, session_path)?;
     tx.execute(
         "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
         params![project_id, session_path],

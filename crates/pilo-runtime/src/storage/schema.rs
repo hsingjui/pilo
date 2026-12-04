@@ -139,6 +139,18 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
            title_override TEXT,
            updated_at_ms INTEGER NOT NULL
          );
+         CREATE TABLE IF NOT EXISTS session_queue (
+           project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+           session_key TEXT NOT NULL,
+           entry_id TEXT NOT NULL,
+           position INTEGER NOT NULL,
+           kind TEXT NOT NULL,
+           submission_json TEXT NOT NULL,
+           owner TEXT NOT NULL,
+           state TEXT NOT NULL,
+           created_at_ms INTEGER NOT NULL,
+           PRIMARY KEY(project_id, session_key, entry_id)
+         );
          CREATE TABLE IF NOT EXISTS session_read_revision (
            id INTEGER PRIMARY KEY CHECK(id=1),
            revision INTEGER NOT NULL
