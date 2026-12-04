@@ -28,6 +28,9 @@ use trace::trace_pi;
 use crate::environment::resolve_pi_executable;
 use crate::{PiOutputTasks, PiStarts, ServerState};
 
+const TRANSCRIPT_HISTORY: &str = "pilo-transcript-history";
+const TRANSCRIPT_HISTORY_MARKER: &str = "pilo.transcript-history.v1";
+
 pub(crate) struct PiProcess {
     pub(crate) child: Child,
     pub(crate) stdin: Arc<Mutex<ChildStdin>>,
@@ -178,7 +181,7 @@ impl PiWork {
                 if matches!(
                     event.get("method").and_then(Value::as_str),
                     Some("select" | "confirm" | "input" | "editor")
-                ) =>
+                ) && event["title"] != TRANSCRIPT_HISTORY_MARKER =>
             {
                 if let Some(id) = event.get("id").and_then(Value::as_str) {
                     let deadline = event.get("timeout").and_then(Value::as_u64).and_then(|ms| {
@@ -615,6 +618,7 @@ pub(crate) async fn pi_send(
         )
     };
     let guarded_clear = params.command["type"] == "pilo_clear_owned_queue";
+    let history = params.command["type"] == "pilo_read_transcript_history";
     let queued_prompt = matches!(
         params.command["type"].as_str(),
         Some("pilo_follow_up_prompt" | "pilo_steer_prompt")
@@ -623,10 +627,22 @@ pub(crate) async fn pi_send(
         params.command["type"] = json!("clear_queue");
     } else if queued_prompt {
         params.command["type"] = json!("prompt");
+    } else if history {
+        let id = params.command["id"]
+            .as_str()
+            .ok_or("Pi transcript history RPC requires an id")?;
+        let arguments = params.command["arguments"]
+            .as_object()
+            .ok_or("Pi transcript history RPC requires arguments")?;
+        params.command = json!({
+            "type": "prompt",
+            "id": id,
+            "message": format!("/{TRANSCRIPT_HISTORY} {}", Value::Object(arguments.clone())),
+        });
     }
     let command = params.command["type"].as_str().unwrap_or_default();
-    let queues_input = queues_chat_input(command);
-    let starts_after_stall = command == "prompt" && !queued_prompt;
+    let queues_input = !history && queues_chat_input(command);
+    let starts_after_stall = command == "prompt" && !queued_prompt && !history;
     let tracked = track_work && (queues_input || matches!(command, "compact" | "bash"));
     if track_work && queues_input && params.command["id"].as_str().is_none_or(str::is_empty) {
         params.command["id"] = json!(format!(

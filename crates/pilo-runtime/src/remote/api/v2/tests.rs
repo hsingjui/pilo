@@ -1466,7 +1466,7 @@ async fn temporary_transcript_reads_pi_history_after_eviction_and_truncation() {
     let dir = host.root.join("project");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(host.root.join("pi"), r#"#!/usr/bin/env python3
-import base64, json, sys
+import base64, json, pathlib, sys, time
 if "--version" in sys.argv:
     print("1.8.0")
     sys.exit()
@@ -1480,14 +1480,41 @@ for line in sys.stdin:
     kind = rpc["type"]
     text = rpc.get("message", "")
     data = {"sessionId": "temporary-pi"} if kind == "get_state" else {}
+    if kind == "get_commands":
+        data = {"commands": [{"name": "pilo-transcript-history", "source": "extension"}]}
+        if pathlib.Path("missing-history-extension").exists():
+            data["commands"][0]["source"] = "prompt"
     if text.startswith("/pilo-transcript-history "):
+        if pathlib.Path("missing-history-extension").exists():
+            pathlib.Path("unexpected-model-prompt").touch()
         request = json.loads(text.split(" ", 1)[1])
+        with open("transcript-request-log", "a") as log:
+            log.write(json.dumps(request) + "\n")
         cursor = request.get("cursor")
+        if pathlib.Path("large-history").exists() and len(entries) == 7:
+            for i in range(397):
+                append("message", message=dict(role="user", content=f"prompt {i}"))
+                append("message", message=dict(role="assistant", content=f"reply {i}", stopReason="stop"))
+        if pathlib.Path("slow-history-pages").exists():
+            time.sleep(0.5)
         leaf = request.get("leaf", entries[-1]["id"] if entries else None)
         end = int(cursor["id"] if cursor else leaf) + 1 if leaf is not None else 0
-        start = max(0, end - 2)
+        first = int(cursor.get("first", 0)) if cursor else 0
+        reply = dict(id=request["id"], leaf=leaf)
+        window = request.get("window")
+        if window:
+            total = end
+            limit = min(256, max(1, window["messageLimit"]))
+            start_message = window.get("startMessage")
+            first = min(total, max(0, total-limit) if start_message is None else start_message)
+            last = min(total, first + limit)
+            end = last
+            reply["range"] = dict(start=first, end=last, offset=first, total=total)
+            if window.get("includeMessageIndex"):
+                reply["directory"] = dict(rows=[dict(id=entry["id"]) for entry in entries[:total]])
+        start = max(first, end - 2)
         lines = "".join(json.dumps(entry) + "\n" for entry in entries[start:end])
-        reply = dict(id=request["id"], leaf=leaf, cursor={"id": str(start-1)} if start else None,
+        reply.update(cursor={"id": str(start-1), "first": str(first)} if start > first else None,
                      jsonl=base64.b64encode(lines.encode()).decode())
         emit(dict(type="extension_ui_request", method="confirm", title="pilo.transcript-history.v1", id="history-"+request["id"], message=json.dumps(reply)))
         data = {"disposition": "handled"}
@@ -1593,7 +1620,16 @@ for line in sys.stdin:
             .iter()
             .any(|event| event["type"] == "compaction_marker")
     );
+    let page_requests = || {
+        std::fs::read_to_string(dir.join("transcript-request-log"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let after_full_read = page_requests();
+    assert_eq!(after_full_read, 4);
     let tail = read(json!({"messageLimit": 2, "includeMessageIndex": true})).await;
+    assert_eq!(page_requests() - after_full_read, 1);
     assert_eq!(
         tail["history"]["history"]["messageIndex"]
             .as_array()
@@ -1603,11 +1639,58 @@ for line in sys.stdin:
     );
     assert_eq!(tail["history"]["history"]["windowStartMessage"], 5);
     let first = read(json!({"startMessage": 0, "messageLimit": 2})).await;
+    assert_eq!(page_requests() - after_full_read, 2);
     assert_eq!(first["history"]["history"]["events"][0]["text"], "first");
     assert_eq!(
         first["history"]["fingerprint"],
         tail["history"]["fingerprint"]
     );
+    std::fs::write(dir.join("large-history"), "").unwrap();
+    let before_large = page_requests();
+    let tail = read(json!({"messageLimit": 2, "includeMessageIndex": true})).await;
+    assert_eq!(page_requests() - before_large, 1);
+    assert_eq!(tail["history"]["history"]["windowStartMessage"], 799);
+    assert_eq!(tail["history"]["history"]["totalMessages"], 801);
+    assert_eq!(
+        tail["history"]["history"]["events"][0]["text"],
+        "prompt 396"
+    );
+    let older = read(json!({"startMessage": 400, "messageLimit": 2})).await;
+    assert_eq!(page_requests() - before_large, 2);
+    assert_eq!(older["history"]["history"]["windowMessageCount"], 2);
+    eprintln!("801-message Pi history: tail requested 1 entry page; older window requested 1");
+    std::fs::write(dir.join("slow-history-pages"), "").unwrap();
+    let before_timeout = page_requests();
+    let result = host
+        .runtime
+        .chat_sessions
+        .transcript_snapshot(
+            &host.runtime.session_history_cache,
+            key,
+            crate::transcript::TranscriptWindow::default(),
+            Duration::from_millis(850),
+        )
+        .await;
+    assert_eq!(result.unwrap_err(), "Pi transcript history read timed out");
+    assert_eq!(page_requests() - before_timeout, 2);
+    std::fs::remove_file(dir.join("slow-history-pages")).unwrap();
+    std::fs::write(dir.join("missing-history-extension"), "").unwrap();
+    let (_, error) = http_json(
+        host.port,
+        "POST",
+        "/api/v2/call/chat.transcript",
+        Some(&token),
+        None,
+        &json!({"sessionKey":key, "window":{"messageLimit": 2}}),
+    )
+    .await;
+    assert!(
+        error
+            .to_string()
+            .contains("Pi transcript history extension is not registered"),
+        "{error}",
+    );
+    assert!(!dir.join("unexpected-model-prompt").exists());
     host.cleanup().await;
 }
 

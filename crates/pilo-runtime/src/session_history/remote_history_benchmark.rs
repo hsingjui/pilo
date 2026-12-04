@@ -130,6 +130,7 @@ fn tail_read(file: &mut File, size: u64, transfer: &mut Transfer) -> io::Result<
                 Default::default(),
                 None,
                 false,
+                false,
             ));
             return Ok(Some(window));
         }

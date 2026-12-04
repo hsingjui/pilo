@@ -29,6 +29,7 @@ pub(crate) fn project_temporary_history(
     pages: impl IntoIterator<Item = Vec<u8>>,
     window: crate::transcript::TranscriptWindow,
     leaf: Option<String>,
+    followed_by_user: bool,
 ) -> Result<serde_json::Value, String> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
@@ -38,7 +39,7 @@ pub(crate) fn project_temporary_history(
     for page in pages {
         parser.push(&page);
     }
-    let mut history = parser.finish();
+    let mut history = parser.finish_window(followed_by_user);
     for event in &mut history.events {
         if let types::ConversationEventDto::UserMessageStart { images, .. } = event {
             for image in images {

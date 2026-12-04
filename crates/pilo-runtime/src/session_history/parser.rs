@@ -98,13 +98,17 @@ impl HistoryParser {
     /// Projects a source read from offset 0.
     pub(super) fn finish(self) -> SessionHistory {
         debug_assert!(self.resume.is_none(), "resumed parsers use finish_resumed");
-        self.finish_projection().unwrap_or_default()
+        self.finish_window(false)
+    }
+
+    pub(super) fn finish_window(self, followed_by_user: bool) -> SessionHistory {
+        self.finish_projection(followed_by_user).unwrap_or_default()
     }
 
     /// Projects a resumed tail. `None` means the cached projection cannot be
     /// extended and the source needs a full read.
     pub(super) fn finish_resumed(self) -> Option<SessionHistory> {
-        self.finish_projection()
+        self.finish_projection(false)
     }
 
     fn push_line(&mut self, line: &[u8], line_offset: u64, complete: bool) {
@@ -135,7 +139,7 @@ impl HistoryParser {
         }
     }
 
-    fn finish_projection(mut self) -> Option<SessionHistory> {
+    fn finish_projection(mut self, followed_by_user: bool) -> Option<SessionHistory> {
         if !self.partial_line.is_empty() {
             let line = std::mem::take(&mut self.partial_line);
             self.push_line(&line, self.partial_line_offset, false);
@@ -189,8 +193,14 @@ impl HistoryParser {
         let start = base
             .map(|checkpoint| checkpoint.state.clone())
             .unwrap_or_default();
-        let (mut history, checkpoint_state) =
-            project_branch(&mut entries, &branch, start, checkpoint, base.is_some())?;
+        let (mut history, checkpoint_state) = project_branch(
+            &mut entries,
+            &branch,
+            start,
+            checkpoint,
+            base.is_some(),
+            followed_by_user,
+        )?;
         history.header_missing = header_missing;
         history.stats = stats;
         history.image_locations = std::mem::take(&mut self.image_locations);

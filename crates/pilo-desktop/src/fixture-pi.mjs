@@ -28,7 +28,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		kind === "prompt" &&
 		command.message.startsWith("/pilo-transcript-history ")
 	) {
-		const { id } = JSON.parse(
+		const { id, window } = JSON.parse(
 			command.message.slice(command.message.indexOf(" ") + 1),
 		);
 		print({
@@ -36,7 +36,14 @@ for await (const line of createInterface({ input: process.stdin })) {
 			id: `history-${id}`,
 			method: "confirm",
 			title: "pilo.transcript-history.v1",
-			message: JSON.stringify({ id, leaf: null, cursor: null, jsonl: "" }),
+			message: JSON.stringify({
+				id,
+				leaf: null,
+				cursor: null,
+				jsonl: "",
+				range: window && { start: 0, end: 0, offset: 0, total: 0 },
+				directory: window?.includeMessageIndex ? { rows: [] } : undefined,
+			}),
 		});
 		print({
 			type: "response",
@@ -66,6 +73,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 				data.models.push({ provider: "fixture", id });
 			}
 		}
+	} else if (kind === "get_commands") {
+		data = {
+			commands: [{ name: "pilo-transcript-history", source: "extension" }],
+		};
 	} else if (kind === "set_model") {
 		selectedModel = command.modelId;
 		data = { provider: command.provider, id: command.modelId };
