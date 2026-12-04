@@ -223,11 +223,23 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				return;
 			}
 
-			await this.client.startChat({
-				sessionKey: target.sessionKey,
-				projectId: target.projectId,
-				sessionPath: target.sessionPath,
-			});
+			const prepared = await this.runConfig.prepareToSend(
+				target.sessionKey,
+				async () => {
+					await this.client.startChat({
+						sessionKey: target.sessionKey,
+						projectId: target.projectId,
+						sessionPath: target.sessionPath,
+					});
+					return true;
+				},
+			);
+			if (!prepared) {
+				throw new Error(
+					this.runConfig.state()?.error ||
+						"Failed to apply model or thinking configuration before sending.",
+				);
+			}
 
 			const clientRequestId = randomId();
 			const command: Record<string, unknown> = {
