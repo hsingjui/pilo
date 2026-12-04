@@ -219,7 +219,20 @@ function WorkedRegion(
 			<ChatDisclosureRow
 				testID="chat-work-toggle"
 				expanded={open()}
-				onPress={() => expansion.setOpen(key(), !open())}
+				onPress={() => {
+					const wasOpen = open();
+					expansion.setOpen(key(), !wasOpen);
+					if (!wasOpen) return;
+					const messageId = props.message().id;
+					for (const segment of workSegments(props.content(), false)) {
+						if (segment.type !== "activity") continue;
+						expansion.collapseActivityDetails(
+							messageId,
+							segment.items,
+							`${messageId}:${segment.id}`,
+						);
+					}
+				}}
 			>
 				<View
 					class="shrink-0 items-center justify-center"
@@ -357,9 +370,15 @@ export function ChatAssistantWork(
 								testID="chat-compact-activity-toggle"
 								class="min-h-7 py-0"
 								expanded={completedOpen()}
-								onPress={() =>
-									expansion.setOpen(completedKey(), !completedOpen())
-								}
+								onPress={() => {
+									const wasOpen = completedOpen();
+									expansion.setOpen(completedKey(), !wasOpen);
+									if (!wasOpen) return;
+									expansion.collapseActivityDetails(
+										message().id,
+										sections().work,
+									);
+								}}
 							>
 								<View
 									class="shrink-0 items-center justify-center"

@@ -41,7 +41,6 @@ import { t } from "../shell/i18n";
 import { Icon } from "../ui/icon";
 import { collapsibleRevealProps, useMountedCollapsible } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
-import { Tooltip } from "../ui/tooltip";
 import {
 	activitySummaryLabel,
 	runningToolLabel,
@@ -52,7 +51,11 @@ import {
 } from "./chat-activity-labels";
 import { ChatActivityDot } from "./chat-agent-activity";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
-import { type ChatExpansion, chatToolExpansionKey } from "./chat-expansion";
+import {
+	type ChatExpansion,
+	chatThinkingExpansionKey,
+	chatToolExpansionKey,
+} from "./chat-expansion";
 import type {
 	AssistantChatMessage,
 	ChatWorkPreferences,
@@ -67,16 +70,6 @@ import { ChatToolActivity } from "./chat-tool-activity";
 
 const tickerEaseOut: Easing = [0.22, 1, 0.36, 1];
 const TICKER_PREVIEW_CHARS = 8_000;
-
-function trimTooltipText(text: string): string | null {
-	const trimmed = text
-		.replace(/^\s*[\r\n]/, "")
-		.replace(/(\S[^\S\r\n]*)[\r\n]\s*$/, "$1");
-	if (!trimmed) return null;
-	return trimmed.length > TICKER_PREVIEW_CHARS
-		? `${trimmed.slice(0, TICKER_PREVIEW_CHARS)}\n…`
-		: trimmed;
-}
 
 function compactToolDisplay(activity: ToolCallActivity) {
 	const filePath = toolFilePath(activity);
@@ -207,7 +200,9 @@ export function ChatCompactActivityItems(props: {
 						<ChatThinkingActivity
 							activity={item as () => ThinkingActivity}
 							expansion={props.expansion}
-							expansionKey={() => `${props.messageId()}:thinking:${item().id}`}
+							expansionKey={() =>
+								chatThinkingExpansionKey(props.messageId(), item().id)
+							}
 							showDuration={props.showDuration}
 						/>
 					) : (
@@ -253,7 +248,12 @@ export function ChatCompactActivityGroup(props: {
 			(!props.live() && !collapse()) || hasExpandedTool(),
 		),
 	);
-	const toggleOpen = () => expansion.setOpen(groupKey(), !open());
+	const toggleOpen = () => {
+		const wasOpen = open();
+		expansion.setOpen(groupKey(), !wasOpen);
+		if (!wasOpen) return;
+		expansion.collapseActivityDetails(props.messageId(), props.activities());
+	};
 	let previous: { key: string; eligible: boolean } | undefined;
 	effect(() => {
 		const key = groupKey();
@@ -282,11 +282,7 @@ export function ChatCompactActivityGroup(props: {
 		const current = liveActivity();
 		return current?.type === "tool" && current.isError === true;
 	});
-	const thoughtTooltip = computed(() => {
-		const thought = latestThought();
-		return thought ? trimTooltipText(thought.text) : null;
-	});
-	const liveTooltip = computed(() => {
+	const livePreviewText = computed(() => {
 		const current = liveActivity();
 		return current?.type === "tool"
 			? compactToolDisplay(current).tooltip
@@ -343,13 +339,7 @@ export function ChatCompactActivityGroup(props: {
 							testID="chat-compact-thought-preview"
 							class={open() ? "bg-hover" : undefined}
 							expanded={open()}
-							tooltip={
-								<Tooltip class="max-w-80" delay={600} margin={16}>
-									<Text class="line-clamp-24 font-sans">
-										{() => thoughtTooltip() ?? ""}
-									</Text>
-								</Tooltip>
-							}
+							previewText={() => latestThought()?.text ?? null}
 							onPress={toggleOpen}
 						>
 							<Icon name="Sparkles" size={14} />
@@ -374,15 +364,7 @@ export function ChatCompactActivityGroup(props: {
 							tone={liveFailed() ? "destructive" : "muted"}
 							class={open() && !hasThought() ? "bg-hover" : undefined}
 							expanded={open()}
-							tooltip={
-								liveTooltip() ? (
-									<Tooltip class="max-w-80" delay={600} margin={16}>
-										<Text class="line-clamp-24 font-sans">
-											{() => liveTooltip() ?? ""}
-										</Text>
-									</Tooltip>
-								) : undefined
-							}
+							previewText={livePreviewText}
 							onPress={toggleOpen}
 						>
 							<CompactTickerLine

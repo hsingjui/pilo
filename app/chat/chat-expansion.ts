@@ -49,6 +49,23 @@ export class ChatExpansion {
 		this.choice(key).set(open);
 	}
 
+	/** Close the detail rows in a disclosure without changing its group layout. */
+	collapseActivityDetails(
+		messageId: string,
+		content: readonly AssistantContentItem[],
+		thinkingScope = messageId,
+	): void {
+		for (const item of content) {
+			if (item.type === "text") continue;
+			const key =
+				item.type === "tool"
+					? chatToolExpansionKey(messageId, item.id)
+					: chatThinkingExpansionKey(thinkingScope, item.id);
+			const choice = this.chosen.get(key);
+			if (choice?.() === true) choice.set(false);
+		}
+	}
+
 	/** Where in `content` the first tool the user opened is, or -1. */
 	findExpandedToolIndex(
 		messageId: string,

@@ -4,6 +4,7 @@ import { classNames } from "../ui/class-names";
 import { focusRingStyle } from "../ui/focus-ring-style";
 import { Foreground } from "../ui/foreground";
 import { tactileTransition } from "../ui/motion";
+import { ChatActivityPreview } from "./chat-activity-preview";
 import { ChatDisclosureAction } from "./chat-expansion";
 
 export interface ChatDisclosureRowProps extends Omit<ViewProps, "onPress"> {
@@ -11,6 +12,7 @@ export interface ChatDisclosureRowProps extends Omit<ViewProps, "onPress"> {
 	expanded?: boolean;
 	/** The row's text and icons color: muted, or destructive for a failure. */
 	tone?: "muted" | "destructive";
+	previewText?: () => string | null;
 	onPress?: () => void;
 }
 
@@ -26,6 +28,7 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 	const [local, rest] = split(props, [
 		"expanded",
 		"tone",
+		"previewText",
 		"class",
 		"disabled",
 		"onPress",
@@ -34,33 +37,41 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 	const disclose = ChatDisclosureAction();
 	const color = () =>
 		token(local.tone === "destructive" ? "destructive" : "muted-foreground");
+	const row = () => (
+		<View
+			{...rest}
+			role="button"
+			disabled={local.disabled}
+			accessibilityState={
+				local.expanded === undefined
+					? { disabled: local.disabled }
+					: { expanded: local.expanded, disabled: local.disabled }
+			}
+			class={classNames(
+				"-mx-1 min-h-6 flex-row items-center gap-1.5 rounded-(--pilo-radius-md) px-1 py-0.5",
+				local.disabled ? undefined : "hover:bg-hover",
+				local.class,
+			)}
+			style={[tactileTransition("background-color"), rest.style]}
+			focusVisibleStyle={focusRingStyle(token("ring"), undefined, undefined, {
+				width: 2,
+			})}
+			onPress={() => {
+				const onPress = local.onPress;
+				if (onPress) disclose(onPress);
+			}}
+		>
+			{local.children}
+		</View>
+	);
+	const previewText = local.previewText;
 	return (
 		<Foreground.Provider value={color}>
-			<View
-				{...rest}
-				role="button"
-				disabled={local.disabled}
-				accessibilityState={
-					local.expanded === undefined
-						? { disabled: local.disabled }
-						: { expanded: local.expanded, disabled: local.disabled }
-				}
-				class={classNames(
-					"-mx-1 min-h-6 flex-row items-center gap-1.5 rounded-(--pilo-radius-md) px-1 py-0.5",
-					local.disabled ? undefined : "hover:bg-hover",
-					local.class,
-				)}
-				style={[tactileTransition("background-color"), rest.style]}
-				focusVisibleStyle={focusRingStyle(token("ring"), undefined, undefined, {
-					width: 2,
-				})}
-				onPress={() => {
-					const onPress = local.onPress;
-					if (onPress) disclose(onPress);
-				}}
-			>
-				{local.children}
-			</View>
+			{previewText ? (
+				<ChatActivityPreview text={previewText} trigger={row()} />
+			) : (
+				row()
+			)}
 		</Foreground.Provider>
 	);
 }

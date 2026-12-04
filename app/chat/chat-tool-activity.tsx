@@ -23,7 +23,7 @@ import { Foreground } from "../ui/foreground";
 import { Icon } from "../ui/icon";
 import { collapsibleRevealProps } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
-import { Tooltip } from "../ui/tooltip";
+import { ChatActivityPreview } from "./chat-activity-preview";
 import { toolIconName, toolLabel, toolSkillName } from "./chat-activity-labels";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
@@ -196,28 +196,30 @@ export function ChatToolActivity(props: {
 										{label}
 									</Text>
 								</BaseButton>
-								<BaseButton
-									testID="chat-tool-file-link"
-									ref={linkBlur.ref}
-									onMouseUp={linkBlur.onMouseUp}
-									class="min-w-0 shrink rounded-sm bg-muted/50 px-1.5 py-0.5 hover:bg-muted focus-visible:outline-hidden"
-									style={iconAlignment.style()}
-									focusVisibleStyle={focusRingStyle(token("ring"))}
-									accessibilityLabel={t("chat.openFile", { path })}
-									tooltip={
-										<Tooltip class="max-w-96" delay={600} margin={16}>
-											<Text class="font-mono text-xs">{path}</Text>
-										</Tooltip>
+								<ChatActivityPreview
+									class="min-w-0 shrink"
+									text={() => path}
+									monospace
+									trigger={
+										<BaseButton
+											testID="chat-tool-file-link"
+											ref={linkBlur.ref}
+											onMouseUp={linkBlur.onMouseUp}
+											class="min-w-0 shrink rounded-sm bg-muted/50 px-1.5 py-0.5 hover:bg-muted focus-visible:outline-hidden"
+											style={iconAlignment.style()}
+											focusVisibleStyle={focusRingStyle(token("ring"))}
+											accessibilityLabel={t("chat.openFile", { path })}
+											onPress={openPath}
+										>
+											<Text
+												class="min-w-0 truncate font-mono font-normal text-muted-foreground"
+												style={{ fontSize: token("pilo-code-font-size") }}
+											>
+												{value}
+											</Text>
+										</BaseButton>
 									}
-									onPress={openPath}
-								>
-									<Text
-										class="min-w-0 truncate font-mono font-normal text-muted-foreground"
-										style={{ fontSize: token("pilo-code-font-size") }}
-									>
-										{value}
-									</Text>
-								</BaseButton>
+								/>
 								<BaseButton
 									disabled={!hasDetails()}
 									ref={tailBlur.ref}
@@ -255,15 +257,7 @@ export function ChatToolActivity(props: {
 						accessibilityLabel={
 							previewLabel() ? `${label()} ${previewLabel()}` : label()
 						}
-						tooltip={
-							preview() ? (
-								<Tooltip class="max-w-80" delay={600} margin={16}>
-									<Text class="line-clamp-24 font-sans">
-										{() => preview() ?? ""}
-									</Text>
-								</Tooltip>
-							) : undefined
-						}
+						previewText={preview}
 						onPress={() =>
 							props.expansion.setOpen(props.expansionKey(), !open())
 						}
