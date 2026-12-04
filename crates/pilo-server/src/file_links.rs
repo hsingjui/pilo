@@ -1,70 +1,13 @@
 use std::{io::Read as _, path::Path};
 
 use pilo_protocol::{FileLinkMetadata, MAX_BINARY_PAYLOAD_BYTES};
+use pilo_shared::{MAX_PREVIEW_BYTES, check_system_extension, check_system_header};
 use serde::Deserialize;
-
-pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
 pub(crate) struct ReadFileLinkParams {
     path: String,
     preview: bool,
-}
-
-pub fn check_system_extension(path: &Path) -> Result<(), String> {
-    let name = path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("")
-        .trim_end_matches([' ', '.']);
-    let extension = Path::new(name)
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    // Unknown extensions can have executable associations (for example Windows .wsb).
-    if !matches!(
-        extension.as_str(),
-        "html"
-            | "htm"
-            | "pdf"
-            | "txt"
-            | "md"
-            | "markdown"
-            | "csv"
-            | "png"
-            | "jpg"
-            | "jpeg"
-            | "gif"
-            | "webp"
-            | "bmp"
-            | "ico"
-            | "tif"
-            | "tiff"
-            | "avif"
-    ) {
-        return Err(
-            "only supported document types can be opened by file links; preview code instead"
-                .to_owned(),
-        );
-    }
-    Ok(())
-}
-
-pub fn check_system_header(header: &[u8]) -> Result<(), String> {
-    if header.starts_with(b"MZ")
-        || header.starts_with(b"\x7fELF")
-        || header.starts_with(b"#!")
-        || matches!(
-            header,
-            [0xfe, 0xed, 0xfa, 0xce | 0xcf]
-                | [0xce | 0xcf, 0xfa, 0xed, 0xfe]
-                | [0xca, 0xfe, 0xba, 0xbe]
-        )
-    {
-        return Err("executables and scripts cannot be opened by file links".to_owned());
-    }
-    Ok(())
 }
 
 /// User-activated, read-only access on the selected connection, never a shell command.

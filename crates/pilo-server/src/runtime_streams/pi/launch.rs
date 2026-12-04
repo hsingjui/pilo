@@ -1,6 +1,7 @@
 use std::process::Stdio;
 
 use pilo_protocol::BuiltinExtension;
+use pilo_shared::runtime_directory;
 use tokio::process::Command;
 
 use super::PiStartParams;
@@ -112,7 +113,7 @@ pub(super) fn build_launch_command(
         if !params.no_session {
             return Err("user model probes require an isolated no-session process".to_owned());
         }
-        let cwd = crate::extensions::runtime_directory()
+        let cwd = runtime_directory()
             .map_err(|error| format!("model catalog directory unavailable: {error}"))?
             .join("model-catalog");
         std::fs::create_dir_all(&cwd)

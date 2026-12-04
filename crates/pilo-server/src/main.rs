@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|arg| arg == "--fingerprint") {
         let executable = std::env::current_exe()?;
-        println!("{}", pilo_server::binary_fingerprint(&executable)?);
+        println!("{}", pilo_shared::binary_fingerprint(&executable)?);
         return Ok(());
     }
     pilo_server::serve_stdio().await
