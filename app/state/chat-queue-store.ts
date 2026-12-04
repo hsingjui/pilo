@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { signal } from "@pilo-reactive";
 
 import type { ChatInterruptResult } from "@shared/api/host-methods";
 import type { PiloClientEvent, PiloQueueUpdate } from "@shared/api/pilo-client";

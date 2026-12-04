@@ -59,7 +59,8 @@
 		"alias": {
 			"@shared": "./shared",
 			"@pilo-i18n-catalog": "./shared/i18n/locale-catalog.ts",
-			"@pilo-builtin-themes": "./app/shell/builtin-themes.ts"
+			"@pilo-builtin-themes": "./app/shell/builtin-themes.ts",
+			"@pilo-reactive": "./app/reactive.ts"
 		}
 	}
 }

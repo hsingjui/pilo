@@ -1,0 +1,24 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"types": [],
+		"jsx": "react-jsx",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"allowImportingTsExtensions": true,
+		"resolveJsonModule": true,
+		"isolatedModules": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"strict": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"paths": {
+			"@shared/*": ["../shared/*"],
+			"@pilo-i18n-catalog": ["../shared/i18n/locale-catalog-lazy.ts"],
+			"@pilo-reactive": ["./src/reactive/index.ts"]
+		}
+	},
+	"include": ["src/**/*.ts", "src/**/*.tsx"]
+}

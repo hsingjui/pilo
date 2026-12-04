@@ -4,12 +4,12 @@
 	"type": "module",
 	"scripts": {
 		"dev": "node scripts/dev.mjs",
-		"dev:web": "nsh dev --target web web",
+		"dev:web": "vite --config web/vite.config.ts",
 		"generate:icons": "node scripts/generate-desktop-icons.mjs",
 		"generate:themes": "node scripts/generate-desktop-themes.mjs",
 		"generate:host-api": "node scripts/generate-host-api.mjs",
-		"build": "tsc -p shared && node scripts/build-nsh-web.mjs",
-		"build:web": "node scripts/build-nsh-web.mjs",
+		"build": "tsc -p shared && tsc -p web && vite build --config web/vite.config.ts",
+		"build:web": "vite build --config web/vite.config.ts",
 		"server:build": "node scripts/build-server.mjs",
 		"server:build:win": "scripts\\build-pilo-server.cmd",
 		"server:build:linux-x64": "bash scripts/build-pilo-server.sh linux-x86_64",
@@ -17,17 +17,29 @@
 		"lint": "oxlint . --deny-warnings",
 		"format": "oxfmt --write .",
 		"format:check": "oxfmt --check .",
-		"check": "pnpm format:check && pnpm lint && tsc -p shared",
+		"check": "pnpm format:check && pnpm lint && tsc -p shared && tsc -p web",
 		"hooks:install": "git config --local core.hooksPath .githooks",
 		"test": "pnpm test:unit && pnpm test:integration",
 		"test:unit": "node --experimental-strip-types --import ./tests/helpers/tsx-loader.mjs --test \"tests/unit/**/*.spec.ts\" \"tests/unit/**/*.spec.mjs\"",
 		"test:integration": "node --experimental-strip-types --import ./tests/helpers/tsx-loader.mjs --test \"tests/integration/**/*.spec.ts\" \"tests/integration/**/*.spec.mjs\""
 	},
+	"dependencies": {
+		"@preact/signals-core": "^1.14.5",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
+	},
 	"devDependencies": {
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/react": "^19.3.3",
+		"@types/react-dom": "^19.3.0",
+		"@vitejs/plugin-react": "^6.3.1",
+		"jsdom": "^26.1.0",
 		"lucide-react": "^1.79.0",
 		"oxfmt": "^0.80.0",
 		"oxlint": "^1.95.0",
 		"postcss": "8.5.33",
-		"typescript": "~6.0.3"
+		"tailwindcss": "^4.3.5",
+		"typescript": "~6.0.3",
+		"vite": "^8.4.1"
 	}
 }

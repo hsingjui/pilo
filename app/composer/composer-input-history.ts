@@ -1,4 +1,4 @@
-import { Storage } from "nsh";
+import { Storage } from "@pilo-reactive";
 
 import { CHAT_INPUT_HISTORY_LIMIT } from "@shared/chat/chat-input-history-cursor";
 import {

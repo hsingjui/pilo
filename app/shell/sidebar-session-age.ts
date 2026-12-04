@@ -1,4 +1,4 @@
-import { type Accessor, context, effect, signal } from "nsh";
+import { type Accessor, context, effect, signal } from "@pilo-reactive";
 
 import { t } from "./i18n";
 
