@@ -180,7 +180,7 @@ async function fake(pilo: Pilo, fixture: ChatFixture) {
 	if (
 		truncated.live.type !== "truncated" ||
 		truncated.eventSequence <= active.eventSequence ||
-		truncated.history.fingerprint !== null ||
+		truncated.history.fingerprint === null ||
 		truncated.history.history.events.length !== 0
 	) {
 		throw new Error(
