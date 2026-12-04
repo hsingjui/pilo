@@ -5,11 +5,15 @@ use tokio::sync::OwnedRwLockReadGuard;
 
 use pilo_protocol::BuiltinExtension;
 
-use pilo_domain::Project;
+use pilo_domain::{ConnectionKind, Project};
 
 use super::{
-    Runtime, RuntimeEventBus, chat_sessions::ChatSessionLaunch, pi_workspace,
-    session_activity::reject_external_session_owner, session_snapshot::PiSessionSnapshot,
+    Runtime, RuntimeEventBus,
+    chat_sessions::{ChatSessionLaunch, draft, same_session_file},
+    pi_workspace,
+    session_activity::reject_external_session_owner,
+    session_snapshot::PiSessionSnapshot,
+    storage,
 };
 
 #[derive(Clone, Debug)]
@@ -72,8 +76,34 @@ async fn resolve_launch(
         }
         builtin_extensions.push(extension.clone());
     }
-    reject_external_session_owner(runtime, &profile.project, request.session_path.as_deref())
-        .await?;
+    let binding =
+        if let Some(draft) = draft::persistent_id(&request.session_key, &request.project_id) {
+            let project = request.project_id.clone();
+            runtime
+                .db
+                .read(move |db| storage::draft_binding(db, &project, &draft))
+                .await?
+        } else {
+            None
+        };
+    let session_path = if let Some(binding) = binding {
+        if request.no_session
+            || request.session_path.as_ref().is_some_and(|path| {
+                !same_session_file(
+                    path,
+                    &binding.session_path,
+                    cfg!(windows)
+                        && matches!(profile.project.connection.kind, ConnectionKind::Local),
+                )
+            })
+        {
+            return Err("chat launch does not match its draft binding".to_owned());
+        }
+        Some(binding.session_path)
+    } else {
+        request.session_path.clone()
+    };
+    reject_external_session_owner(runtime, &profile.project, session_path.as_deref()).await?;
     if model_probe {
         super::debug_trace::runtime_trace(
             "model_catalog.resolve_launch.end",
@@ -86,7 +116,7 @@ async fn resolve_launch(
         profile.project,
         ChatSessionLaunch {
             start: None,
-            session_path: request.session_path.clone(),
+            session_path,
             no_session: request.no_session,
             extensions: profile.extensions,
             builtin_extensions,

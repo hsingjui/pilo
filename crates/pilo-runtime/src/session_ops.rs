@@ -130,7 +130,7 @@ pub(crate) async fn resolve(
         }
     }
     let states = runtime_states(runtime, project).await;
-    let (entries, alias) = runtime
+    let (entries, alias, binding) = runtime
         .db
         .read({
             let project = project.to_owned();
@@ -138,6 +138,7 @@ pub(crate) async fn resolve(
                 Ok((
                     storage::list_sessions(db, &project)?,
                     storage::cli_session_alias(db, &project, &key_id)?,
+                    storage::draft_binding(db, &project, &key_id)?,
                 ))
             }
         })
@@ -151,6 +152,9 @@ pub(crate) async fn resolve(
         state.session_key == id
             || state.session_key == short_key
             || alias_key.as_ref() == Some(&state.session_key)
+            || binding
+                .as_ref()
+                .is_some_and(|binding| binding.session_key == state.session_key)
     });
     let entry = if let Some(state) = input_state.filter(|state| state.session_path.is_some()) {
         entries
@@ -163,6 +167,9 @@ pub(crate) async fn resolve(
                 || alias
                     .as_ref()
                     .is_some_and(|(_, pi_id)| &entry.pi_session_id == pi_id)
+                || binding
+                    .as_ref()
+                    .is_some_and(|binding| entry.pi_session_id == binding.pi_session_id)
         })
     };
     let state = input_state.or_else(|| {
@@ -176,11 +183,19 @@ pub(crate) async fn resolve(
     });
     let key = state
         .map(|state| state.session_key.clone())
+        .or_else(|| {
+            binding
+                .as_ref()
+                .filter(|_| entry.is_some())
+                .map(|binding| binding.session_key.clone())
+        })
         .or_else(|| entry.map(|entry| chat_key(project, &entry.pi_session_id)))
         .ok_or_else(|| HostApiError::not_found("session not found in the specified project"))?;
     Ok(Target {
         key,
-        pi_session_id: alias.map(|(_, pi_id)| pi_id),
+        pi_session_id: alias
+            .map(|(_, pi_id)| pi_id)
+            .or_else(|| binding.map(|binding| binding.pi_session_id)),
         temporary: false,
         entry: entry.cloned(),
         state: state.cloned(),

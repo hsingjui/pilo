@@ -18,7 +18,7 @@ use crate::{
     session_naming::generate_session_title,
 };
 
-use super::{ChatProcess, event_sink::ChatEventSink};
+use super::{ChatProcess, draft::BINDING_STATE_ID, event_sink::ChatEventSink};
 
 static TITLE_RPC_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -255,6 +255,9 @@ impl RuntimeEventSink for AutoTitleSink {
             _ => None,
         };
         self.chat.send_at(event, timestamp_ms);
+        if let Some(generation) = settled {
+            self.probe_draft_binding(generation);
+        }
         if let (Some(prediction), Some(generation)) = (&self.prediction, settled)
             && !self.chat.closed.load(Ordering::Acquire)
         {
@@ -264,6 +267,47 @@ impl RuntimeEventSink for AutoTitleSink {
 
     fn send_user_message_start(&self, generation: u64, text: String, content: Value) {
         self.chat.send_user_message_start(generation, text, content);
+        self.probe_draft_binding(generation);
+    }
+}
+
+impl AutoTitleSink {
+    fn probe_draft_binding(&self, generation: u64) {
+        if self.chat.draft.is_none()
+            || self
+                .chat
+                .session_path
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+        {
+            return;
+        }
+        let Some(process) = self.process.upgrade() else {
+            return;
+        };
+        tokio::spawn(async move {
+            let session = process.session.lock().await;
+            let snapshot = session.snapshot();
+            if process.closed.load(Ordering::Acquire)
+                || snapshot.generation != generation
+                || snapshot.state != PiProcessState::Running
+                || process
+                    .session_path
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some()
+            {
+                return;
+            }
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                session.send_rpc(json!({
+                    "type": "get_state", "id": BINDING_STATE_ID
+                })),
+            )
+            .await;
+        });
     }
 }
 

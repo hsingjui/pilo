@@ -1,4 +1,5 @@
 mod auto_title;
+pub(crate) mod draft;
 mod event_sink;
 mod idle_cache;
 mod project_lifecycle;
@@ -87,7 +88,10 @@ impl ChatProcess {
             .control_reply
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        self.closed.store(true, Ordering::Release);
+        {
+            let _path = self.session_path.lock().unwrap_or_else(|e| e.into_inner());
+            self.closed.store(true, Ordering::Release);
+        }
         if let Some(sender) = reply.take() {
             let _ = sender.send(Err("project is closing".to_owned()));
         }
