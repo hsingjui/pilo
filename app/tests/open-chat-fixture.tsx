@@ -50,6 +50,7 @@ async function run() {
 	});
 	const chat = new ChatTranscriptStore(
 		{
+			syncSession: async () => ({ type: "session.patch", patches: [] }),
 			chatState(sessionKey) {
 				read(`state of ${sessionKey}`);
 				return Promise.resolve(null);

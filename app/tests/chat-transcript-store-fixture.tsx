@@ -33,6 +33,7 @@ async function run() {
 	let histories = 0;
 	const chat = new ChatTranscriptStore(
 		{
+			syncSession: (...args) => client.syncSession(...args),
 			chatState: (sessionKey) => client.chatState(sessionKey),
 			chatTranscriptSnapshot(sessionKey, window) {
 				snapshots += 1;
@@ -137,7 +138,7 @@ async function run() {
 		);
 		const reply = chat.state().conversation?.messages.at(-1);
 		assert(
-			snapshots === 1 &&
+			snapshots === 0 &&
 				histories === 1 &&
 				chat.state().conversation?.active !== null &&
 				reply?.role === "assistant" &&
@@ -150,14 +151,13 @@ async function run() {
 		assert(
 			chat.state().status === "ready" &&
 				chat.state().source === "snapshot" &&
-				snapshots === 2 &&
+				snapshots === 1 &&
 				shows("saved question", "new question", "partial reply") &&
 				chat.state().conversation?.active !== null,
 			`unexpected transcript after a mid-turn read: ${describe()}`,
 		);
 
-		// A running turn of an unsaved chat cannot be rebuilt: the store shows
-		// nothing for it and waits for the turn to end.
+		// A no-session turn can be recovered while Pi is running.
 		await client.startChat({
 			projectId,
 			sessionKey: unsavedKey,
@@ -175,26 +175,22 @@ async function run() {
 		);
 		await chat.open({ sessionKey: unsavedKey, projectId }, app.connected);
 		assert(
-			chat.state().status === "not_loaded" &&
-				chat.state().conversation === null &&
-				snapshots === 3,
-			`unexpected state for a truncated snapshot: ${describe()}`,
+			chat.state().status === "ready" &&
+				shows("new question", "partial reply") &&
+				snapshots === 2,
+			`unexpected state for an in-memory snapshot: ${describe()}`,
 		);
-		// Stopping Pi ends the turn. The one read after it finds no Pi and no
-		// session file, so the chat is empty.
+		// Stopping Pi settles the displayed turn without losing its output.
 		await client.stopChat(unsavedKey);
 		await until(
-			() =>
-				chat.state().status !== "not_loaded" &&
-				chat.state().status !== "loading",
-			"the stopped chat leaving the waiting state",
+			() => !chat.hasLiveTurn(unsavedKey),
+			"the stopped chat settling",
 		);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		assert(
 			chat.state().status === "ready" &&
-				chat.state().source === "history" &&
-				chat.state().conversation?.messages.length === 0 &&
-				snapshots === 3 &&
+				shows("new question", "partial reply") &&
+				snapshots === 2 &&
 				histories === 1,
 			`unexpected state for a stopped unsaved chat: ${describe()}`,
 		);

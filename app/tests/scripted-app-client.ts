@@ -371,6 +371,7 @@ export function scriptedClient(script: AppScript = {}) {
 					null,
 			),
 		// No Pi runs for a scripted chat unless the script says otherwise.
+		syncSession: async () => ({ type: "session.patch", patches: [] }),
 		chatTranscriptSnapshot: (sessionKey) => {
 			const snapshot = script.onSnapshot?.(sessionKey);
 			return snapshot

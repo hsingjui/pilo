@@ -1,4 +1,3 @@
-import type { PiloClientEvent } from "@shared/api/pilo-client";
 import type {
 	SessionHistory,
 	SessionHistoryFingerprint,
@@ -10,10 +9,7 @@ import type {
 	ConversationAction,
 	ConversationState,
 } from "@shared/chat/conversation-types";
-import type {
-	ChatTranscriptSnapshot,
-	ChatTranscriptWindow,
-} from "@shared/api/host-methods";
+import type { ChatTranscriptWindow } from "@shared/api/host-methods";
 import type { SessionHistoryMetadata } from "./chat-run-config";
 import type { ChatTranscriptTarget } from "./chat-transcript-store";
 
@@ -34,6 +30,7 @@ export const interruptTurn = {
 } as const;
 
 export type CachedTranscript = {
+	version: number;
 	projectId: string;
 	sessionPath: string;
 	fingerprint: SessionHistoryFingerprint;
@@ -103,31 +100,4 @@ export const firstWindow: ChatTranscriptWindow = {
 export function isMissingHistoryFile(error: unknown) {
 	const message = error instanceof Error ? error.message : String(error);
 	return message.endsWith("(os error 2)") || message.includes("ENOENT");
-}
-
-/** Whether the event says no turn is running in the chat any more. */
-export function settles(event: PiloClientEvent) {
-	return (
-		event.type === "assistant_message_end" ||
-		event.type === "runtime_error" ||
-		(event.type === "pi_reattached" && !event.active) ||
-		piExited(event)
-	);
-}
-
-/** Whether the event says the chat's Pi process is gone. */
-export function piExited(event: PiloClientEvent) {
-	return (
-		event.type === "process_state" &&
-		(event.state === "failed" || event.state === "stopped")
-	);
-}
-
-/** Whether the event is one the Host counts as a turn having started. */
-export function startsTurn(event: PiloClientEvent) {
-	return (
-		event.type === "user_message_start" ||
-		event.type === "assistant_message_start" ||
-		event.type === "auto_retry_start"
-	);
 }

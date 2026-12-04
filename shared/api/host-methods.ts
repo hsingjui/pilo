@@ -226,9 +226,11 @@ export type ChatTranscriptWindow = Omit<
  * `history` or `live`.
  */
 export type ChatTranscriptSnapshot = {
+	version: number;
 	eventSequence: number;
 	sessionKey: string;
 	generation: number;
+	turnId?: number;
 	history: SessionHistoryResult;
 	/** Host timestamp of the reply segment active at this cut. */
 	liveStartedAtMs?: number;
@@ -248,6 +250,32 @@ export type ChatTranscriptSnapshot = {
 		| { type: "active"; events: PiloRuntimeEvent[] }
 		| { type: "truncated" };
 };
+
+export type TranscriptTurn = {
+	turnId: number;
+	generation: number;
+	events: PiloRuntimeEvent[];
+	startedAtMs?: number;
+	userImages?: ChatTranscriptSnapshot["liveUserImages"];
+};
+
+export type TranscriptOperation =
+	| { op: "append_turn"; turn: TranscriptTurn }
+	| {
+			op: "update_turn";
+			turnId: number;
+			fields: {
+				events?: PiloRuntimeEvent[];
+				userImages?: TranscriptTurn["userImages"];
+				settled?: PiloRuntimeEvent;
+				timestampMs?: number;
+				liveStartedAtMs?: number | null;
+				liveElapsedMs?: number | null;
+				abortUnconfirmed?: boolean;
+			};
+	  }
+	| { op: "replace_tail"; fromTurnId: number; turns: TranscriptTurn[] }
+	| { op: "truncate"; turnId?: number };
 
 export type EmptyParams = Record<string, never>;
 
