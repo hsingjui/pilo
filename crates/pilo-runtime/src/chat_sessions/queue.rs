@@ -1395,6 +1395,57 @@ mod tests {
     }
 
     #[test]
+    fn a_revived_key_stores_its_new_queue_again() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        let queues = ChatQueues::default();
+        queues.initialize(db.clone(), RuntimeEventBus::for_host());
+        rt.block_on(async {
+            let key = r#"["p","/s.jsonl"]"#;
+            db.write_blocking(|db| {
+                let tx = db.transaction().map_err(|error| error.to_string())?;
+                let (_, names) = storage::remove_missing_sessions(&tx, "p", &[])?;
+                tx.commit().map_err(|error| error.to_string())?;
+                Ok(names)
+            })
+            .map(|names| {
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                queues.forget_session("p", &names);
+            })
+            .unwrap();
+            queues.revive(key);
+            let instance = queues.instance(key).unwrap();
+            queues.update(key, |queue| {
+                queue.push(
+                    entry("new", QueueKind::FollowUp, "new", QueueEntryState::Pending),
+                    "r".into(),
+                );
+                (true, ())
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while instance
+                    .stored
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .written
+                    < 1
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the revived queue was never written");
+            let restarted = ChatQueues::default();
+            restarted.initialize(db, RuntimeEventBus::for_host());
+            assert_eq!(restarted.snapshot(key).0.len(), 1);
+        });
+    }
+
+    #[test]
     fn a_rebuild_does_not_resend_unconfirmed_entries() {
         let mut queue = SessionQueue::default();
         queue.push(
