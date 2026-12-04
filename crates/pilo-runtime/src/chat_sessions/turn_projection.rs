@@ -22,7 +22,7 @@ use crate::{
         read_remote_transcript_history, read_transcript_history, record_remote_transcript_base,
         record_transcript_base,
     },
-    transcript::{CompletedTranscriptTurn, TranscriptSnapshot, TranscriptWindow},
+    transcript::{TranscriptSnapshot, TranscriptWindow},
 };
 
 pub(super) enum PromptMode {
@@ -45,6 +45,8 @@ pub(super) struct SessionTurn {
     in_memory: bool,
     track_started_draft: bool,
     pub(super) auto_title: Mutex<super::auto_title::AutoTitle>,
+    pub(super) history_reply: Mutex<Option<super::transcript::HistoryReply>>,
+    pub(super) history_rpc: tokio::sync::Mutex<()>,
     may_be_unwritten: AtomicBool,
     remote: Option<SessionSnapshotReader>,
     state: Mutex<TurnState>,
@@ -95,12 +97,12 @@ fn elapsed_ms(started_at: Option<(i64, Instant)>) -> Option<u64> {
 
 struct TurnState {
     base: Option<Arc<TurnBase>>,
-    completed_turns: Arc<Vec<CompletedTranscriptTurn>>,
     projection: TurnProjection,
     generation: u64,
     turn_id: Option<u64>,
     sequence: u64,
     revision: u64,
+    history_revision: u64,
     running: bool,
     started_at: Option<(i64, Instant)>,
     abort_unconfirmed: bool,
@@ -152,6 +154,7 @@ impl TurnState {
         self.expected_users.clear();
         self.prompt_id = None;
         self.revision = self.revision.wrapping_add(1);
+        self.history_revision = self.history_revision.wrapping_add(1);
     }
 
     fn generation(&mut self, generation: u64) -> bool {
@@ -316,13 +319,6 @@ impl SessionTurn {
         history_cache: &tokio::sync::Mutex<SessionHistoryCache>,
         project_id: &str,
     ) -> Result<TranscriptSnapshot, String> {
-        if self.in_memory {
-            return self
-                .snapshot_with_source(events, session_key, window, |_| async {
-                    empty_transcript_history(window)
-                })
-                .await;
-        }
         let Some(reader) = &self.remote else {
             return self
                 .snapshot_with_reader(events, session_key, window, |base| {
@@ -428,6 +424,19 @@ impl SessionTurn {
         .await
     }
 
+    pub(super) async fn snapshot_in_memory<
+        F: std::future::Future<Output = Result<serde_json::Value, String>>,
+    >(
+        &self,
+        events: &RuntimeEventBus,
+        session_key: &str,
+        window: TranscriptWindow,
+        mut read: impl FnMut() -> F,
+    ) -> Result<TranscriptSnapshot, String> {
+        self.snapshot_with_source(events, session_key, window, |_| read())
+            .await
+    }
+
     async fn snapshot_with_source<
         F: std::future::Future<Output = Result<serde_json::Value, String>>,
     >(
@@ -440,12 +449,12 @@ impl SessionTurn {
         for attempt in 0..3 {
             let (
                 projection,
-                completed_turns,
                 user_images,
                 base,
                 generation,
                 turn_id,
                 revision,
+                history_revision,
                 event_sequence,
                 version,
                 started_at,
@@ -457,12 +466,12 @@ impl SessionTurn {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 (
                     state.projection.snapshot(),
-                    self.in_memory.then(|| Arc::clone(&state.completed_turns)),
                     state.projection.user_images(),
                     state.base.clone(),
                     state.generation,
                     state.turn_id,
                     state.revision,
+                    state.history_revision,
                     events.latest_sequence(),
                     self.channel_version(events),
                     state.started_at,
@@ -470,7 +479,21 @@ impl SessionTurn {
                 )
             });
             let mut live = projection.live;
-            let history = if matches!(live, TurnLive::Truncated) {
+            let history = if self.in_memory {
+                let result = read(base.clone()).await;
+                if !events.with_publish_lock(|| {
+                    let state = self
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    state.generation == generation
+                        && state.turn_id == turn_id
+                        && state.history_revision == history_revision
+                }) {
+                    continue;
+                }
+                result?
+            } else if matches!(live, TurnLive::Truncated) {
                 empty_transcript_history(window)?
             } else {
                 let result = read(base.clone()).await;
@@ -531,7 +554,6 @@ impl SessionTurn {
                 generation,
                 turn_id,
                 history,
-                completed_turns,
                 live_started_at_ms,
                 live_elapsed_ms,
                 abort_unconfirmed,
@@ -561,16 +583,18 @@ impl SessionTurn {
             in_memory: false,
             track_started_draft: false,
             auto_title: Mutex::default(),
+            history_reply: Mutex::default(),
+            history_rpc: tokio::sync::Mutex::default(),
             may_be_unwritten: AtomicBool::new(false),
             remote: None,
             state: Mutex::new(TurnState {
                 base: None,
-                completed_turns: Arc::default(),
                 projection,
                 generation: 0,
                 turn_id: None,
                 sequence: 0,
                 revision: 0,
+                history_revision: 0,
                 running: false,
                 started_at: None,
                 abort_unconfirmed: false,
@@ -879,17 +903,7 @@ impl SessionTurn {
                 return false;
             }
             RuntimeEvent::AssistantMessageEnd { .. } => {
-                if self.in_memory {
-                    if let TurnLive::Active { mut events } = state.projection.snapshot().live {
-                        Arc::make_mut(&mut events).push(Arc::new(event.clone()));
-                        Arc::make_mut(&mut state.completed_turns).push(CompletedTranscriptTurn {
-                            events,
-                            user_images: state.projection.user_images(),
-                            started_at_ms: state.started_at.map(|(ms, _)| ms),
-                            ended_at_ms: envelope.timestamp_ms,
-                        });
-                    }
-                } else {
+                if !self.in_memory {
                     self.mark_persisted();
                 }
                 state.reset();
@@ -988,6 +1002,7 @@ impl SessionTurn {
                 result: Some(_),
                 ..
             } => {
+                state.history_revision = state.history_revision.wrapping_add(1);
                 state.step_has_output = false;
                 state.last_text_snapshot.clear();
                 state.started_at = None;

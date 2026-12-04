@@ -127,7 +127,9 @@ export function readChatUserImage(
 		return hit;
 	}
 	const session =
-		image.source === "live" ? history?.sessionKey : history?.sessionPath;
+		image.source === "live" || image.id.startsWith("temporary:")
+			? history?.sessionKey
+			: history?.sessionPath;
 	if (!history || !session) return Promise.reject(new Error("no image source"));
 	const mimeType = resolveChatImageMimeType({
 		name: image.name ?? "",

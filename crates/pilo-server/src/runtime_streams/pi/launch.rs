@@ -22,6 +22,16 @@ pub(super) fn build_launch_command(
     let mut args = vec!["--mode".to_owned(), "rpc".to_owned()];
     if params.no_session {
         args.push("--no-session".to_owned());
+        if !params.disable_resources && !params.user_scope {
+            args.extend([
+                "--extension".to_owned(),
+                extension_path_argument(
+                    &state
+                        .extensions_dir
+                        .join(crate::extensions::TRANSCRIPT_HISTORY),
+                ),
+            ]);
+        }
     } else if let Some(path) = params.session_path.as_ref() {
         args.extend(["--session".to_owned(), path.clone()]);
     }

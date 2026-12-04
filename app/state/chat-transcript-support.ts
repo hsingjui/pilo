@@ -49,6 +49,7 @@ export type SavedHistory = {
 	sessionPath: string;
 	/** The file as the read found it; a page of a changed file is not used. */
 	fingerprint: SessionHistoryFingerprint;
+	temporary?: boolean;
 	/** The messages before the read's window, none of them loaded. */
 	placeholders: readonly ChatMessage[];
 	/** The loaded messages `historyPrefix` was last built with. */

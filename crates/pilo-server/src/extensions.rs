@@ -29,7 +29,13 @@ const SOURCES: &[(&str, &str)] = &[
         "model-catalog.js",
         include_str!("../extensions/model-catalog.js"),
     ),
+    (
+        TRANSCRIPT_HISTORY,
+        include_str!("../extensions/transcript-history.js"),
+    ),
 ];
+
+pub(crate) const TRANSCRIPT_HISTORY: &str = "transcript-history.js";
 
 pub(crate) fn deploy() -> io::Result<PathBuf> {
     let dir = runtime_directory()?.join("extensions");

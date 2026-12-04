@@ -13,11 +13,7 @@ import type {
 	ConversationReducerContext,
 	ConversationState,
 } from "@shared/chat/conversation-types";
-import type {
-	ChatTranscriptSnapshot,
-	TranscriptTurn,
-} from "@shared/api/host-methods";
-import { createConversationState } from "@shared/chat/conversation-reducer";
+import type { TranscriptTurn } from "@shared/api/host-methods";
 
 export function applyChatEvents(
 	conversation: ConversationState,
@@ -67,31 +63,6 @@ export function conversationFromHistory(
 	return messageIndex && windowStartMessage !== undefined
 		? alignHistoryMessages(conversation, messageIndex, windowStartMessage)
 		: conversation;
-}
-
-export function conversationFromCompletedTurns(
-	turns: NonNullable<ChatTranscriptSnapshot["completedTurns"]>,
-	context: ConversationReducerContext,
-): ConversationState {
-	let conversation = createConversationState();
-	for (const turn of turns) {
-		conversation = applyChatEvents(
-			conversation,
-			turn.events.slice(0, -1),
-			context,
-			turn.userImages,
-		);
-		conversation = applyTurnTiming(conversation, context, turn.startedAtMs);
-		conversation = applyChatEvents(
-			conversation,
-			turn.events.slice(-1),
-			context,
-			undefined,
-			0,
-			turn.endedAtMs,
-		);
-	}
-	return conversation;
 }
 
 export function applyTurnTiming(

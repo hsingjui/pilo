@@ -47,7 +47,6 @@ import type {
 import { isTemporarySessionKey } from "./app-state";
 import {
 	applyChatEvents,
-	conversationFromCompletedTurns,
 	conversationFromHistory,
 	applyTurnTiming,
 } from "./chat-transcript";
@@ -1017,12 +1016,16 @@ export class ChatTranscriptStore {
 			applyTurnTiming(next, this.context, startedAtMs, elapsedMs),
 		);
 	}
-	loadRange(startIndex: number, endIndex: number) {
+	loadRange(startIndex: number, endIndex: number): void {
+		const temporary = this.visibleTemporary();
+		if (temporary) return temporary.loadRange(startIndex, endIndex);
 		this.wanted = { startIndex, endIndex };
 		this.fill();
 	}
 
 	isPlaceholderFailed(messageIndex: number): boolean {
+		const temporary = this.visibleTemporary();
+		if (temporary) return temporary.isPlaceholderFailed(messageIndex);
 		const pageStart =
 			Math.floor(messageIndex / HISTORY_PAGE_MESSAGE_COUNT) *
 			HISTORY_PAGE_MESSAGE_COUNT;
@@ -1030,6 +1033,8 @@ export class ChatTranscriptStore {
 	}
 
 	retryPlaceholder(messageIndex: number): void {
+		const temporary = this.visibleTemporary();
+		if (temporary) return temporary.retryPlaceholder(messageIndex);
 		const saved = this.saved;
 		if (!saved || this.current().status !== "ready") return;
 		const end = this.older.getSnapshot().runtimeBaseStart - 1;
@@ -1098,16 +1103,20 @@ export class ChatTranscriptStore {
 	) {
 		this.clearFailedPage(startMessage);
 		try {
-			const { history, fingerprint } = await this.client.loadHistory(
-				saved.projectId,
-				saved.sessionPath,
-				{
-					startMessage,
-					messageLimit,
-					includeMessageIndex: false,
-					fingerprint: saved.fingerprint,
-				},
-			);
+			const { history, fingerprint } = saved.temporary
+				? (
+						await this.client.chatTranscriptSnapshot(saved.sessionPath, {
+							startMessage,
+							messageLimit,
+							includeMessageIndex: false,
+						})
+					).history
+				: await this.client.loadHistory(saved.projectId, saved.sessionPath, {
+						startMessage,
+						messageLimit,
+						includeMessageIndex: false,
+						fingerprint: saved.fingerprint,
+					});
 			if (this.saved !== saved) return;
 			if (!sameHistoryFingerprint(saved.fingerprint, fingerprint)) {
 				// The file changed since the chat was read, so the page may not
@@ -1182,6 +1191,7 @@ export class ChatTranscriptStore {
 		projectId: string,
 		result?: SessionHistoryResult,
 		sessionPath?: string | null,
+		temporaryKey?: string,
 	) {
 		this.failedPageStarts.set(new Set());
 		const { messageIndex = [], windowStartMessage = 0 } = result?.history ?? {};
@@ -1191,11 +1201,14 @@ export class ChatTranscriptStore {
 		// Without the file's fingerprint a page could not be told from one of
 		// a changed file, so the placeholders stay as they are.
 		this.saved =
-			placeholders.length > 0 && sessionPath && result?.fingerprint
+			placeholders.length > 0 &&
+			(temporaryKey || sessionPath) &&
+			result?.fingerprint
 				? {
 						projectId,
-						sessionPath,
+						sessionPath: temporaryKey ?? sessionPath!,
 						fingerprint: result.fingerprint,
+						temporary: temporaryKey !== undefined,
 						placeholders,
 						shown: snapshot.hydrated,
 						pages: new Set(),
@@ -1305,20 +1318,16 @@ export class ChatTranscriptStore {
 				cursor.version = snapshot.version;
 				this.abortUnconfirmed.set(snapshot.abortUnconfirmed === true);
 				const temporary = isTemporarySessionKey(sessionKey);
-				if (snapshot.live.type !== "truncated") {
+				if (
+					snapshot.live.type !== "truncated" ||
+					(temporary && shown.conversation === null)
+				) {
 					this.acknowledgeSavedLocal(snapshot.history.history);
 					if (snapshot.live.type === "idle") clearAcceptedIfIdle();
-					const base = snapshot.completedTurns
-						? conversationFromCompletedTurns(
-								snapshot.completedTurns,
-								this.context,
-							)
-						: temporary
-							? this.temporaryBase(
-									snapshot.live.type === "active",
-									shown.conversation,
-								)
-							: conversationFromHistory(snapshot.history.history, this.context);
+					const base = conversationFromHistory(
+						snapshot.history.history,
+						this.context,
+					);
 					const snapshotPath = runtime.sessionPath ?? target.sessionPath;
 					if (snapshotPath) {
 						this.historyMetaSignal.set({
@@ -1335,10 +1344,12 @@ export class ChatTranscriptStore {
 							target.projectId,
 							snapshot.history,
 							snapshotPath,
+							temporary ? sessionKey : undefined,
 						),
 						source: "snapshot",
 					});
-					this.liveTurnSignal.set(this.local !== undefined);
+					this.waiting = snapshot.live.type === "truncated";
+					this.liveTurnSignal.set(this.waiting || this.local !== undefined);
 					if (
 						snapshot.live.type === "active" &&
 						snapshot.turnId !== undefined

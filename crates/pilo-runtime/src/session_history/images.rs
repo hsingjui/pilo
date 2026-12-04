@@ -126,7 +126,10 @@ fn decoded_base64_len(encoded: &str) -> usize {
         }
 }
 
-fn extract_history_image_bytes(line: &[u8], image_id: &str) -> Result<Vec<u8>, ImageReadError> {
+pub(crate) fn extract_history_image_bytes(
+    line: &[u8],
+    image_id: &str,
+) -> Result<Vec<u8>, ImageReadError> {
     let (base_id, content_index) = image_id
         .rsplit_once(':')
         .ok_or_else(|| format!("invalid session history image id '{image_id}'"))?;

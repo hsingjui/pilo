@@ -322,12 +322,14 @@ function UserMessageRow({
 	client,
 	projectId,
 	sessionPath,
+	sessionKey,
 	resolveLocalImageUrl,
 }: {
 	message: Extract<ChatMessage, { role: "user" }>;
 	client: HostClient;
 	projectId: string | null;
 	sessionPath: string | null;
+	sessionKey: string | null;
 	resolveLocalImageUrl?: (imageId: string) => string | undefined;
 }) {
 	return (
@@ -346,7 +348,11 @@ function UserMessageRow({
 								image={image}
 								client={client}
 								projectId={projectId}
-								sessionPath={sessionPath}
+								sessionPath={
+									image.source === "live" || image.id.startsWith("temporary:")
+										? sessionKey
+										: sessionPath
+								}
 								localUrl={resolveLocalImageUrl?.(image.id)}
 							/>
 						))}
@@ -500,6 +506,7 @@ export function ChatConversationView({
 									client={client}
 									projectId={projectId}
 									sessionPath={sessionPath}
+									sessionKey={sessionKey}
 									resolveLocalImageUrl={resolveLocalImageUrl}
 								/>
 							) : message.role === "compaction" ? (

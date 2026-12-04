@@ -1461,6 +1461,158 @@ async fn queue_patches_reach_session_subscribers_and_retries_are_idempotent() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn temporary_transcript_reads_pi_history_after_eviction_and_truncation() {
+    let host = TestHost::start_with_local_projects("temporary-transcript").await;
+    let dir = host.root.join("project");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(host.root.join("pi"), r#"#!/usr/bin/env python3
+import base64, json, sys
+if "--version" in sys.argv:
+    print("1.8.0")
+    sys.exit()
+entries = []
+def emit(value):
+    print(json.dumps(value), flush=True)
+def append(kind, **fields):
+    entries.append(dict(type=kind, id=str(len(entries)), parentId=entries[-1]["id"] if entries else None, timestamp="2025-01-01T00:00:00Z", **fields))
+for line in sys.stdin:
+    rpc = json.loads(line)
+    kind = rpc["type"]
+    text = rpc.get("message", "")
+    data = {"sessionId": "temporary-pi"} if kind == "get_state" else {}
+    if text.startswith("/pilo-transcript-history "):
+        request = json.loads(text.split(" ", 1)[1])
+        cursor = request.get("cursor")
+        leaf = request.get("leaf", entries[-1]["id"] if entries else None)
+        end = int(cursor["id"] if cursor else leaf) + 1 if leaf is not None else 0
+        start = max(0, end - 2)
+        lines = "".join(json.dumps(entry) + "\n" for entry in entries[start:end])
+        reply = dict(id=request["id"], leaf=leaf, cursor={"id": str(start-1)} if start else None,
+                     jsonl=base64.b64encode(lines.encode()).decode())
+        emit(dict(type="extension_ui_request", method="confirm", title="pilo.transcript-history.v1", id="history-"+request["id"], message=json.dumps(reply)))
+        data = {"disposition": "handled"}
+    elif kind == "prompt":
+        data = {"disposition": "started"}
+    emit(dict(type="response", command=kind, id=rpc.get("id"), success=True, data=data))
+    if kind != "prompt" or data["disposition"] == "handled":
+        continue
+    emit(dict(type="agent_start"))
+    user = dict(role="user", content=[dict(type="text", text=text)])
+    emit(dict(type="message_start", message=user))
+    append("message", message=user)
+    emit(dict(type="message_start", message={"role": "assistant"}))
+    if text == "truncated":
+        emit(dict(type="message_update", assistantMessageEvent=dict(type="text_delta", delta="x" * (17 * 1024 * 1024))))
+    answer = dict(role="assistant", content=[dict(type="text", text="reply to "+text)], stopReason="stop")
+    append("message", message=answer)
+    emit(dict(type="message_end", message=answer))
+    if text == "second":
+        append("compaction", summary="Earlier conversation", firstKeptEntryId="2", tokensBefore=100)
+    emit(dict(type="agent_settled"))
+"#).unwrap();
+    let (token, _) = host.pair("Workspace").await;
+    let call = |method: &'static str, params: Value| {
+        let token = token.clone();
+        async move {
+            let (status, body) = http_json(
+                host.port,
+                "POST",
+                &format!("/api/v2/call/{method}"),
+                Some(&token),
+                None,
+                &params,
+            )
+            .await;
+            assert_eq!(status, 200, "{method} failed: {body}");
+            body["result"].clone()
+        }
+    };
+    let project = call("project.add", json!({"connectionId":"local", "path":dir})).await;
+    let project_id = &project["id"];
+    let created = call(
+        "session.draft.create",
+        json!({"projectId":project_id, "temporary":true}),
+    )
+    .await;
+    let key = created["sessionKey"].as_str().unwrap();
+    call(
+        "chat.start",
+        json!({"projectId":project_id, "sessionKey":key, "noSession":true}),
+    )
+    .await;
+    for text in ["first", "second", "truncated"] {
+        call("chat.rpc", json!({"sessionKey":key, "clientRequestId":text, "command":{"type":"prompt", "message":text}})).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let state = call("chat.state", json!({"sessionKey":key})).await;
+                if state["activeTurn"] == false {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    for _ in 0..300 {
+        host.runtime
+            .events
+            .sessions()
+            .publish(key, crate::events::PatchKind::Binding, json!({}));
+    }
+    assert_eq!(
+        call("session.sync", json!({"sessionKey":key, "since":0})).await["type"],
+        "session.snapshot"
+    );
+    let read = |window: Value| {
+        call(
+            "chat.transcript",
+            json!({"sessionKey":key, "window":window}),
+        )
+    };
+    let all = read(json!({})).await;
+    assert_eq!(all["live"]["type"], "idle");
+    let events = all["history"]["history"]["events"].as_array().unwrap();
+    let texts: Vec<_> = events
+        .iter()
+        .filter_map(|event| event["text"].as_str().or_else(|| event["delta"].as_str()))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "first",
+            "reply to first",
+            "second",
+            "reply to second",
+            "truncated",
+            "reply to truncated"
+        ]
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "compaction_marker")
+    );
+    let tail = read(json!({"messageLimit": 2, "includeMessageIndex": true})).await;
+    assert_eq!(
+        tail["history"]["history"]["messageIndex"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(tail["history"]["history"]["windowStartMessage"], 5);
+    let first = read(json!({"startMessage": 0, "messageLimit": 2})).await;
+    assert_eq!(first["history"]["history"]["events"][0]["text"], "first");
+    assert_eq!(
+        first["history"]["fingerprint"],
+        tail["history"]["fingerprint"]
+    );
+    host.cleanup().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn first_prompt_binds_a_host_draft_once_under_its_original_key() {
     let host = TestHost::start_with_local_projects("draft-binding").await;
     let dir = host.root.join("project");

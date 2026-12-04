@@ -25,6 +25,40 @@ pub(crate) use reader::{
 };
 pub use reader::{read_history_json, read_history_window_json};
 
+pub(crate) fn project_temporary_history(
+    pages: impl IntoIterator<Item = Vec<u8>>,
+    window: crate::transcript::TranscriptWindow,
+    leaf: Option<String>,
+) -> Result<serde_json::Value, String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    leaf.hash(&mut hash);
+    let mut parser = parser::HistoryParser::default();
+    parser.push(b"{\"type\":\"session\",\"id\":\"temporary\"}\n");
+    for page in pages {
+        parser.push(&page);
+    }
+    let mut history = parser.finish();
+    for event in &mut history.events {
+        if let types::ConversationEventDto::UserMessageStart { images, .. } = event {
+            for image in images {
+                image.id.insert_str(0, TEMPORARY_IMAGE_PREFIX);
+            }
+        }
+    }
+    transcript::serialize_windowed_projection(
+        history,
+        window,
+        Some(cache::SessionFileFingerprint {
+            file_size: 0,
+            file_mtime_ns: hash.finish(),
+        }),
+    )
+}
+
+pub(crate) const TEMPORARY_IMAGE_PREFIX: &str = "temporary:";
+pub(crate) use images::extract_history_image_bytes;
+
 #[cfg(test)]
 mod tests;
 
