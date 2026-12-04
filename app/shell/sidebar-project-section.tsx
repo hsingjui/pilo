@@ -38,7 +38,6 @@ import {
 } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
 import { tooltipStyle } from "../ui/tooltip";
-import { connectionLabel } from "./connection-label";
 import { t } from "./i18n";
 import {
 	createSidebarProjectRowAppearance,
@@ -68,6 +67,7 @@ export function ProjectSection(props: {
 	/** `false` leaves removing the project out of its menu. */
 	canRemove?: boolean;
 	project: Accessor<Project>;
+	connectionName: Accessor<string>;
 	sort?: SidebarProjectSort;
 	background?: {
 		testIDPrefix: string;
@@ -336,9 +336,7 @@ export function ProjectSection(props: {
 							onMouseEnter={cancelDetailsTimer}
 							onMouseLeave={scheduleCloseDetails}
 						>
-							<Text class="font-sans text-xs">
-								{() => connectionLabel(props.project().connection)}
-							</Text>
+							<Text class="font-sans text-xs">{props.connectionName}</Text>
 							<View selectable>
 								<Text class="font-mono text-[11px] leading-snug">
 									{() => displayProjectPath(props.project().path)}

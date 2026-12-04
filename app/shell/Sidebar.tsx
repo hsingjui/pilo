@@ -672,6 +672,7 @@ function BackgroundConnectionSection(props: {
 									store={owner.store}
 									settings={settings}
 									project={project}
+									connectionName={name}
 									background={{
 										testIDPrefix: testID(),
 										onSelectProject: activate,
@@ -869,6 +870,7 @@ function ConnectionSection(
 									onViewArchived={props.onViewArchived}
 									canRemove={props.canRemoveProjects !== false}
 									project={project}
+									connectionName={name}
 									sort={sort}
 								/>
 							)}
