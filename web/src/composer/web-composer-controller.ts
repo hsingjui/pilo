@@ -411,7 +411,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				}
 				this.current.update((s) => ({
 					...s,
-					status: t("chat.promptUnconfirmed"),
+					status: t("chat.promptOutcomeUnknown"),
 				}));
 			}
 			void this.runConfig.refresh();
