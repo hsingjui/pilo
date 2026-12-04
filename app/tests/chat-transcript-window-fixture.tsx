@@ -2,7 +2,7 @@ import { mount, signal, Text, View } from "nsh";
 import { ChatFixture, Pilo } from "app/native";
 
 import { sameHistoryFingerprint } from "@shared/chat/chat-history-window-model";
-import type { PiloClientEvent } from "@shared/api/pilo-client";
+import type { SessionPatch } from "@shared/api/host-methods";
 import type { ConversationReducerContext } from "@shared/chat/conversation-types";
 import { createNativeHostClient } from "../client/native-transport";
 import { AppStore } from "../state/app-store";
@@ -89,8 +89,11 @@ async function run() {
 		ms: number;
 		changed?: boolean;
 	}[] = [];
+	let snapshotVersion = 0;
+	let turnId = 0;
 	const chat = new ChatTranscriptStore(
 		{
+			syncSession: (...args) => client.syncSession(...args),
 			async chatState(key) {
 				const since = performance.now();
 				const state = await client.chatState(key);
@@ -105,6 +108,8 @@ async function run() {
 					messages: snapshot.history.history.windowMessageCount,
 					ms: elapsed(since),
 				});
+				snapshotVersion = snapshot.version;
+				turnId = snapshot.turnId ?? 0;
 				return snapshot;
 			},
 			async loadHistory(project, path, options) {
@@ -280,6 +285,7 @@ async function run() {
 		// With Pi running and no turn, the snapshot has the same window and
 		// index, and older messages load from the session file as before.
 		await client.startChat({ projectId, sessionKey, sessionPath });
+		await chat.refresh();
 		await until(
 			() =>
 				chat.state().source === "snapshot" && chat.state().status === "ready",
@@ -359,7 +365,8 @@ async function run() {
 			message: "new question",
 		});
 		await until(
-			() => Boolean(chat.state().conversation?.active),
+			() =>
+				chat.state().conversation?.messages.at(-1)?.text === "partial reply",
 			"the turn streaming",
 		);
 		const prefix = chat.state().historyPrefix;
@@ -374,19 +381,34 @@ async function run() {
 		// More of the reply changes the conversation only: the placeholders
 		// are the same array, so an event costs the same in any session.
 		const reply = running.at(-1)?.text ?? "";
-		const generation = (await client.chatState(sessionKey))?.snapshot
-			.generation;
-		const delta = (at: number) =>
-			({
-				type: "assistant_text_delta",
-				sessionKey,
-				projectId,
-				generation,
-				delta: " more",
-				sequence: Number.MAX_SAFE_INTEGER - 2_000 + at,
-			}) as PiloClientEvent;
+		const cut = await client.chatTranscriptSnapshot(sessionKey);
+		snapshotVersion = cut.version;
+		turnId = cut.turnId!;
+		const delta = (at: number): SessionPatch => ({
+			sessionKey,
+			version: snapshotVersion + at + 1,
+			kind: "transcript",
+			body: {
+				ops: [
+					{
+						op: "update_turn",
+						turnId,
+						fields: {
+							events: [
+								{
+									type: "assistant_text_delta",
+									delta: " more",
+									generation: cut.generation,
+								},
+							],
+						},
+					},
+				],
+			},
+		});
 		since = performance.now();
-		for (let at = 0; at < 1_000; at += 1) chat.receive([delta(at)]);
+		for (let at = 0; at < 1_000; at += 1)
+			chat.receiveSessionPatches([delta(at)]);
 		const perEvent = elapsed(since) / 1_000;
 		assert(
 			chat.state().historyPrefix === prefix &&
@@ -396,7 +418,7 @@ async function run() {
 		);
 		since = performance.now();
 		for (let at = 1_000; at < 2_000; at += 1) {
-			chat.receive([delta(at)]);
+			chat.receiveSessionPatches([delta(at)]);
 			chat.messages();
 		}
 		const perEventJoined = elapsed(since) / 1_000;
@@ -412,6 +434,7 @@ async function run() {
 			perEvent * 2 < perEventJoined,
 			`an event costs ${perEvent} ms, and ${perEventJoined} ms with the join`,
 		);
+		await chat.refresh();
 
 		// While that turn runs, a page of a file that has grown since the
 		// chat was read is of a changed file: the chat is read again, once.

@@ -1,8 +1,8 @@
 import { expect, open, test } from "nsh/test";
 
+import type { PiloRuntimeEvent } from "@shared/api/pi-runtime-types";
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type {
-	PiloClientEvent,
 	PiloClientEventOptions,
 	PiloClientHistoryOptions,
 } from "@shared/api/pilo-client";
@@ -14,8 +14,12 @@ import type { ConversationReducerContext } from "@shared/chat/conversation-types
 import type {
 	ChatTranscriptSnapshot,
 	ChatTranscriptWindow,
+	SessionPatch,
+	SessionSyncResult,
+	TranscriptOperation,
 	HostBootstrap as DesktopHostBootstrap,
 } from "@shared/api/host-methods";
+import { pollTranscript } from "../../web/transcript-poll";
 import { AppStore, type AppStoreClient } from "../state/app-store";
 import {
 	type ChatTranscriptClient,
@@ -57,29 +61,16 @@ const history = (...questions: string[]) =>
 		},
 		fingerprint: null,
 	}) as unknown as SessionHistoryResult;
-const asked = (sequence: number, text: string): PiloClientEvent => ({
-	...chat,
-	type: "user_message_start",
-	text,
-	sequence,
+const patch = (
+	version: number,
+	op: TranscriptOperation,
+	sessionKey = chat.sessionKey,
+): SessionPatch => ({
+	sessionKey,
+	version,
+	kind: "transcript",
+	body: { ops: [op] },
 });
-const replying = (sequence: number): PiloClientEvent => ({
-	...chat,
-	type: "assistant_message_start",
-	sequence,
-});
-const process = (
-	sequence: number,
-	state: string,
-	generation = chat.generation,
-) =>
-	({
-		...chat,
-		generation,
-		type: "process_state",
-		state,
-		sequence,
-	}) as PiloClientEvent;
 
 /** A snapshot whose saved history is one question. */
 const snapshot = (
@@ -87,7 +78,9 @@ const snapshot = (
 	live: ChatTranscriptSnapshot["live"] = { type: "idle" },
 	generation = chat.generation,
 ): ChatTranscriptSnapshot => ({
+	version: eventSequence,
 	eventSequence,
+	turnId: live.type === "idle" ? undefined : 1,
 	sessionKey: chat.sessionKey,
 	generation,
 	history: {
@@ -111,24 +104,34 @@ const turn = (text: string): ChatTranscriptSnapshot["live"] => ({
 	],
 });
 const delta = (
-	sequence: number,
+	version: number,
 	text: string,
 	from: Partial<typeof chat> = {},
-): PiloClientEvent => ({
-	...chat,
-	...from,
-	type: "assistant_text_delta",
-	delta: text,
-	sequence,
-});
-const settled = (sequence: number): PiloClientEvent => ({
-	...chat,
-	type: "assistant_message_end",
-	stopReason: "stop",
-	errorMessage: null,
-	usage: null,
-	sequence,
-});
+) =>
+	patch(
+		version,
+		{
+			op: "update_turn",
+			turnId: 1,
+			fields: {
+				events: [
+					{ ...chat, ...from, type: "assistant_text_delta", delta: text },
+				],
+			},
+		},
+		from.sessionKey,
+	);
+const settled = (
+	version: number,
+	event: PiloRuntimeEvent = {
+		type: "assistant_message_end",
+		generation: 1,
+		stopReason: "stop",
+		errorMessage: null,
+		usage: null,
+	},
+) =>
+	patch(version, { op: "update_turn", turnId: 1, fields: { settled: event } });
 
 /** What every read asks for, as the WebUI's first read of a session does. */
 const firstWindow = { messageLimit: 80, includeMessageIndex: true };
@@ -193,8 +196,15 @@ function fakeClient() {
 		pages: null as number | null,
 		/** How many times the runtime state was read. */
 		reads: 0,
+		sync: (
+			_key: string,
+			_since: number,
+			_waitMs?: number,
+		): Promise<SessionSyncResult> =>
+			Promise.resolve({ type: "session.patch", patches: [] }),
 	};
 	const client: ChatTranscriptClient = {
+		syncSession: (...args) => answers.sync(...args),
 		chatState() {
 			answers.reads += 1;
 			return Promise.resolve(answers.runtime);
@@ -249,41 +259,235 @@ test("a chat opens as loading and shows its snapshot", async () => {
 	expect(texts()).toEqual(["saved"]);
 });
 
-test("events that arrive while the snapshot is awaited are applied above its cut only", async () => {
+test("applies consecutive patches across kinds and skips duplicates and other sessions", async () => {
 	const { store, snapshots, texts } = fakeClient();
 	const opened = store.open(target, true);
 	await settle();
-	store.receive([delta(9, " stale"), delta(10, " at the cut")]);
-	store.receive([delta(11, " two"), delta(12, " other", { sessionKey: "k2" })]);
-	// Nothing is shown from the events alone.
-	expect(store.state().conversation).toBe(null);
-
 	snapshots[0]?.resolve(snapshot(10, turn("one")));
 	await opened;
-
+	store.receiveSessionPatches([
+		delta(10, " stale"),
+		delta(11, " other", { sessionKey: "k2" }),
+		{ sessionKey: "k1", version: 11, body: {}, kind: "binding" },
+		delta(12, " two"),
+		delta(12, " duplicate"),
+	]);
 	expect(texts()).toEqual(["saved", "asked", "one two"]);
 });
 
-test("a cold Pi snapshot retains local images even if the turn settles during the read", async () => {
-	const { store, answers, snapshots } = fakeClient();
-	answers.runtime = stopped;
-	await store.open(target, true);
-	const images = [
-		{ id: "img-1", mimeType: "image/png", source: "local" as const },
-	];
-	const id = store.submitLocal(target.sessionKey, "asked", images);
+test("a gap or truncated notice syncs from the last applied version", async () => {
+	const { store, snapshots, answers, texts } = fakeClient();
+	const opened = store.open(target, true);
+	await settle();
+	snapshots[0]?.resolve(snapshot(10, turn("one")));
+	await opened;
+	const calls: number[] = [];
+	answers.sync = async (_key, since) => {
+		calls.push(since);
+		return {
+			type: "session.patch",
+			patches:
+				since === 10
+					? [delta(11, " two"), delta(12, " three")]
+					: [delta(13, " four")],
+		};
+	};
+	store.receiveSessionPatches([delta(12, " not applied directly")]);
+	await settle();
+	store.receiveSessionPatches([
+		{ ...delta(13, ""), body: null, truncated: true },
+	]);
+	await settle();
+	expect(calls).toEqual([10, 12]);
+	expect(texts()).toEqual(["saved", "asked", "one two three four"]);
+});
+
+test("a sync snapshot rereads the transcript and catches up without buffering patches", async () => {
+	const { store, snapshots, answers, texts } = fakeClient();
+	const opened = store.open(target, true);
+	await settle();
+	snapshots[0]?.resolve(snapshot(10, turn("old")));
+	await opened;
+	answers.sync = async (_key, since) =>
+		since === 10
+			? {
+					type: "session.snapshot",
+					snapshot: {
+						sessionKey: "k1",
+						version: 20,
+						state: { transcript: {} },
+					},
+				}
+			: { type: "session.patch", patches: [delta(21, " after")] };
+	store.receiveSessionPatches([delta(20, " not replayable")]);
+	await settle();
+	expect(texts()).toEqual(["saved", "asked", "old"]);
+	store.receiveSessionPatches([delta(21, " not buffered")]);
+	snapshots[1]?.resolve(snapshot(20, turn("rebuilt")));
+	await settle();
+	expect(texts()).toEqual(["saved", "asked", "rebuilt after"]);
+});
+
+test("a sync failure leaves the cursor available for retry", async () => {
+	const { store, snapshots, answers, texts } = fakeClient();
+	const opened = store.open(target, true);
+	await settle();
+	snapshots[0]?.resolve(snapshot(10, turn("one")));
+	await opened;
+	answers.sync = async () => {
+		throw new Error("offline");
+	};
+	store.receiveSessionPatches([delta(12, " gap")]);
+	await settle();
+	expect(texts()).toEqual(["saved", "asked", "one"]);
+	answers.sync = async (_key, since) => {
+		expect(since).toBe(10);
+		return { type: "session.patch", patches: [delta(11, " two")] };
+	};
+	await store.resync();
+	expect(texts()).toEqual(["saved", "asked", "one two"]);
+});
+
+test("a generation replacement changes only the live tail; truncate keeps it until settlement", async () => {
+	const { store, snapshots, texts } = fakeClient();
+	const opened = store.open(target, true);
+	await settle();
+	snapshots[0]?.resolve(snapshot(10, turn("old")));
+	await opened;
+	store.receiveSessionPatches([
+		patch(11, {
+			op: "replace_tail",
+			fromTurnId: 1,
+			turns: [
+				{
+					turnId: 2,
+					generation: 2,
+					events: [
+						{ type: "user_message_start", text: "next", generation: 2 },
+						{ type: "assistant_text_delta", delta: "new", generation: 2 },
+					],
+				},
+			],
+		}),
+	]);
+	expect(texts()).toEqual(["saved", "next", "new"]);
+	store.receiveSessionPatches([patch(12, { op: "truncate", turnId: 2 })]);
+	expect(texts()).toEqual(["saved", "next", "new"]);
+	store.receiveSessionPatches([
+		{
+			...settled(13),
+			body: {
+				ops: [
+					{
+						op: "update_turn",
+						turnId: 2,
+						fields: {
+							settled: {
+								type: "assistant_message_end",
+								generation: 2,
+								stopReason: "stop",
+								errorMessage: null,
+								usage: null,
+							},
+						},
+					},
+				],
+			},
+		},
+	]);
+	await settle();
+	snapshots[1]?.resolve(snapshot(13));
+	await settle();
+	expect(texts()).toEqual(["saved"]);
+});
+
+test("a temporary chat keeps completed turns while hidden and polls until discarded", async () => {
+	const { store, answers, texts } = fakeClient();
+	const key = JSON.stringify(["p1", "temporary-session-test"]);
+	const tempTarget = { sessionKey: key, projectId: "p1" };
+	await store.open(tempTarget, true);
+	const id = store.submitLocal(key, "asked", []);
 	expect(id).not.toBeNull();
-	answers.runtime = running;
-	store.receive([process(11, "running"), asked(12, "asked")]);
+	expect(store.hasLiveTurn(key)).toBe(true);
+	answers.sync = async (_key, since) => {
+		expect(since).toBe(0);
+		return {
+			type: "session.patch",
+			patches: [
+				patch(
+					1,
+					{ op: "append_turn", turn: { turnId: 1, generation: 1, events: [] } },
+					key,
+				),
+				patch(
+					2,
+					{
+						op: "update_turn",
+						turnId: 1,
+						fields: {
+							events: [
+								{ type: "user_message_start", text: "asked", generation: 1 },
+								{ type: "assistant_text_delta", delta: "reply", generation: 1 },
+							],
+						},
+					},
+					key,
+				),
+				{ ...settled(3), sessionKey: key },
+			],
+		};
+	};
+	store.close();
+	expect(store.watchedSessions()).toEqual([key]);
+	await store.pollSession(key, 10);
+	await store.open(tempTarget, true);
+	expect(texts()).toEqual(["asked", "reply"]);
+	expect(store.hasLiveTurn(key)).toBe(false);
+	store.discardTemporary(key);
+	expect(store.watchedSessions()).toEqual([]);
+});
+
+test("Web long polls one session in order and stops after the in-flight result", async () => {
+	const { store, answers, texts } = fakeClient();
+	await store.open(target, true, { freshDraft: true });
+	const polls: ({
+		since: number;
+		key: string;
+		waitMs?: number;
+	} & Reply<SessionSyncResult>)[] = [];
+	answers.sync = (key, since, waitMs) =>
+		new Promise((resolve, reject) =>
+			polls.push({ key, since, waitMs, resolve, reject }),
+		);
+	const stop = pollTranscript("k1", (key, waitMs) =>
+		store.pollSession(key, waitMs),
+	);
+	expect(polls.length).toBe(1);
+	expect(polls[0]?.key).toBe("k1");
+	expect(polls[0]?.since).toBe(0);
+	expect(polls[0]?.waitMs).toBe(15_000);
+	polls[0]?.resolve({
+		type: "session.patch",
+		patches: [
+			patch(1, {
+				op: "append_turn",
+				turn: {
+					turnId: 1,
+					generation: 1,
+					events: [
+						{ type: "user_message_start", generation: 1, text: "from Host" },
+					],
+				},
+			}),
+		],
+	});
 	await settle();
-	store.receive([settled(13)]);
-	snapshots[0]?.resolve(snapshot(12, turn("reply")));
+	expect(texts()?.[0]).toBe("from Host");
+	expect(polls[1]?.since).toBe(1);
+	stop();
+	polls[1]?.resolve({ type: "session.patch", patches: [] });
 	await settle();
-	const users = store.messages().filter((message) => message.role === "user");
-	expect(users.map(({ text }) => text)).toEqual(["saved", "asked"]);
-	expect(users[0]?.images).toBeUndefined();
-	expect(users[1]?.id).toBe(id);
-	expect(users[1]?.images).toEqual(images);
+	expect(polls.length).toBe(2);
 });
 
 test("a truncated idle snapshot does not reuse prefetched history from before the snapshot", async () => {
@@ -299,91 +503,6 @@ test("a truncated idle snapshot does not reuse prefetched history from before th
 	histories[1]?.resolve(history("current"));
 	await opened;
 	expect(texts()).toEqual(["current"]);
-});
-
-test("a ready chat follows its later events and ignores other chats", async () => {
-	const { store, snapshots, texts } = fakeClient();
-	const opened = store.open(target, true);
-	await settle();
-	snapshots[0]?.resolve(snapshot(10, turn("one")));
-	await opened;
-
-	store.receive([delta(10, " again"), delta(11, " two")]);
-	store.receive([
-		delta(12, " other", { sessionKey: "k2" }),
-		{ type: "configuration_changed", sequence: 13 },
-		delta(14, " three"),
-	]);
-
-	expect(texts()).toEqual(["saved", "asked", "one two three"]);
-	const before = store.state();
-	store.receive([delta(15, " other", { sessionKey: "k2" })]);
-	expect(store.state()).toBe(before);
-});
-
-test("after lost events the chat is read again and keeps what it showed meanwhile", async () => {
-	const { store, snapshots, texts } = fakeClient();
-	const opened = store.open(target, true);
-	await settle();
-	snapshots[0]?.resolve(snapshot(10, turn("one")));
-	await opened;
-
-	const refreshed = store.refresh();
-	expect(store.state().status).toBe("loading");
-	expect(texts()).toEqual(["saved", "asked", "one"]);
-	await settle();
-	// Events of the old snapshot's stream are not applied to it any more.
-	store.receive([delta(31, " late")]);
-	expect(texts()).toEqual(["saved", "asked", "one"]);
-	snapshots[1]?.resolve(snapshot(30, turn("one two")));
-	await refreshed;
-
-	expect(snapshots.length).toBe(2);
-	expect(store.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved", "asked", "one two late"]);
-});
-
-test("an event of a newer Pi process takes a fresh snapshot", async () => {
-	const { store, snapshots, texts } = fakeClient();
-	const opened = store.open(target, true);
-	await settle();
-	snapshots[0]?.resolve(snapshot(10, turn("one")));
-	await opened;
-
-	store.receive([delta(11, " two"), delta(12, "new", { generation: 2 })]);
-	// What the old process sent before the restart is still shown.
-	expect(texts()).toEqual(["saved", "asked", "one two"]);
-	expect(store.state().status).toBe("loading");
-	await settle();
-	snapshots[1]?.resolve(snapshot(12, { type: "idle" }, 2));
-	await settle();
-
-	expect(snapshots.length).toBe(2);
-	expect(store.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved"]);
-	// A late event of the old process is neither shown nor a reason to read.
-	store.receive([delta(13, " old", { generation: 1 })]);
-	await settle();
-	expect(snapshots.length).toBe(2);
-	expect(store.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved"]);
-});
-
-test("a newer Pi process seen while the snapshot was awaited takes another", async () => {
-	const { store, snapshots } = fakeClient();
-	const opened = store.open(target, true);
-	await settle();
-	store.receive([delta(11, "new", { generation: 2 })]);
-	snapshots[0]?.resolve(snapshot(10));
-	await opened;
-	await settle();
-
-	expect(snapshots.length).toBe(2);
-	expect(store.state().status).toBe("loading");
-	snapshots[1]?.resolve(snapshot(11, { type: "idle" }, 2));
-	await settle();
-	expect(store.state().status).toBe("ready");
-	expect(snapshots.length).toBe(2);
 });
 
 test("a truncated snapshot on open falls back to saved history and resyncs once when the turn settles", async () => {
@@ -403,13 +522,13 @@ test("a truncated snapshot on open falls back to saved history and resyncs once 
 
 	// The running turn's raw events are not applied on top of fallback history,
 	// and ask for no extra snapshot.
-	store.receive([delta(11, "partial"), delta(12, " reply")]);
+	store.receiveSessionPatches([delta(11, "partial"), delta(12, " reply")]);
 	await settle();
 	expect(snapshots.length).toBe(1);
 	expect(histories.length).toBe(1);
 	expect(texts()).toEqual(["settled"]);
 
-	store.receive([settled(13)]);
+	store.receiveSessionPatches([settled(13)]);
 	await settle();
 	expect(snapshots.length).toBe(2);
 	snapshots[1]?.resolve(snapshot(13));
@@ -526,7 +645,7 @@ test("opening an unsaved running truncated chat shows not_loaded until the turn 
 	expect(store.state().conversation).toBe(null);
 	expect(histories.length).toBe(0);
 
-	store.receive([settled(11)]);
+	store.receiveSessionPatches([settled(11)]);
 	await settle();
 	expect(snapshots.length).toBe(2);
 });
@@ -544,11 +663,11 @@ test("a truncated snapshot keeps the transcript the chat showed before", async (
 	snapshots[1]?.resolve(snapshot(20, { type: "truncated" }));
 	await refreshed;
 
-	expect(store.state().status).toBe("loading");
+	expect(store.state().status).toBe("ready");
 	expect(store.state().source).toBe("snapshot");
 	expect(texts()).toEqual(["saved", "asked", "one"]);
 	// Later events are not put on top of a transcript that may have a hole.
-	store.receive([delta(21, " two")]);
+	store.receiveSessionPatches([delta(21, " two")]);
 	expect(texts()).toEqual(["saved", "asked", "one"]);
 });
 
@@ -560,7 +679,7 @@ test("a chat truncated again after its turn settled shows its settled history", 
 	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
 	await opened;
 	answers.runtime = running;
-	store.receive([settled(11)]);
+	store.receiveSessionPatches([settled(11)]);
 	await settle();
 	snapshots[1]?.resolve(snapshot(11, { type: "truncated" }));
 	await settle();
@@ -575,148 +694,14 @@ test("a chat truncated again after its turn settled shows its settled history", 
 	expect(store.state().source).toBe("history");
 	expect(texts()).toEqual(["settled"]);
 	// Events are not applied on settled history, and these ask for nothing.
-	store.receive([delta(12, "more"), process(13, "running")]);
+	store.receiveSessionPatches([
+		delta(12, "more"),
+		patch(13, { op: "truncate", turnId: 2 }),
+	]);
 	await settle();
 	expect(texts()).toEqual(["settled"]);
 	expect(snapshots.length).toBe(2);
 	expect(histories.length).toBe(2);
-});
-
-test("a chat on settled history goes back to a snapshot when its next turn starts", async () => {
-	const { store, snapshots, histories, answers, texts } = fakeClient();
-	answers.runtime = busy;
-	const opened = store.open(target, true);
-	await settle();
-	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
-	await opened;
-	store.receive([settled(11)]);
-	await settle();
-	snapshots[1]?.resolve(snapshot(11, { type: "truncated" }));
-	await settle();
-	expect(store.state().source).toBe("history");
-
-	// The next turn of a local chat can be rebuilt again.
-	store.receive([asked(20, "asked"), replying(21)]);
-	await settle();
-	expect(snapshots.length).toBe(3);
-	store.receive([delta(22, "one")]);
-	snapshots[2]?.resolve(snapshot(21, turn("")));
-	await settle();
-
-	expect(store.state().status).toBe("ready");
-	expect(store.state().source).toBe("snapshot");
-	expect(texts()).toEqual(["saved", "asked", "one"]);
-	// From here the turn streams, with nothing more asked.
-	store.receive([delta(23, " two"), settled(24)]);
-	await settle();
-	expect(texts()).toEqual(["saved", "asked", "one two"]);
-	expect(snapshots.length).toBe(3);
-	expect(histories.length).toBe(2);
-});
-
-test("a chat that stays truncated costs two snapshots and one history read per turn", async () => {
-	const { store, snapshots, histories, answers, texts } = fakeClient();
-	// A remote chat: its snapshots are truncated even with no turn running.
-	const opened = store.open(target, true);
-	await settle();
-	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
-	await opened;
-	expect(store.state().status).toBe("ready");
-	expect(store.state().source).toBe("history");
-	expect(snapshots.length).toBe(1);
-	expect(histories.length).toBe(1);
-
-	for (const [turnNumber, base] of [
-		[1, 20],
-		[2, 40],
-	] as const) {
-		answers.runtime = busy;
-		answers.history = history("settled", `turn ${turnNumber}`);
-		store.receive([asked(base, "asked"), replying(base + 1)]);
-		await settle();
-		// One snapshot when the turn starts.
-		expect(snapshots.length).toBe(2 * turnNumber);
-		snapshots.at(-1)?.resolve(snapshot(base + 1, { type: "truncated" }));
-		await settle();
-		// The rest of the turn asks for nothing and shows nothing.
-		store.receive([
-			delta(base + 2, "one"),
-			replying(base + 3),
-			asked(base + 4, "steer"),
-		]);
-		await settle();
-		expect(snapshots.length).toBe(2 * turnNumber);
-		expect(histories.length).toBe(turnNumber);
-		expect(texts()?.at(-1)).toBe(turnNumber === 1 ? "settled" : "turn 1");
-
-		// One snapshot and one history read when it has settled.
-		answers.runtime = running;
-		store.receive([settled(base + 5)]);
-		await settle();
-		expect(snapshots.length).toBe(2 * turnNumber + 1);
-		snapshots.at(-1)?.resolve(snapshot(base + 5, { type: "truncated" }));
-		await settle();
-		expect(histories.length).toBe(turnNumber + 1);
-		expect(store.state().status).toBe("ready");
-		expect(store.state().source).toBe("history");
-		expect(texts()).toEqual(["settled", `turn ${turnNumber}`]);
-	}
-});
-
-test("a turn the runtime state does not report yet is still asked for only once", async () => {
-	const { store, snapshots, histories } = fakeClient();
-	const opened = store.open(target, true);
-	await settle();
-	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
-	await opened;
-
-	// The turn has started, but the runtime state still says none is running,
-	// so the truncated snapshot is answered with settled history at once.
-	store.receive([asked(20, "asked")]);
-	await settle();
-	snapshots[1]?.resolve(snapshot(20, { type: "truncated" }));
-	await settle();
-	expect(histories.length).toBe(2);
-	store.receive([replying(21), delta(22, "one"), replying(23)]);
-	await settle();
-	expect(snapshots.length).toBe(2);
-	expect(histories.length).toBe(2);
-
-	store.receive([settled(24)]);
-	await settle();
-	expect(snapshots.length).toBe(3);
-});
-
-test("a turn that settled while its truncated snapshot was on the way is read again at once", async () => {
-	const { store, snapshots, answers, texts } = fakeClient();
-	answers.runtime = busy;
-	const opened = store.open(target, true);
-	await settle();
-	store.receive([settled(11)]);
-	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
-	await opened;
-	await settle();
-
-	expect(snapshots.length).toBe(2);
-	snapshots[1]?.resolve(snapshot(11));
-	await settle();
-	expect(store.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved"]);
-});
-
-test("a settle from before a truncated snapshot's cut does not count for it", async () => {
-	const { store, snapshots, answers } = fakeClient();
-	answers.runtime = busy;
-	const opened = store.open(target, true);
-	await settle();
-	store.receive([settled(9)]);
-	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
-	await opened;
-	await settle();
-
-	expect(snapshots.length).toBe(1);
-	expect(store.state().status).toBe("ready");
-	expect(store.state().source).toBe("history");
 });
 
 for (const [name, event] of [
@@ -736,7 +721,9 @@ for (const [name, event] of [
 		snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
 		await opened;
 
-		store.receive([{ ...chat, ...event, sequence: 11 } as PiloClientEvent]);
+		store.receiveSessionPatches([
+			settled(11, { ...chat, ...event } as PiloRuntimeEvent),
+		]);
 		await settle();
 		expect(snapshots.length).toBe(2);
 	});
@@ -750,15 +737,7 @@ test("a reattached Pi with a turn running does not end the wait", async () => {
 	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
 	await opened;
 
-	store.receive([
-		{
-			...chat,
-			type: "pi_reattached",
-			active: true,
-			compacting: false,
-			sequence: 11,
-		} as PiloClientEvent,
-	]);
+	store.receiveSessionPatches([patch(11, { op: "truncate", turnId: 2 })]);
 	await settle();
 	expect(snapshots.length).toBe(1);
 });
@@ -820,7 +799,7 @@ test("an unsaved chat that stays truncated after its turn is left not loaded", a
 	await settle();
 	snapshots[0]?.resolve(snapshot(10, { type: "truncated" }));
 	await opened;
-	store.receive([settled(11)]);
+	store.receiveSessionPatches([settled(11)]);
 	await settle();
 	snapshots[1]?.resolve(snapshot(11, { type: "truncated" }));
 	await settle();
@@ -833,13 +812,13 @@ test("an unsaved chat that stays truncated after its turn is left not loaded", a
 		source: null,
 	});
 	expect(histories.length).toBe(0);
-	// It is asked again when its next turn starts, not before.
-	store.receive([delta(12, "more")]);
+	// A later truncated turn waits for its own settlement.
+	store.receiveSessionPatches([delta(12, "more")]);
 	await settle();
 	expect(snapshots.length).toBe(2);
-	store.receive([asked(13, "next")]);
+	store.receiveSessionPatches([patch(13, { op: "truncate", turnId: 2 })]);
 	await settle();
-	expect(snapshots.length).toBe(3);
+	expect(snapshots.length).toBe(2);
 });
 
 test("settled history that cannot be read fails the chat and says why", async () => {
@@ -895,7 +874,7 @@ test("a failed read says why and keeps the transcript; a refresh reads again", a
 	expect(store.state().status).toBe("failed");
 	expect(store.state().message).toBe("chat session is not running");
 	expect(texts()).toEqual(["saved"]);
-	store.receive([delta(21, "ignored")]);
+	store.receiveSessionPatches([delta(21, "ignored")]);
 	expect(texts()).toEqual(["saved"]);
 
 	const again = store.refresh();
@@ -930,7 +909,7 @@ test("a snapshot that answers after a newer read or a close is not shown", async
 		historyPrefix: [],
 		source: null,
 	});
-	store.receive([delta(31, "ignored")]);
+	store.receiveSessionPatches([delta(31, "ignored")]);
 	expect(store.state().conversation).toBe(null);
 });
 
@@ -944,7 +923,7 @@ test("opening another chat drops the first one's transcript and events", async (
 	const other = store.open({ ...target, sessionKey: "k2" }, true);
 	expect(store.state().conversation).toBe(null);
 	await settle();
-	store.receive([delta(11, " first chat")]);
+	store.receiveSessionPatches([delta(11, " first chat")]);
 	snapshots[1]?.resolve({ ...snapshot(10), sessionKey: "k2" });
 	await other;
 
@@ -959,7 +938,7 @@ test("opening another chat without the event stream drops the first one's read",
 	expect(snapshots.length).toBe(1);
 
 	await store.open({ ...target, sessionKey: "k2" }, false);
-	store.receive([delta(11, "second chat", { sessionKey: "k2" })]);
+	store.receiveSessionPatches([delta(11, "second chat", { sessionKey: "k2" })]);
 	snapshots[0]?.resolve(snapshot(10, turn("first chat")));
 	await opened;
 
@@ -970,138 +949,6 @@ test("opening another chat without the event stream drops the first one's read",
 		historyPrefix: [],
 		source: null,
 	});
-});
-
-test("a chat showing settled history moves to a snapshot when its Pi starts running", async () => {
-	const { store, snapshots, histories, answers, texts } = fakeClient();
-	answers.runtime = null;
-	await store.open(target, true);
-	expect(store.state().source).toBe("history");
-	expect(texts()).toEqual(["settled"]);
-	expect(answers.reads).toBe(1);
-
-	// Pi is being started for the chat, as the first prompt does.
-	answers.runtime = runtime("starting");
-	store.receive([process(11, "starting")]);
-	await settle();
-	expect(answers.reads).toBe(1);
-	answers.runtime = running;
-	store.receive([process(12, "running")]);
-	await settle();
-	expect(answers.reads).toBe(2);
-	expect(snapshots.length).toBe(1);
-	// The settled history stays up while the snapshot is on its way.
-	expect(texts()).toEqual(["settled"]);
-	// The turn's first events arrive meanwhile.
-	store.receive([asked(13, "asked"), replying(14)]);
-	snapshots[0]?.resolve(snapshot(12));
-	await settle();
-	store.receive([delta(15, "one")]);
-
-	expect(store.state().status).toBe("ready");
-	expect(store.state().source).toBe("snapshot");
-	expect(texts()).toEqual(["saved", "asked", "one"]);
-	expect(answers.reads).toBe(2);
-	expect(snapshots.length).toBe(1);
-	expect(histories.length).toBe(1);
-});
-
-test("a chat on settled history is read on the first event of a Pi process it had not seen", async () => {
-	const { store, snapshots, answers, texts } = fakeClient();
-	answers.runtime = null;
-	await store.open(target, true);
-
-	// The process came up without its running state being seen here.
-	answers.runtime = running;
-	store.receive([delta(11, "one"), delta(12, " two")]);
-	await settle();
-	expect(answers.reads).toBe(2);
-	// The snapshot is taken after those events, so it holds them.
-	snapshots[0]?.resolve(snapshot(12, turn("one two")));
-	await settle();
-	store.receive([delta(13, " three")]);
-
-	expect(store.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved", "asked", "one two three"]);
-	expect(answers.reads).toBe(2);
-	expect(snapshots.length).toBe(1);
-});
-
-test("events of a Pi process that is not running do not read the chat again", async () => {
-	const { store, snapshots, histories, answers } = fakeClient();
-	answers.runtime = stopped;
-	await store.open(target, true);
-	expect(answers.reads).toBe(1);
-
-	store.receive([
-		delta(11, "late"),
-		asked(12, "late"),
-		process(13, "stopped"),
-		settled(14),
-	]);
-	await settle();
-	expect(answers.reads).toBe(1);
-	expect(snapshots.length).toBe(0);
-	expect(histories.length).toBe(1);
-	expect(store.state().source).toBe("history");
-});
-
-test("a Pi that is still starting when the chat is read is read again once it runs", async () => {
-	const { store, snapshots, answers, texts } = fakeClient();
-	answers.runtime = runtime("starting");
-	const opened = store.open(target, true);
-	// The running state arrives before the read of the starting one is done.
-	store.receive([process(11, "running")]);
-	answers.runtime = running;
-	await opened;
-	await settle();
-
-	expect(answers.reads).toBe(2);
-	snapshots[0]?.resolve(snapshot(11));
-	await settle();
-	expect(store.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved"]);
-});
-
-test("the first event of an unseen Pi process during a read that finds none reads again", async () => {
-	const { store, snapshots, answers, texts } = fakeClient();
-	answers.runtime = null;
-	const opened = store.open(target, true);
-	store.receive([delta(11, "one")]);
-	answers.runtime = running;
-	await opened;
-	await settle();
-
-	expect(answers.reads).toBe(2);
-	snapshots[0]?.resolve(snapshot(11, turn("one")));
-	await settle();
-	expect(store.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved", "asked", "one"]);
-	// Had the process gone again, its events would not read a third time.
-	expect(snapshots.length).toBe(1);
-});
-
-test("a failed chat is read again when a newer Pi process runs, not by the old one's events", async () => {
-	const { store, snapshots, answers, texts } = fakeClient();
-	const opened = store.open(target, true);
-	await settle();
-	snapshots[0]?.reject(new Error("chat session is closing"));
-	await opened;
-	expect(store.state().status).toBe("failed");
-
-	store.receive([delta(11, "old"), settled(12)]);
-	await settle();
-	expect(answers.reads).toBe(1);
-
-	answers.runtime = runtime("running", 2);
-	store.receive([process(13, "running", 2)]);
-	await settle();
-	expect(answers.reads).toBe(2);
-	snapshots[1]?.resolve(snapshot(13, { type: "idle" }, 2));
-	await settle();
-	expect(store.state().status).toBe("ready");
-	expect(store.state().message).toBe(undefined);
-	expect(texts()).toEqual(["saved"]);
 });
 
 test("a chat opened without the event stream waits for a refresh", async () => {
@@ -1129,7 +976,7 @@ test("a refresh with no chat open asks for nothing", async () => {
 function fakeApp() {
 	const listeners = new Set<PiloClientEventOptions>();
 	const bootstraps: Reply<DesktopHostBootstrap>[] = [];
-	const { store: chatStore, snapshots, texts } = fakeClient();
+	const { store: chatStore, snapshots, texts, answers } = fakeClient();
 	const client: AppStoreClient = {
 		createDraft: () => Promise.reject(new Error("unused")),
 		closed: false,
@@ -1162,18 +1009,19 @@ function fakeApp() {
 			latestSequence,
 			preferences: { revision: 1 },
 		}) as unknown as DesktopHostBootstrap;
-	const send = (...events: PiloClientEvent[]) => {
+	const send = (...sessionPatches: SessionPatch[]) => {
 		for (const listener of [...listeners]) {
-			listener.onMessage({ type: "events", events });
+			listener.onMessage({ type: "events", events: [], sessionPatches });
 		}
 	};
-	const gap = () => {
+	const resync = () => {
 		for (const listener of [...listeners]) {
-			listener.onMessage({ type: "resyncRequired", latestSequence: 20 });
+			listener.onMessage({
+				type: "events",
+				events: [],
+				sessionResync: true,
+			});
 		}
-	};
-	const drop = () => {
-		for (const listener of [...listeners]) listener.onStatus?.(false);
 	};
 	return {
 		app: new AppStore(client, chatStore),
@@ -1183,12 +1031,12 @@ function fakeApp() {
 		bootstrap,
 		texts,
 		send,
-		gap,
-		drop,
+		resync,
+		answers,
 	};
 }
 
-test("the app store passes a chat's events on while its own bootstrap is in flight", async () => {
+test("the app store passes a chat's patches on while its own bootstrap is in flight", async () => {
 	const { app, chatStore, snapshots, bootstraps, bootstrap, texts, send } =
 		fakeApp();
 	const started = app.start();
@@ -1210,51 +1058,35 @@ test("the app store passes a chat's events on while its own bootstrap is in flig
 	expect(texts()).toEqual(["saved", "asked", "one two three"]);
 });
 
-test("a gap in the event stream reads the open chat again", async () => {
-	const { app, chatStore, snapshots, bootstraps, bootstrap, texts, send, gap } =
-		fakeApp();
+test("a desktop sessionResync recovers the transcript from its current patch version", async () => {
+	const {
+		app,
+		chatStore,
+		snapshots,
+		bootstraps,
+		bootstrap,
+		texts,
+		resync,
+		answers,
+	} = fakeApp();
 	const started = app.start();
 	await settle();
-	bootstraps[0]?.resolve(bootstrap(5));
+	bootstraps[0]?.resolve(bootstrap(100));
 	await started;
 	const opened = chatStore.open(target, app.connected);
 	await settle();
-	snapshots[0]?.resolve(snapshot(10, turn("one")));
+	snapshots[0]?.resolve(snapshot(10, turn("before")));
 	await opened;
-
-	gap();
+	const versions: number[] = [];
+	answers.sync = async (_key, since) => {
+		versions.push(since);
+		return { type: "session.patch", patches: [delta(11, " after")] };
+	};
+	resync();
 	await settle();
-	expect(snapshots.length).toBe(2);
-	send(delta(31, " three"));
-	snapshots[1]?.resolve(snapshot(30, turn("one two")));
-	bootstraps[1]?.resolve(bootstrap(30));
-	await settle();
-
-	expect(texts()).toEqual(["saved", "asked", "one two three"]);
-});
-
-test("a reconnected event stream reads the open chat again", async () => {
-	const { app, chatStore, snapshots, bootstraps, bootstrap, texts, drop } =
-		fakeApp();
-	const started = app.start();
-	await settle();
-	bootstraps[0]?.resolve(bootstrap(5));
-	await started;
-	const opened = chatStore.open(target, app.connected);
-	await settle();
-	snapshots[0]?.resolve(snapshot(10, turn("one")));
-	await opened;
-
-	drop();
-	await settle();
-	expect(app.connected).toBe(true);
-	expect(snapshots.length).toBe(2);
-	snapshots[1]?.resolve(snapshot(40, turn("one two")));
-	bootstraps[1]?.resolve(bootstrap(40));
-	await settle();
-
-	expect(chatStore.state().status).toBe("ready");
-	expect(texts()).toEqual(["saved", "asked", "one two"]);
+	expect(versions).toEqual([10]);
+	expect(texts()).toEqual(["saved", "asked", "before after"]);
+	bootstraps[1]?.resolve(bootstrap(101));
 });
 
 test("a chat opened before the app connected is read when it connects", async () => {
@@ -1378,8 +1210,8 @@ test("a streaming turn changes the conversation and leaves the placeholders as t
 	const before = store.state().conversation;
 	expect(prefix.length).toBe(420);
 
-	store.receive([delta(11, " two")]);
-	store.receive([delta(12, " three")]);
+	store.receiveSessionPatches([delta(11, " two")]);
+	store.receiveSessionPatches([delta(12, " three")]);
 
 	expect(store.state().conversation).not.toBe(before);
 	expect(store.state().historyPrefix).toBe(prefix);
@@ -1389,7 +1221,7 @@ test("a streaming turn changes the conversation and leaves the placeholders as t
 	expect(messages[419]).toBe(prefix[419]);
 	// Joined once for what the chat holds now, and again only after a change.
 	expect(store.messages()).toBe(messages);
-	store.receive([delta(13, " four")]);
+	store.receiveSessionPatches([delta(13, " four")]);
 	expect(store.messages()).not.toBe(messages);
 	expect(store.messages().at(-1)?.text).toBe("one two three four");
 });
@@ -1722,7 +1554,7 @@ test("a range that could not be loaded during a turn is loaded when the turn is 
 	expect(store.messages()[300]?.historyPlaceholder).toBe(true);
 
 	// The turn settles, and a snapshot is then of the file as it is.
-	store.receive([settled(21)]);
+	store.receiveSessionPatches([settled(21)]);
 	await settle();
 	expect(snapshots.length).toBe(3);
 	snapshots[2]?.resolve({ ...snapshot(30), history: windowed(602, 522) });
@@ -1841,7 +1673,7 @@ test("a running chat loads its older messages from the session file and goes on 
 	expect(prefix[300]?.text).toBe("question 300");
 	expect(snapshots.length).toBe(1);
 
-	store.receive([delta(11, " two")]);
+	store.receiveSessionPatches([delta(11, " two")]);
 	expect(store.state().historyPrefix).toBe(prefix);
 	expect(store.messages().length).toBe(602);
 	expect(store.messages()[300]).toBe(prefix[300]);
@@ -2068,6 +1900,7 @@ test("opening an idle saved session overlaps chatState and loadHistory", async (
 	const calls: string[] = [];
 	const store = new ChatTranscriptStore(
 		{
+			syncSession: async () => ({ type: "session.patch", patches: [] }),
 			chatState() {
 				calls.push("chatState");
 				return new Promise((resolve) => {
@@ -2093,32 +1926,6 @@ test("opening an idle saved session overlaps chatState and loadHistory", async (
 	expect(store.messages().map((message) => message.text)).toEqual(["parallel"]);
 });
 
-test("hasLiveTurn tracks local submissions and live streamed turns without false positives on idle history", async () => {
-	const { store, answers, snapshots } = fakeClient();
-	answers.runtime = null;
-	await store.open(target, true);
-	// Even when settled history ends with a user message, it is not a live turn.
-	expect(store.hasLiveTurn(target.sessionKey)).toBe(false);
-
-	// Submitting locally immediately marks the turn live.
-	const localId = store.submitLocal(target.sessionKey, "hello", []);
-	expect(localId).not.toBeNull();
-	expect(store.hasLiveTurn(target.sessionKey)).toBe(true);
-
-	// Pi starts and echoes the user message while the snapshot is being read.
-	answers.runtime = running;
-	store.receive([process(11, "running"), asked(12, "hello")]);
-	expect(store.hasLiveTurn(target.sessionKey)).toBe(true);
-	await settle();
-	snapshots[0]?.resolve(snapshot(12, turn("working")));
-	await settle();
-	expect(store.hasLiveTurn(target.sessionKey)).toBe(true);
-
-	// Settling the turn clears the live flag synchronously.
-	store.receive([settled(13)]);
-	expect(store.hasLiveTurn(target.sessionKey)).toBe(false);
-});
-
 test("segmented accessors expose historyPrefix, liveMessages, and messageCount without copying prefix", async () => {
 	const { store, answers, snapshots } = fakeClient();
 	answers.pages = 600;
@@ -2135,7 +1942,7 @@ test("segmented accessors expose historyPrefix, liveMessages, and messageCount w
 	expect(store.liveMessages().length).toBe(82);
 	expect(store.messageCount()).toBe(602);
 
-	store.receive([delta(11, " world")]);
+	store.receiveSessionPatches([delta(11, " world")]);
 	expect(store.historyPrefix()).toBe(initialPrefix);
 	expect(store.messageCount()).toBe(602);
 	expect(store.liveMessages().at(-1)?.text).toBe("hello world");

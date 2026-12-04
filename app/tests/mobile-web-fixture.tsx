@@ -353,6 +353,7 @@ async function run() {
 		onSnapshot: (sessionKey) =>
 			compactingScenario && sessionKey === s1Key
 				? {
+						version: 0,
 						eventSequence: 0,
 						sessionKey,
 						generation: 1,

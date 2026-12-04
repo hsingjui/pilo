@@ -11,8 +11,7 @@ import { initializeI18n, setAppLocale } from "../shell/i18n";
 import type { ChatTranscriptSnapshot } from "@shared/api/host-methods";
 import {
 	applyChatEvents,
-	conversationFromSnapshot,
-	followsSnapshot,
+	conversationFromHistory,
 } from "../state/chat-transcript";
 // One real Pi turn (relay/deepseek-flash: a bash tool call, then text),
 // recorded through `NshPiloClient` on the native module. `cut` is the
@@ -71,23 +70,20 @@ function shown(conversation: ConversationState | null) {
 }
 
 const chat = { sessionKey: "k1", projectId: "p1", generation: 1 };
-const snapshot = (
-	live: ChatTranscriptSnapshot["live"],
-	eventSequence = 10,
-): ChatTranscriptSnapshot => ({
-	eventSequence,
-	sessionKey: chat.sessionKey,
-	generation: chat.generation,
-	history: {
-		history: {
-			events: [{ type: "user_message_start", text: "saved question" }],
-		} as ChatTranscriptSnapshot["history"]["history"],
-		fingerprint: null,
-	},
-	live,
-});
-const texts = (conversation: ConversationState | null) =>
-	conversation?.messages.map((message) => message.text);
+function replayCut(
+	snapshot: ChatTranscriptSnapshot,
+	ctx: ConversationReducerContext,
+) {
+	const base = conversationFromHistory(snapshot.history.history, ctx);
+	return snapshot.live.type === "active"
+		? applyChatEvents(base, snapshot.live.events, ctx, snapshot.liveUserImages)
+		: base;
+}
+
+const recordedTail = streamed.filter(
+	(event) =>
+		event.sessionKey === cut.sessionKey && event.sequence > cut.eventSequence,
+);
 
 test("a recorded Pi turn replayed from its mid-turn snapshot equals its settled history", () => {
 	// The recording has what the rule must handle: a snapshot of a running
@@ -101,7 +97,8 @@ test("a recorded Pi turn replayed from its mid-turn snapshot equals its settled 
 		true,
 	);
 
-	const replayed = conversationFromSnapshot(cut, streamed, context());
+	const ctx = context();
+	const replayed = applyChatEvents(replayCut(cut, ctx), recordedTail, ctx);
 	const expected = replayConversationEvents(
 		settled.history.history.events,
 		context(),
@@ -124,7 +121,7 @@ test("a recorded Pi turn replayed from its mid-turn snapshot equals its settled 
 });
 
 test("the recorded mid-turn snapshot alone shows the turn still running", () => {
-	const conversation = conversationFromSnapshot(cut, [], context());
+	const conversation = replayCut(cut, context());
 	const reply = shown(conversation)?.at(-1);
 
 	expect(conversation?.active === null).toBe(false);
@@ -136,77 +133,16 @@ test("the recorded mid-turn snapshot alone shows the turn still running", () => 
 });
 
 test("recorded events apply the same in one batch or as they arrived", () => {
-	const later = streamed.filter((event) => followsSnapshot(cut, event));
-	let conversation = conversationFromSnapshot(cut, [], context());
+	const later = recordedTail;
+	let conversation = replayCut(cut, context());
 	for (const event of later) {
 		conversation =
 			conversation && applyChatEvents(conversation, [event], context());
 	}
 
 	expect(shown(conversation)).toEqual(
-		shown(conversationFromSnapshot(cut, streamed, context())),
+		shown(applyChatEvents(replayCut(cut, context()), recordedTail, context())),
 	);
-});
-
-test("an idle snapshot is its saved history", () => {
-	expect(
-		texts(conversationFromSnapshot(snapshot({ type: "idle" }), [], context())),
-	).toEqual(["saved question"]);
-});
-
-test("a truncated snapshot gives no conversation", () => {
-	const later: PiloClientEvent = {
-		...chat,
-		type: "user_message_start",
-		text: "new question",
-		sequence: 11,
-	};
-	expect(
-		conversationFromSnapshot(
-			snapshot({ type: "truncated" }),
-			[later],
-			context(),
-		),
-	).toBe(null);
-});
-
-test("only later events of the same chat and Pi process follow a snapshot", () => {
-	const delta = (
-		sequence: number,
-		text: string,
-		from: Partial<typeof chat> = {},
-	): PiloClientEvent => ({
-		...chat,
-		...from,
-		type: "assistant_text_delta",
-		delta: text,
-		sequence,
-	});
-	const live: PiloRuntimeEvent[] = [
-		{ ...chat, type: "user_message_start", text: "new question" },
-		{ ...chat, type: "assistant_message_start" },
-		{ ...chat, type: "assistant_text_delta", delta: "one" },
-	];
-	const conversation = conversationFromSnapshot(
-		snapshot({ type: "active", events: live }),
-		[
-			// Already in the snapshot.
-			delta(9, " stale"),
-			delta(10, " at the cut"),
-			delta(11, " two"),
-			delta(12, " other chat", { sessionKey: "k2" }),
-			delta(13, " old process", { generation: 0 }),
-			{ type: "configuration_changed", sequence: 14 },
-			delta(15, " three"),
-		],
-		context(),
-	);
-
-	expect(texts(conversation)).toEqual([
-		"saved question",
-		"new question",
-		"one two three",
-	]);
 });
 
 test("events without transcript content leave the conversation as it is", () => {

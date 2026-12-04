@@ -54,6 +54,7 @@ async function run() {
 	let snapshots = 0;
 	const chat = new ChatTranscriptStore(
 		{
+			syncSession: (...args) => client.syncSession(...args),
 			chatState: (key) => client.chatState(key),
 			chatTranscriptSnapshot(key, window) {
 				snapshots += 1;

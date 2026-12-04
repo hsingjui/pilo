@@ -13,16 +13,11 @@ import {
 	type ChatHistoryWindowStore,
 } from "@shared/chat/chat-history-window-store";
 import type {
-	PiloClientBootstrap,
-	PiloClientEvent,
-} from "@shared/api/pilo-client";
-import type {
 	SessionHistory,
 	SessionHistoryFingerprint,
 	SessionHistoryResult,
 } from "@shared/api/sessions-types";
 import type { AssistantPendingStatus } from "@shared/chat/chat-activity-state";
-import { PILO_MARKERS } from "@shared/pilo-markers";
 import {
 	chatRuntimeBusy,
 	runtimeSessionPathKey,
@@ -42,16 +37,16 @@ import type {
 } from "@shared/chat/conversation-types";
 import type { HostClient } from "@shared/api/host-client";
 import type {
-	ChatTranscriptSnapshot,
 	ChatTranscriptWindow,
+	SessionPatch,
+	TranscriptOperation,
+	TranscriptTurn,
 } from "@shared/api/host-methods";
 import { isTemporarySessionKey } from "./app-state";
 import {
 	applyChatEvents,
 	conversationFromHistory,
-	conversationFromSnapshot,
-	followsSnapshot,
-	type LocalPromptEcho,
+	applyTurnTiming,
 } from "./chat-transcript";
 import type { SessionHistoryMetadata } from "./chat-run-config";
 import {
@@ -63,16 +58,13 @@ import {
 	interruptTurn,
 	isMissingHistoryFile,
 	noMessages,
-	piExited,
-	settles,
-	startsTurn,
 	withoutLocalTurn,
 	TRANSCRIPT_CACHE_CAPACITY,
 } from "./chat-transcript-support";
 
 export type ChatTranscriptClient = Pick<
 	HostClient,
-	"chatState" | "chatTranscriptSnapshot" | "loadHistory"
+	"chatState" | "chatTranscriptSnapshot" | "loadHistory" | "syncSession"
 >;
 
 /** The chat to show: its session key, and where its saved session is. */
@@ -172,29 +164,17 @@ export class ChatTranscriptStore {
 	// A temporary chat has no file to replay. Keep its reader and event cursor
 	// alive until the shell commits cleanup, even while another chat is visible.
 	private readonly temporary = new Map<string, ChatTranscriptStore>();
+	private readonly temporaryKeys = signal<string[]>([]);
+	private readonly watchedKey = signal<string | undefined>(undefined);
 	private readonly visibleTemporary = signal<ChatTranscriptStore | null>(null);
-	// Keep the original conversation for late events up to the idle proof.
-	private readonly idleThrough = signal<number | null>(null);
-	// This lifecycle notice follows its own cut, even when chat replay is unavailable.
 	private readonly abortUnconfirmed = signal(false);
 	// Temporary readers are created inside the navigation effect. Read their
 	// signals from the owning store's memo, not a memo disposed on navigation.
 	private displayed(): ChatTranscriptState {
 		const state = this.current();
-		if (this.idleThrough() === null) {
-			return this.abortUnconfirmed()
-				? { ...state, abortUnconfirmed: true }
-				: state;
-		}
-		if (!state.conversation?.active) return state;
-		return {
-			...state,
-			conversation: reduceConversationActions(
-				state.conversation,
-				[interruptTurn],
-				this.context,
-			),
-		};
+		return this.abortUnconfirmed()
+			? { ...state, abortUnconfirmed: true }
+			: state;
 	}
 	private readonly liveTurnSignal = signal(false);
 	readonly state: Accessor<ChatTranscriptState> = computed(() => {
@@ -280,33 +260,18 @@ export class ChatTranscriptStore {
 	private rereadFor: SessionHistoryFingerprint | null | undefined;
 	/** Counts reads, so one superseded by a newer read is dropped. */
 	private reads = 0;
-	/** Whether the file changed during the current history request. */
 	private historyRead: { changed: boolean } | undefined;
-	/** The chat's events since the read in flight was requested. */
-	private buffer: PiloClientEvent[] | undefined;
-	/** The saved snapshot's cut, or the last event consumed by a temporary chat. */
-	private cut:
-		| Pick<
-				ChatTranscriptSnapshot,
-				"sessionKey" | "generation" | "eventSequence"
-		  >
+	private cursor = {
+		version: 0,
+		needed: false,
+		reading: false,
+		syncing: false,
+	};
+	private liveTail:
+		| { turnId: number; base: ConversationState; userCount: number }
 		| undefined;
-	private abortStatusCut:
-		| Pick<ChatTranscriptSnapshot, "generation" | "eventSequence">
-		| undefined;
-	/** Whether a truncated snapshot's turn is being waited out. */
 	private waiting = false;
-	/** The newest Pi process of the chat that a read or an event has shown. */
-	private seen: number | undefined;
-	/** Whether the last read found Pi running for the chat. */
 	private running = false;
-	/** Whether a snapshot was already tried for the turn now running. */
-	private tried = false;
-	/**
-	 * Whether the chat is a new one that nothing was read for: its first Pi
-	 * starts after the chat was opened, so each of its events arrives here.
-	 */
-	private fresh = false;
 	/** The unacknowledged submission for each session, regardless of navigation. */
 	private readonly localTurns = new Map<string, LocalTurn>();
 
@@ -321,14 +286,7 @@ export class ChatTranscriptStore {
 		if (turn) this.rememberLocal(turn);
 		else this.localTurns.delete(key);
 	}
-	/** Retain local images and the submit clock if a snapshot rebuilds this turn. */
-	private localPromptEcho:
-		| (LocalPromptEcho & { generation: number })
-		| undefined;
-	/**
-	 * Whether an external Pi runs a turn in the open chat's session: its
-	 * saved history then ends in that turn, which shows as running.
-	 */
+	/** Whether an external Pi is writing the open session's saved history. */
 	private external = false;
 
 	constructor(
@@ -351,8 +309,7 @@ export class ChatTranscriptStore {
 			if (!transcript) {
 				transcript = new ChatTranscriptStore(this.client, this.context);
 				this.temporary.set(target.sessionKey, transcript);
-				// noSession has no replayable history or live snapshot. Read the
-				// event stream from the first event we receive instead.
+				this.temporaryKeys.set([...this.temporary.keys()]);
 				opening = transcript.openTarget(target, connected, {
 					freshDraft: true,
 				});
@@ -373,7 +330,7 @@ export class ChatTranscriptStore {
 		const freshDraft = options?.freshDraft;
 		this.reset();
 		this.target = target;
-		this.fresh = !!freshDraft;
+		this.watchedKey.set(target.sessionKey);
 		this.external = options?.external ?? false;
 		if (
 			!freshDraft &&
@@ -411,6 +368,8 @@ export class ChatTranscriptStore {
 					historyPrefix: cached.historyPrefix,
 					source: "history",
 				});
+				this.cursor.version = cached.version;
+				if (connected) void this.resync();
 				return Promise.resolve();
 			}
 		}
@@ -446,12 +405,14 @@ export class ChatTranscriptStore {
 		const transcript = this.temporary.get(sessionKey);
 		if (!transcript) return;
 		this.temporary.delete(sessionKey);
+		this.temporaryKeys.set([...this.temporary.keys()]);
 		if (this.visibleTemporary() === transcript) this.visibleTemporary.set(null);
 		transcript.closeTarget();
 	}
 
 	private closeTarget() {
 		this.reset();
+		this.watchedKey.set(undefined);
 		this.current.set(closed);
 	}
 
@@ -519,9 +480,7 @@ export class ChatTranscriptStore {
 		return (
 			(this.target?.sessionKey !== sessionKey &&
 				this.localTurns.has(sessionKey)) ||
-			(this.current().sessionKey === sessionKey &&
-				this.idleThrough() === null &&
-				this.liveTurnSignal())
+			(this.current().sessionKey === sessionKey && this.liveTurnSignal())
 		);
 	}
 
@@ -547,7 +506,6 @@ export class ChatTranscriptStore {
 			(!open && isTemporarySessionKey(sessionKey))
 		)
 			return null;
-		if (open && this.idleThrough() !== null) this.finishTemporaryRecovery();
 		const timestampMs = this.context.now();
 		const clientMessageId = this.context.createMessageId("user");
 		const { conversation, historyPrefix } = this.current();
@@ -607,7 +565,7 @@ export class ChatTranscriptStore {
 			// Acceptance can arrive during (or after) the read for Pi's exit.
 			if (
 				status === undefined &&
-				(!this.running || this.buffer) &&
+				(!this.running || this.cursor.reading) &&
 				!isTemporarySessionKey(local.target.sessionKey)
 			)
 				void this.read();
@@ -646,7 +604,9 @@ export class ChatTranscriptStore {
 			conversation,
 		});
 		this.liveTurnSignal.set(
-			Boolean(conversation.active && (this.cut !== undefined || this.waiting)),
+			Boolean(
+				conversation.active && (this.liveTail !== undefined || this.waiting),
+			),
 		);
 	}
 
@@ -749,17 +709,11 @@ export class ChatTranscriptStore {
 		this.rereadFor = undefined;
 		this.joined = undefined;
 		this.target = undefined;
-		this.buffer = undefined;
-		this.cut = undefined;
-		this.abortStatusCut = undefined;
+		this.cursor = { version: 0, needed: false, reading: false, syncing: false };
+		this.liveTail = undefined;
 		this.abortUnconfirmed.set(false);
-		this.idleThrough.set(null);
 		this.waiting = false;
-		this.seen = undefined;
 		this.running = false;
-		this.tried = false;
-		this.fresh = false;
-		this.localPromptEcho = undefined;
 		this.external = false;
 		this.failedPageStarts.set(new Set());
 		this.liveTurnSignal.set(false);
@@ -767,334 +721,269 @@ export class ChatTranscriptStore {
 	}
 
 	/** Reads the visible saved chat or draft again, for a manual retry. */
-	refresh() {
-		return this.target ? this.read() : Promise.resolve();
+	refresh(): Promise<void> {
+		return this.target
+			? this.read()
+			: (this.visibleTemporary()?.refresh() ?? Promise.resolve());
 	}
 
-	/** Reloads replayable history; temporary chats keep their event cursor. */
 	resync() {
-		return this.refresh();
-	}
-
-	/** Drops accepted background echoes proven idle by a bootstrap after an event gap. */
-	reconcileBackgroundLocalTurns(
-		chatSessions: PiloClientBootstrap["chatSessions"],
-		requestedAt: number,
-	) {
-		for (const [key, local] of this.localTurns) {
-			if (key === this.target?.sessionKey) continue;
-			if (local.acceptedAt === undefined || local.acceptedAt > requestedAt)
-				continue;
-			if (
-				!chatRuntimeBusy(chatSessions.find((chat) => chat.sessionKey === key))
-			)
-				this.localTurns.delete(key);
-		}
-	}
-
-	/** Ends orphaned replies after a confirmed event gap, without replacing messages. */
-	reconcileTemporaryTurns({
-		chatSessions,
-		latestSequence,
-	}: Pick<PiloClientBootstrap, "chatSessions" | "latestSequence">) {
-		for (const [sessionKey, transcript] of this.temporary) {
-			if (
-				!transcript.liveTurnSignal() ||
-				transcript.local ||
-				!transcript.cut ||
-				transcript.cut.eventSequence > latestSequence
-			) {
-				continue;
-			}
-			const runtime = chatSessions.find(
-				(chat) => chat.sessionKey === sessionKey,
-			);
-			if (runtime?.activeTurn === false) {
-				transcript.idleThrough.set(latestSequence);
-			}
-		}
-	}
-
-	private finishTemporaryRecovery() {
-		this.liveTurnSignal.set(false);
-		this.abortUnconfirmed.set(false);
-		if (this.current().conversation?.active) this.applyLocal([interruptTurn]);
-		this.idleThrough.set(null);
-	}
-
-	private acknowledgeLocal(
-		text: string,
-		generation: number,
-		sequence?: number,
-	) {
-		const prompt = this.local?.prompt;
-		if (prompt && prompt.text === text) {
-			this.localPromptEcho = {
-				text,
-				images: prompt.images,
-				clientMessageId: prompt.clientMessageId,
-				workClockStartedAtMs: prompt.workClockStartedAtMs,
-				generation,
-				sequence,
-			};
-		} else if (
-			this.localPromptEcho?.generation !== generation ||
-			this.localPromptEcho.sequence !== sequence
-		) {
-			this.localPromptEcho = undefined;
-		}
-		this.local = undefined;
-	}
-
-	/** Takes a batch of runtime events, in order, of any chat or of none. */
-	receive(events: readonly PiloClientEvent[]) {
-		for (const transcript of this.temporary.values())
-			transcript.receive(events);
-		const sessionKey = this.target?.sessionKey;
-		if (sessionKey === undefined && this.localTurns.size === 0) return;
-		const temporary =
-			sessionKey !== undefined &&
-			!this.target?.sessionPath &&
-			isTemporarySessionKey(sessionKey);
-		const later: PiloClientEvent[] = [];
-		let turnOver = false;
-		let idleThrough = this.idleThrough();
-		for (const event of events) {
-			if (sessionKey === undefined || event.sessionKey !== sessionKey) {
-				if (event.sessionKey !== undefined) {
-					const local = this.localTurns.get(event.sessionKey);
-					if (
-						local &&
-						((event.type === "user_message_start" &&
-							event.text === local.prompt.text) ||
-							(event.type === "assistant_message_end" &&
-								local.acceptedAt !== undefined))
-					)
-						this.localTurns.delete(event.sessionKey);
-				}
-				continue;
-			}
-			const activeProcessEvent =
-				this.cut !== undefined
-					? "generation" in event &&
-						(event.generation > this.cut.generation ||
-							(event.generation === this.cut.generation &&
-								event.sequence > this.cut.eventSequence))
-					: this.fresh ||
-						this.buffer !== undefined ||
-						this.running ||
-						this.showsNewProcess(event);
-			if (temporary && (!activeProcessEvent || !("generation" in event))) {
-				continue;
-			}
-			const started = startsTurn(event);
-			const settled = settles(event);
-			const restarted =
-				temporary &&
-				this.cut !== undefined &&
-				"generation" in event &&
-				event.generation > this.cut.generation;
-			// Bootstrap reads activity after taking its sequence. Let late output
-			// (including the actual end) still land on the recovered reply.
-			if (
-				idleThrough !== null &&
-				event.sequence > idleThrough &&
-				(restarted || event.type === "user_message_start")
-			) {
-				this.flush(later);
-				this.finishTemporaryRecovery();
-				idleThrough = null;
-			}
-			turnOver ||= settled;
-			if (activeProcessEvent) {
-				this.observeAbortStatus(event, settled);
-				if (started) this.liveTurnSignal.set(true);
-				else if (
-					(settled && (temporary || !this.local)) ||
-					(restarted && !this.local)
-				)
-					this.liveTurnSignal.set(false);
-			}
-			// A saved chat may still be starting a new Pi when the old one exits.
-			if (activeProcessEvent && event.type === "user_message_start") {
-				this.acknowledgeLocal(event.text, event.generation, event.sequence);
-			} else if (activeProcessEvent && settled) {
-				if (temporary && this.local) {
-					if (event.type !== "assistant_message_end") {
-						this.flush(later);
-						this.dropLocal(this.local.prompt.clientMessageId);
-					}
-					this.local = undefined;
-				}
-				// A snapshot in flight may be from before this turn finished.
-				if (event.type !== "assistant_message_end")
-					this.localPromptEcho = undefined;
-			}
-			if (temporary && "generation" in event) {
-				// A snapshot cut would also skip reconnect replay that noSession
-				// never writes to disk. Advance only over events we received.
-				this.cut = {
-					sessionKey,
-					generation: event.generation,
-					eventSequence: event.sequence,
-				};
-				if (restarted || (settled && event.type !== "assistant_message_end")) {
-					this.flush(later);
-					if (this.current().conversation?.active) {
-						this.applyLocal([interruptTurn]);
-					}
-				}
-				later.push(event);
-				if (idleThrough !== null && event.sequence >= idleThrough && settled) {
-					this.flush(later);
-					this.finishTemporaryRecovery();
-					idleThrough = null;
-				}
-			} else if (this.buffer) {
-				// Looked at when the read in flight is done.
-				this.buffer.push(event);
-			} else if (this.cut) {
-				if ("generation" in event && event.generation > this.cut.generation) {
-					// Pi was restarted: the snapshot is of the old process.
-					this.flush(later);
-					void this.read();
-				} else if (followsSnapshot(this.cut, event)) {
-					if (event.type === "pi_reattached" || piExited(event)) {
-						// Reattachment may have missed Pi events without a Host stream
-						// gap; a Pi that exited leaves the settled history, without
-						// the turn it may have been running.
-						this.flush(later);
-						void this.read();
-					} else {
-						later.push(event);
-					}
-				}
-				this.see(event);
-			} else if (this.fresh && "generation" in event) {
-				// A new chat's first Pi: all of its events follow the empty
-				// conversation, so they are applied as they come, without a
-				// snapshot read that would replace the turn on screen.
-				this.fresh = false;
-				this.running = true;
-				this.cut = {
-					sessionKey,
-					generation: event.generation,
-					eventSequence: event.sequence - 1,
-				};
-				later.push(event);
-				this.see(event);
-			} else {
-				this.react(event);
-			}
-		}
-		this.flush(later);
-		if (turnOver) {
-			// What could not be loaded during the turn may be loadable now.
-			this.rereadFor = undefined;
-			this.fill();
-		}
-	}
-
-	private updateAbortStatus(
-		generation: number,
-		eventSequence: number,
-		unconfirmed: boolean,
-	) {
-		const cut = this.abortStatusCut;
+		for (const transcript of this.temporary.values()) void transcript.resync();
 		if (
-			(this.seen !== undefined && generation < this.seen) ||
-			(cut &&
-				(generation < cut.generation || eventSequence <= cut.eventSequence))
+			this.target &&
+			!this.cursor.reading &&
+			this.current().status === "loading" &&
+			!this.current().conversation
 		)
-			return;
-		this.abortStatusCut = { generation, eventSequence };
-		this.abortUnconfirmed.set(unconfirmed);
+			return this.read();
+		this.cursor.needed = true;
+		return this.syncTarget();
 	}
 
-	private observeAbortStatus(event: PiloClientEvent, settled: boolean) {
-		if (!("generation" in event)) return;
-		if (
-			event.type === "extension_ui_request" &&
-			event.method === "setWidget" &&
-			event.widgetKey === PILO_MARKERS.STREAM_GUARD
-		) {
-			this.updateAbortStatus(
-				event.generation,
-				event.sequence,
-				event.widgetLines?.[0] === "abort_unconfirmed",
-			);
-		} else if (
-			settled ||
-			event.type === "user_message_start" ||
-			event.type === "auto_retry_start" ||
-			(this.abortStatusCut && event.generation > this.abortStatusCut.generation)
-		) {
-			this.updateAbortStatus(event.generation, event.sequence, false);
-		}
-	}
-
-	/**
-	 * Takes an event of a chat that has no snapshot to apply it to, and reads
-	 * the chat when the event says a read could now give more than the last.
-	 */
-	private react(event: PiloClientEvent) {
-		const { status } = this.current();
-		const turnOver = settles(event);
-		if (turnOver) this.tried = false;
-		if (this.waiting) {
-			// The turn a truncated snapshot could not rebuild is over.
-			if (turnOver) void this.read(true);
-		} else if (this.showsNewProcess(event)) {
-			// Pi came up for the chat, as it does when the first prompt is sent.
-			void this.read();
-		} else if (this.running && status !== "failed") {
-			if (turnOver) {
-				// The settled history has that turn now.
-				void this.read(true);
-			} else if (startsTurn(event) && !this.tried) {
-				// A turn the runtime can rebuild puts the chat back on a
-				// snapshot; try only once per turn.
-				this.tried = true;
-				void this.read();
+	receiveSessionPatches(patches: readonly SessionPatch[]) {
+		for (const transcript of this.temporary.values())
+			transcript.receiveSessionPatches(patches);
+		const key = this.target?.sessionKey;
+		if (!key) return;
+		for (const patch of patches) {
+			if (patch.sessionKey !== key || patch.version <= this.cursor.version)
+				continue;
+			if (this.cursor.reading || !this.applyPatch(patch)) {
+				this.cursor.needed = true;
+				break;
 			}
 		}
-		this.see(event);
+		if (this.cursor.needed) void this.syncTarget();
 	}
 
-	/**
-	 * Whether the event shows a Pi process running for the chat that the last
-	 * read did not find: its process reached the running state, or it is the
-	 * first event of a process newer than any seen so far.
-	 */
-	private showsNewProcess(event: PiloClientEvent) {
-		if (!("generation" in event)) return false;
-		if (this.seen === undefined || event.generation > this.seen) {
-			return event.type !== "process_state" || event.state === "running";
+	readonly watchedSessions = computed(() => {
+		const key = this.watchedKey();
+		return key ? [...this.temporaryKeys(), key] : this.temporaryKeys();
+	});
+
+	pollSession(sessionKey: string, waitMs: number): Promise<boolean> {
+		const transcript =
+			this.temporary.get(sessionKey) ??
+			(this.target?.sessionKey === sessionKey ? this : undefined);
+		return transcript?.syncTarget(waitMs) ?? Promise.resolve(false);
+	}
+
+	private async syncTarget(waitMs?: number): Promise<boolean> {
+		const { cursor, target } = this;
+		if (!target || cursor.reading || cursor.syncing) return false;
+		cursor.syncing = true;
+		try {
+			do {
+				cursor.needed = false;
+				const result = await this.client.syncSession(
+					target.sessionKey,
+					cursor.version,
+					waitMs,
+				);
+				if (this.cursor !== cursor) return false;
+				if (cursor.reading) {
+					cursor.needed = true;
+					return false;
+				}
+				if (result.type === "session.snapshot") {
+					if (
+						result.snapshot.version === cursor.version &&
+						!result.snapshot.state.transcript
+					)
+						return true;
+					await this.read(false, false, false, true, result.snapshot.version);
+				} else {
+					for (const patch of result.patches) {
+						if (patch.version <= cursor.version) continue;
+						if (cursor.reading) {
+							cursor.needed = true;
+							break;
+						}
+						if (!this.applyPatch(patch)) {
+							return false;
+						}
+					}
+				}
+				waitMs = undefined;
+			} while (this.cursor === cursor && cursor.needed && !cursor.reading);
+			return this.cursor === cursor && this.current().status !== "failed";
+		} catch {
+			// Keep the cursor so the next notice, reconnect, or poll retries the gap.
+			return false;
+		} finally {
+			cursor.syncing = false;
 		}
-		return (
-			!this.running &&
-			event.type === "process_state" &&
-			event.state === "running"
+	}
+
+	private applyPatch(patch: SessionPatch): boolean {
+		if (patch.truncated || patch.version !== this.cursor.version + 1)
+			return false;
+		this.cursor.version = patch.version;
+		if (patch.kind !== "transcript") return true;
+
+		const { ops } = patch.body as { ops: TranscriptOperation[] };
+		let settled = false;
+		let stopped = false;
+		const invalidated = ops.some((op) => op.op === "truncate");
+		for (const op of ops) {
+			switch (op.op) {
+				case "append_turn":
+					this.startTurn(op.turn);
+					break;
+				case "replace_tail": {
+					const tail = this.liveTail;
+					if (tail?.turnId === op.fromTurnId && !invalidated)
+						this.showConversation(this.withLocal(tail.base));
+					this.liveTail = undefined;
+					this.waiting = false;
+					this.abortUnconfirmed.set(false);
+					this.liveTurnSignal.set(this.local !== undefined);
+					for (const turn of op.turns) this.startTurn(turn);
+					break;
+				}
+				case "truncate":
+					this.waiting = true;
+					this.liveTurnSignal.set(true);
+					break;
+				case "update_turn": {
+					const { fields } = op;
+					if (fields.abortUnconfirmed !== undefined)
+						this.abortUnconfirmed.set(fields.abortUnconfirmed);
+					if (this.waiting && fields.liveElapsedMs != null && !fields.settled) {
+						const state = this.current();
+						this.current.set({
+							...state,
+							waitingClockStartedAtMs: performance.now() - fields.liveElapsedMs,
+						});
+					}
+					if (!this.waiting && this.liveTail?.turnId === op.turnId)
+						this.applyLiveEvents(
+							fields.events ?? [],
+							fields.userImages,
+							fields.timestampMs,
+							fields.liveStartedAtMs,
+							fields.liveElapsedMs,
+						);
+					if (!fields.settled) break;
+					settled = true;
+					if (fields.settled.type === "process_state") {
+						stopped = true;
+						this.running = false;
+					}
+					const conversation = this.current().conversation;
+					if (conversation) {
+						this.showConversation(
+							fields.settled.type === "assistant_message_end"
+								? applyChatEvents(
+										conversation,
+										[fields.settled],
+										this.context,
+										undefined,
+										0,
+										fields.timestampMs,
+									)
+								: reduceConversationActions(
+										conversation,
+										[interruptTurn],
+										this.context,
+									),
+						);
+					}
+					if (this.local?.acceptedAt !== undefined) this.local = undefined;
+					this.abortUnconfirmed.set(false);
+					this.liveTail = undefined;
+					this.liveTurnSignal.set(this.local !== undefined);
+					break;
+				}
+			}
+		}
+		if (settled) {
+			const refreshPages = this.rereadFor !== undefined && this.saved;
+			this.rereadFor = undefined;
+			if (this.waiting || refreshPages || (stopped && this.saved))
+				void this.read(true);
+			else this.fill();
+		}
+		return true;
+	}
+
+	private showConversation(conversation: ConversationState) {
+		const state = this.current();
+		if (state.status !== "ready" || state.conversation !== conversation)
+			this.current.set({
+				...state,
+				status: "ready",
+				conversation,
+				source: "snapshot",
+			});
+	}
+
+	private startTurn(turn: TranscriptTurn) {
+		const conversation =
+			this.current().conversation ?? createConversationState();
+		this.liveTail = {
+			turnId: turn.turnId,
+			base: this.local
+				? withoutLocalTurn(conversation, this.local.prompt.clientMessageId)
+				: conversation,
+			userCount: 0,
+		};
+		this.waiting = false;
+		this.running = true;
+		this.liveTurnSignal.set(true);
+		this.applyLiveEvents(
+			turn.events,
+			turn.userImages,
+			undefined,
+			turn.startedAtMs,
 		);
 	}
 
-	private see(event: PiloClientEvent) {
-		if ("generation" in event) this.sawProcess(event.generation);
+	private temporaryBase(active: boolean, shown: ConversationState | null) {
+		const conversation = shown ?? createConversationState();
+		const withoutPending = this.local
+			? withoutLocalTurn(conversation, this.local.prompt.clientMessageId)
+			: conversation;
+		if (active) return this.liveTail?.base ?? withoutPending;
+		return withoutPending.active
+			? reduceConversationActions(withoutPending, [interruptTurn], this.context)
+			: withoutPending;
 	}
 
-	private sawProcess(generation: number) {
-		if (this.seen === undefined || generation > this.seen) {
-			this.seen = generation;
-		}
+	private applyLiveEvents(
+		events: TranscriptTurn["events"],
+		images?: TranscriptTurn["userImages"],
+		timestampMs?: number,
+		startedAtMs?: number | null,
+		elapsedMs?: number | null,
+	) {
+		const tail = this.liveTail;
+		if (!tail) return;
+		const conversation = this.current().conversation ?? tail.base;
+		if (
+			this.local &&
+			events.some(
+				(event) =>
+					event.type === "user_message_start" &&
+					event.text === this.local?.prompt.text,
+			)
+		)
+			this.local = undefined;
+		const next = applyChatEvents(
+			conversation,
+			events,
+			this.context,
+			images,
+			tail.userCount,
+			timestampMs,
+		);
+		tail.userCount += events.filter(
+			(event) => event.type === "user_message_start",
+		).length;
+		this.showConversation(
+			applyTurnTiming(next, this.context, startedAtMs, elapsedMs),
+		);
 	}
-
-	/**
-	 * Loads the placeholders among messages `startIndex` to `endIndex` of
-	 * `messages()`, the range a list shows, and a few around them, in the
-	 * WebUI's pages. The messages stay loaded while they are in the range
-	 * last asked for; of the others, only the most recently loaded are kept.
-	 * Asking for messages that are loaded reads nothing.
-	 */
 	loadRange(startIndex: number, endIndex: number) {
 		this.wanted = { startIndex, endIndex };
 		this.fill();
@@ -1282,19 +1171,6 @@ export class ChatTranscriptStore {
 		return placeholders.length > 0 ? placeholders : noMessages;
 	}
 
-	private flush(events: PiloClientEvent[]) {
-		const state = this.current();
-		if (events.length === 0 || !state.conversation || !this.cut) return;
-		const conversation = applyChatEvents(
-			state.conversation,
-			events.splice(0),
-			this.context,
-		);
-		if (conversation !== state.conversation) {
-			this.current.set({ ...state, conversation });
-		}
-	}
-
 	/**
 	 * Reads the chat's runtime state, then its snapshot if Pi is running, or
 	 * its settled history if not. A truncated snapshot of a running turn keeps
@@ -1311,6 +1187,8 @@ export class ChatTranscriptStore {
 		settled = false,
 		preloadHistory = false,
 		reloadWaitingHistory = false,
+		forceSnapshot = false,
+		recoveryVersion?: number,
 	) {
 		const read = ++this.reads;
 		const target = this.target;
@@ -1318,12 +1196,10 @@ export class ChatTranscriptStore {
 		const { sessionKey } = target;
 		this.historyCache.delete(sessionKey);
 		const shown = this.current();
-		const abortStatusBeforeRead = this.abortStatusCut;
+		const cursor = this.cursor;
+		cursor.reading = true;
 		this.historyRead = undefined;
-		this.buffer = [];
-		this.cut = undefined;
 		this.waiting = false;
-		this.fresh = false;
 		if (shown.status !== "loading") {
 			this.current.set({
 				sessionKey,
@@ -1335,16 +1211,12 @@ export class ChatTranscriptStore {
 			});
 		}
 		let waitingClockStartedAtMs: number | undefined;
-		/** Ends the read; `after` is the snapshot's cut, when it took one. */
 		const finish = (
 			next: Pick<ChatTranscriptState, "status" | "message"> &
 				Partial<
 					Pick<ChatTranscriptState, "conversation" | "historyPrefix" | "source">
 				>,
-			after = -1,
 		) => {
-			const buffered = this.buffer ?? [];
-			this.buffer = undefined;
 			this.current.set({
 				sessionKey,
 				// Not `shown`'s: a local turn may have been shown during the read.
@@ -1355,12 +1227,14 @@ export class ChatTranscriptStore {
 				waitingClockStartedAtMs,
 				...next,
 			});
-			return buffered.filter((event) => event.sequence > after);
 		};
-		let after = -1;
 		let waitingFallback = false;
 		try {
 			const requestedAt = performance.now();
+			const baseline =
+				!forceSnapshot && cursor.version === 0 && target.sessionPath
+					? this.client.syncSession(sessionKey, 0).catch(() => undefined)
+					: undefined;
 			const runtimePromise = this.client.chatState(sessionKey);
 			// For idle saved sessions, overlap history loading with the runtime check
 			// to eliminate a sequential IPC round-trip.
@@ -1386,9 +1260,8 @@ export class ChatTranscriptStore {
 				)
 					this.local = undefined;
 			};
-			if (runtime) this.sawProcess(runtime.snapshot.generation);
 			this.running = runtime?.snapshot.state === "running";
-			if (this.running) {
+			if (runtime && (this.running || forceSnapshot)) {
 				prefetchedHistory = undefined;
 				this.historyRead = undefined;
 				const snapshot = await this.client.chatTranscriptSnapshot(
@@ -1396,53 +1269,19 @@ export class ChatTranscriptStore {
 					firstWindow,
 				);
 				if (this.reads !== read) return;
-				this.updateAbortStatus(
-					snapshot.generation,
-					snapshot.eventSequence,
-					snapshot.abortUnconfirmed === true,
-				);
-				const events = this.buffer ?? [];
-				if (
-					snapshot.live.type !== "truncated" &&
-					events.some(
-						(event) =>
-							event.type === "pi_reattached" &&
-							followsSnapshot(snapshot, event),
-					)
-				) {
-					void this.read();
-					return;
-				}
-				this.acknowledgeSavedLocal(snapshot.history.history);
-				if (this.local && snapshot.live.type === "active") {
-					const echo = snapshot.live.events.findLast(
-						(event) => event.type === "user_message_start",
-					);
-					if (echo) this.acknowledgeLocal(echo.text, snapshot.generation);
-				}
-				const conversation = conversationFromSnapshot(
-					snapshot,
-					events,
-					this.context,
-					this.localPromptEcho?.generation === snapshot.generation
-						? this.localPromptEcho
-						: undefined,
-				);
-				if (conversation) {
+				cursor.version = snapshot.version;
+				this.abortUnconfirmed.set(snapshot.abortUnconfirmed === true);
+				const temporary = isTemporarySessionKey(sessionKey);
+				if (snapshot.live.type !== "truncated") {
+					this.acknowledgeSavedLocal(snapshot.history.history);
 					if (snapshot.live.type === "idle") clearAcceptedIfIdle();
-					// An idle snapshot after the echo no longer needs local turn data.
-					if (
-						snapshot.live.type === "idle" &&
-						(this.localPromptEcho?.sequence ?? -1) <= snapshot.eventSequence
-					) {
-						this.localPromptEcho = undefined;
-					}
-					this.cut = {
-						sessionKey,
-						generation: snapshot.generation,
-						eventSequence: snapshot.eventSequence,
-					};
-					const snapshotPath = runtime?.sessionPath ?? target.sessionPath;
+					const base = temporary
+						? this.temporaryBase(
+								snapshot.live.type === "active",
+								shown.conversation,
+							)
+						: conversationFromHistory(snapshot.history.history, this.context);
+					const snapshotPath = runtime.sessionPath ?? target.sessionPath;
 					if (snapshotPath) {
 						this.historyMetaSignal.set({
 							sessionKey,
@@ -1450,9 +1289,10 @@ export class ChatTranscriptStore {
 							history: historyMetadata(snapshot.history.history),
 						});
 					}
-					const buffered = finish({
+					this.liveTail = undefined;
+					finish({
 						status: "ready",
-						conversation: this.withLocal(conversation),
+						conversation: this.withLocal(base),
 						historyPrefix: this.prefixOf(
 							target.projectId,
 							snapshot.history,
@@ -1460,41 +1300,54 @@ export class ChatTranscriptStore {
 						),
 						source: "snapshot",
 					});
-					let live =
-						snapshot.live.type === "active" || this.local !== undefined;
-					for (const event of events) {
-						if (!followsSnapshot(snapshot, event)) continue;
-						if (startsTurn(event)) live = true;
-						else if (settles(event)) live = false;
+					this.liveTurnSignal.set(this.local !== undefined);
+					if (
+						snapshot.live.type === "active" &&
+						snapshot.turnId !== undefined
+					) {
+						this.startTurn({
+							turnId: snapshot.turnId,
+							generation: snapshot.generation,
+							events: snapshot.live.events,
+							userImages: snapshot.liveUserImages,
+							startedAtMs: snapshot.liveStartedAtMs,
+						});
+						const conversation = this.current().conversation!;
+						this.showConversation(
+							applyTurnTiming(
+								conversation,
+								this.context,
+								snapshot.liveStartedAtMs,
+								snapshot.liveElapsedMs,
+							),
+						);
 					}
-					this.liveTurnSignal.set(live || this.local !== undefined);
 					this.fill();
-					for (const event of buffered) this.see(event);
-					if (this.seen !== undefined && this.seen > snapshot.generation) {
-						void this.read();
-					}
 					return;
 				}
-				after = snapshot.eventSequence;
 				if (!settled && chatRuntimeBusy(runtime)) {
-					if (runtime?.activeTurn && snapshot.liveElapsedMs !== undefined) {
+					if (runtime.activeTurn && snapshot.liveElapsedMs !== undefined)
 						waitingClockStartedAtMs =
 							performance.now() - snapshot.liveElapsedMs;
-					}
+					this.waiting = true;
+					this.liveTurnSignal.set(true);
 					if (shown.conversation !== null && !reloadWaitingHistory) {
-						this.liveTurnSignal.set(Boolean(this.local || runtime?.activeTurn));
-						const later = finish({ status: "loading" }, after);
-						this.waiting = true;
-						// The turn may have settled while the snapshot was on its way.
-						for (const event of later) this.receive([event]);
+						finish({ status: shown.status === "ready" ? "ready" : "loading" });
 						return;
 					}
-					this.waiting = true;
 					waitingFallback = true;
 				}
-			} else if (this.abortStatusCut === abortStatusBeforeRead) {
+			} else {
+				const synced = await baseline;
+				if (this.reads !== read) return;
+				cursor.version =
+					recoveryVersion ??
+					(synced?.type === "session.snapshot"
+						? synced.snapshot.version
+						: (synced?.patches.at(-1)?.version ?? cursor.version));
 				this.abortUnconfirmed.set(false);
 			}
+			this.liveTail = undefined;
 			// No snapshot can be had now: the settled history is what there is.
 			const sessionPath = runtime?.sessionPath ?? target.sessionPath;
 			let result: Pick<ChatTranscriptState, "status"> &
@@ -1537,6 +1390,7 @@ export class ChatTranscriptStore {
 					!this.historyRead?.changed
 				) {
 					this.rememberHistory(sessionKey, {
+						version: cursor.version,
 						projectId: target.projectId,
 						sessionPath,
 						fingerprint: settledHistory.fingerprint,
@@ -1566,6 +1420,13 @@ export class ChatTranscriptStore {
 						source: "history",
 					};
 				}
+			} else if (isTemporarySessionKey(sessionKey) && shown.conversation) {
+				result = {
+					status: "ready",
+					conversation: this.withLocal(
+						this.temporaryBase(false, shown.conversation),
+					),
+				};
 			} else if (this.running) {
 				// A chat that was never saved, with turns that cannot be rebuilt.
 				result = { status: "not_loaded" };
@@ -1584,7 +1445,7 @@ export class ChatTranscriptStore {
 			this.liveTurnSignal.set(
 				Boolean(this.local || (waitingFallback && runtime?.activeTurn)),
 			);
-			for (const event of finish(result, after)) this.receive([event]);
+			finish(result);
 			this.fill();
 		} catch (error) {
 			if (this.reads !== read) return;
@@ -1594,20 +1455,21 @@ export class ChatTranscriptStore {
 				// or opened saved path must already exist, even during a live turn.
 				const unwrittenDraft = missingFile && !this.target?.sessionPath;
 				if (unwrittenDraft || (!missingFile && shown.conversation !== null)) {
-					const later = finish(
-						{ status: shown.conversation !== null ? "ready" : "not_loaded" },
-						after,
-					);
-					for (const event of later) this.receive([event]);
+					finish({
+						status: shown.conversation !== null ? "ready" : "not_loaded",
+					});
 					return;
 				}
 			}
-			const later = finish({
+			finish({
 				status: "failed",
 				message: error instanceof Error ? error.message : String(error),
 			});
-			for (const event of later) this.receive([event]);
 		} finally {
+			if (this.reads === read) {
+				cursor.reading = false;
+				if (cursor.needed) void this.syncTarget();
+			}
 			if (this.reads === read && this.historyRead) {
 				const { changed } = this.historyRead;
 				this.historyRead = undefined;

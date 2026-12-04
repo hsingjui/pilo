@@ -122,8 +122,6 @@ export class AppStore {
 	private resumed = false;
 	private syncing: Promise<void> | undefined;
 	private syncAgain = false;
-	/** The most recent confirmed gap still awaiting a fresh bootstrap. */
-	private temporaryGap: object | undefined;
 	private readonly pending: PiloClientEvent[] = [];
 	/** Counts project reads, so a reload superseded by a newer read is dropped. */
 	private projectReads = 0;
@@ -187,8 +185,6 @@ export class AppStore {
 	private async open() {
 		await this.connect();
 		if (!this.connection) return;
-		// Events from before this connection are not on top of the chat's
-		// last snapshot any more.
 		void this.chat?.resync();
 		await this.sync();
 	}
@@ -712,8 +708,6 @@ export class AppStore {
 		if (message.type === "resyncRequired") {
 			for (const listener of this.liveListeners) listener(null);
 			void this.chat?.resync();
-			// A WebUI reconnect can still replay the reply's real end event.
-			if (!message.replayPending) this.temporaryGap = {};
 			void this.sync();
 		} else if (message.type === "events") {
 			for (const patch of message.sessionPatches ?? []) {
@@ -739,11 +733,12 @@ export class AppStore {
 					});
 				}
 			}
-			if (message.sessionResync) void this.sync();
+			this.chat?.receiveSessionPatches(message.sessionPatches ?? []);
+			if (message.sessionResync) {
+				void this.chat?.resync();
+				void this.sync();
+			}
 			this.resumed = false;
-			// A chat's events are ordered by its own transcript snapshot, not
-			// by the bootstrap, so they do not wait for a sync in flight.
-			this.chat?.receive(message.events);
 			if (this.syncing) {
 				this.pending.push(...message.events);
 			} else {
@@ -941,7 +936,6 @@ export class AppStore {
 	private async runSync() {
 		do {
 			this.syncAgain = false;
-			const temporaryGap = this.temporaryGap;
 			this.projectReads += 1;
 			const connection = this.connection;
 			// A load for a stream that ended since is not shown: nothing would
@@ -950,7 +944,6 @@ export class AppStore {
 			try {
 				// Theme settings and read states are read after the bootstrap cut,
 				// so they hold every event at or below it.
-				const requestedAt = performance.now();
 				const snapshot = await this.client.bootstrap();
 				const [settings, states] = await Promise.all([
 					snapshot.uiState?.themeSettings ?? this.client.loadThemeSettings(),
@@ -959,14 +952,6 @@ export class AppStore {
 				]);
 				if (!current()) continue;
 				this.bootstraps += 1;
-				if (temporaryGap && temporaryGap === this.temporaryGap) {
-					this.temporaryGap = undefined;
-					this.chat?.reconcileTemporaryTurns(snapshot);
-					this.chat?.reconcileBackgroundLocalTurns(
-						snapshot.chatSessions,
-						requestedAt,
-					);
-				}
 				this.apply(
 					{ type: "bootstrapped", snapshot },
 					{ type: "theme_settings_loaded", settings },

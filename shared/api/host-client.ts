@@ -646,6 +646,10 @@ export class HostClient implements PiloClient {
 		return this.call("chat.state", { sessionKey });
 	}
 
+	syncSession(sessionKey: string, since: number, waitMs?: number) {
+		return this.call("session.sync", { sessionKey, since, waitMs });
+	}
+
 	chatTranscriptSnapshot(
 		sessionKey: string,
 		window?: ChatTranscriptWindow,
