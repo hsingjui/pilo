@@ -127,7 +127,7 @@ async function run() {
 				truncated.generation === unsaved.generation &&
 				truncated.live.type === "truncated" &&
 				truncated.eventSequence > active.eventSequence &&
-				truncated.history.fingerprint === null &&
+				truncated.history.fingerprint !== null &&
 				truncated.history.history.events.length === 0,
 			`unexpected truncated snapshot: ${JSON.stringify(truncated)}`,
 		);
