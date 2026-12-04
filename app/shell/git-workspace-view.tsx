@@ -786,10 +786,7 @@ function GitWorkspacePanel(props: {
 														<Text class="font-mono text-xs">{hintText}</Text>
 													</Tooltip>
 												}
-												class={classNames(
-													"min-h-8 w-full flex-row items-center gap-2.5 rounded-(--pilo-radius-md) px-3 py-1.5 transition-colors focus-visible:outline-hidden",
-													selected() ? "bg-muted" : "hover:bg-hover/70",
-												)}
+												class="min-h-8 w-full flex-row items-center gap-2.5 rounded-(--pilo-radius-md) bg-transparent px-3 py-1.5 hover:bg-hover/70 focus-visible:outline-hidden aria-selected:bg-muted"
 												focusVisibleStyle={focusRingStyle(token("ring"))}
 												onPress={() =>
 													props.onViewChange({
