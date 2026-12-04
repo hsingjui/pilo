@@ -5,7 +5,6 @@ import {
 	buildHistoryPrefix,
 	HISTORY_PAGE_MESSAGE_COUNT,
 	HISTORY_PREFETCH_MESSAGES,
-	INITIAL_HISTORY_MESSAGE_COUNT,
 	sameHistoryFingerprint,
 } from "@shared/chat/chat-history-window-model";
 import {
@@ -37,7 +36,10 @@ import type {
 } from "@shared/chat/conversation-types";
 import type { HostClient } from "@shared/api/host-client";
 import type {
-	ChatTranscriptWindow,
+	PiloClientBootstrap,
+	PiloClientEvent,
+} from "@shared/api/pilo-client";
+import type {
 	SessionPatch,
 	TranscriptOperation,
 	TranscriptTurn,
@@ -725,6 +727,38 @@ export class ChatTranscriptStore {
 		return this.target
 			? this.read()
 			: (this.visibleTemporary()?.refresh() ?? Promise.resolve());
+	}
+
+	/** Acknowledges an offscreen optimistic submission without projecting events. */
+	acknowledgeBackgroundLocalTurn(event: PiloClientEvent) {
+		const key = event.sessionKey;
+		if (!key || key === this.target?.sessionKey || this.temporary.has(key))
+			return;
+		const local = this.localTurns.get(key);
+		if (
+			local &&
+			((event.type === "user_message_start" &&
+				event.text === local.prompt.text) ||
+				(event.type === "assistant_message_end" &&
+					local.acceptedAt !== undefined))
+		)
+			this.localTurns.delete(key);
+	}
+
+	/** Drops accepted background echoes proven idle by a bootstrap after an event gap. */
+	reconcileBackgroundLocalTurns(
+		chatSessions: PiloClientBootstrap["chatSessions"],
+		requestedAt: number,
+	) {
+		for (const [key, local] of this.localTurns) {
+			if (key === this.target?.sessionKey) continue;
+			if (local.acceptedAt === undefined || local.acceptedAt > requestedAt)
+				continue;
+			if (
+				!chatRuntimeBusy(chatSessions.find((chat) => chat.sessionKey === key))
+			)
+				this.localTurns.delete(key);
+		}
 	}
 
 	resync() {

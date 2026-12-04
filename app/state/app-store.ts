@@ -122,6 +122,7 @@ export class AppStore {
 	private resumed = false;
 	private syncing: Promise<void> | undefined;
 	private syncAgain = false;
+	private backgroundLocalGap: object | undefined;
 	private readonly pending: PiloClientEvent[] = [];
 	/** Counts project reads, so a reload superseded by a newer read is dropped. */
 	private projectReads = 0;
@@ -707,6 +708,7 @@ export class AppStore {
 		for (const listener of this.messageListeners) listener(message);
 		if (message.type === "resyncRequired") {
 			for (const listener of this.liveListeners) listener(null);
+			if (!message.replayPending) this.backgroundLocalGap = {};
 			void this.chat?.resync();
 			void this.sync();
 		} else if (message.type === "events") {
@@ -749,6 +751,7 @@ export class AppStore {
 
 	private handle(event: PiloClientEvent) {
 		if (isStaleEvent(this.current(), event)) return;
+		this.chat?.acknowledgeBackgroundLocalTurn(event);
 		if (event.type === "external_session_activity_changed") {
 			const reads = this.externalReads.get(event.projectId) ?? 0;
 			this.externalReads.set(event.projectId, reads + 1);
@@ -936,6 +939,7 @@ export class AppStore {
 	private async runSync() {
 		do {
 			this.syncAgain = false;
+			const backgroundLocalGap = this.backgroundLocalGap;
 			this.projectReads += 1;
 			const connection = this.connection;
 			// A load for a stream that ended since is not shown: nothing would
@@ -944,6 +948,7 @@ export class AppStore {
 			try {
 				// Theme settings and read states are read after the bootstrap cut,
 				// so they hold every event at or below it.
+				const requestedAt = performance.now();
 				const snapshot = await this.client.bootstrap();
 				const [settings, states] = await Promise.all([
 					snapshot.uiState?.themeSettings ?? this.client.loadThemeSettings(),
@@ -952,6 +957,16 @@ export class AppStore {
 				]);
 				if (!current()) continue;
 				this.bootstraps += 1;
+				if (
+					backgroundLocalGap &&
+					backgroundLocalGap === this.backgroundLocalGap
+				) {
+					this.backgroundLocalGap = undefined;
+					this.chat?.reconcileBackgroundLocalTurns(
+						snapshot.chatSessions,
+						requestedAt,
+					);
+				}
 				this.apply(
 					{ type: "bootstrapped", snapshot },
 					{ type: "theme_settings_loaded", settings },

@@ -3,6 +3,8 @@ import {
 	HostApiError,
 	type HostApiErrorCode,
 	type HostApiErrorPayload,
+	type SessionPatch,
+	type SessionPatchKind,
 	type TerminalEvent,
 } from "@shared/api/host-methods";
 import type {
@@ -55,6 +57,20 @@ export type HostCallOptions = {
 
 export type TerminalSubscriptionAck = number | HostApiError;
 
+export type SessionStreamMessage =
+	| ({ type: "session.patch" } & SessionPatch)
+	| {
+			type: "session.snapshot";
+			sessionKey: string;
+			version: number;
+			state: Partial<Record<SessionPatchKind, unknown>>;
+	  }
+	| {
+			type: "session.error";
+			sessionKey: string;
+			error: HostApiError;
+	  };
+
 export interface HostEventStream {
 	subscribeEvents(options: PiloClientEventOptions): () => void;
 	subscribeTerminal(
@@ -63,6 +79,11 @@ export interface HostEventStream {
 		onSubscribed?: (ack: TerminalSubscriptionAck) => void,
 	): () => void;
 	subscribeAllTerminals?(listener: (event: TerminalEvent) => void): () => void;
+	subscribeSession?(
+		sessionKey: string,
+		since: number,
+		listener: (message: SessionStreamMessage) => void,
+	): () => void;
 	nextTerminalEvents?(max: number): Promise<TerminalEvent[]>;
 	onHello?(listener: (hello: HostHelloMessage) => void): () => void;
 	onConnectionState?(
@@ -385,6 +406,51 @@ export function parseTerminalEvent(
 			type: "error",
 			terminalId: parsed.terminalId,
 			message: parsed.message,
+		};
+	}
+	return null;
+}
+
+export function parseSessionStreamMessage(
+	parsed: Record<string, unknown>,
+): SessionStreamMessage | null {
+	if (typeof parsed.sessionKey !== "string") return null;
+	if (
+		parsed.type === "session.patch" &&
+		typeof parsed.version === "number" &&
+		typeof parsed.kind === "string"
+	) {
+		return {
+			type: "session.patch",
+			sessionKey: parsed.sessionKey,
+			version: parsed.version,
+			kind: parsed.kind as SessionPatchKind,
+			body: parsed.body,
+			...(typeof parsed.truncated === "boolean"
+				? { truncated: parsed.truncated }
+				: {}),
+		};
+	}
+	if (
+		parsed.type === "session.snapshot" &&
+		typeof parsed.version === "number" &&
+		isRecord(parsed.state)
+	) {
+		return {
+			type: "session.snapshot",
+			sessionKey: parsed.sessionKey,
+			version: parsed.version,
+			state: parsed.state as Partial<Record<SessionPatchKind, unknown>>,
+		};
+	}
+	if (parsed.type === "session.error") {
+		const payload = parseErrorPayload(parsed.error);
+		return {
+			type: "session.error",
+			sessionKey: parsed.sessionKey,
+			error: payload
+				? HostApiError.fromPayload(payload)
+				: new HostApiError("invalid_params", "Session subscription error"),
 		};
 	}
 	return null;
