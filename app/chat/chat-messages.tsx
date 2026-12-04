@@ -121,6 +121,7 @@ interface WebChatViewport extends ChatScrollElementLike {
 }
 
 function observeWebChatEnd(
+	list: ListRef,
 	initiallyFollowing: boolean,
 	onExtentChange: (metrics: WebChatScrollMetrics) => void,
 ) {
@@ -183,17 +184,10 @@ function observeWebChatEnd(
 		scrollTop: viewport.scrollTop,
 		contentHeight: content.getBoundingClientRect().height,
 	});
-	const applyCommand = (command: WebChatScrollCommand) => {
-		if (command.scrollTop !== null) {
-			viewport.scrollTop = command.scrollTop;
-		}
-	};
-
 	const follower = createWebChatScrollFollower(
 		readMetrics(),
 		initiallyFollowing,
 	);
-
 	const document = host.document;
 	let resumeFrame: number | undefined;
 	const suspended = () => document?.hidden || resumeFrame !== undefined;
@@ -208,6 +202,29 @@ function observeWebChatEnd(
 		if (restoreFrame === undefined) return;
 		host.cancelAnimationFrame(restoreFrame);
 		restoreFrame = undefined;
+	};
+
+	let animatedEnd = false;
+	const scrollToEnd = (animated: boolean) => {
+		cancelRestoreSync();
+		follower.startScrollToEnd(readMetrics());
+		animatedEnd = animated;
+		list.scrollToEnd({ animated });
+	};
+	const stopAnimatedEnd = (offset: number) => {
+		if (!animatedEnd) return false;
+		animatedEnd = false;
+		// A DOM write does not stop nsh's animation or clear its moving target.
+		list.scrollToOffset({ offset, animated: false });
+		return true;
+	};
+	const applyCommand = (command: WebChatScrollCommand) => {
+		if (command.scrollTop === null) return;
+		if (command.animated && !reduceMotion()) {
+			scrollToEnd(true);
+		} else if (!stopAnimatedEnd(command.scrollTop)) {
+			viewport.scrollTop = command.scrollTop;
+		}
 	};
 
 	const hasNestedVerticalScroll = (
@@ -370,18 +387,24 @@ function observeWebChatEnd(
 		},
 		pauseForDisclosure() {
 			cancelRestoreSync();
-			follower.pauseForDisclosure(readMetrics());
+			const metrics = readMetrics();
+			follower.pauseForDisclosure(metrics);
+			stopAnimatedEnd(metrics.scrollTop);
 		},
-		startScrollToEnd() {
-			cancelRestoreSync();
-			follower.startScrollToEnd(readMetrics());
-		},
+		scrollToEnd,
 		setFollowing(value: boolean) {
 			cancelRestoreSync();
+			// The subsequent scrollToIndex replaces the list's target.
+			animatedEnd = false;
 			follower.setFollowing(value, readMetrics());
 		},
 		endScroll() {
-			if (!suspended()) applyCommand(follower.onScrollEnd(readMetrics()));
+			if (suspended()) return;
+			const metrics = readMetrics();
+			const command = follower.onScrollEnd(metrics);
+			if (!stopAnimatedEnd(command.scrollTop ?? metrics.scrollTop)) {
+				applyCommand(command);
+			}
 		},
 		setDragging(value: boolean) {
 			if (!suspended()) follower.onDragChange(value, readMetrics());
@@ -594,8 +617,10 @@ export function ChatMessages(props: ChatMessagesProps) {
 	let cancelWebEndAttachment: (() => void) | undefined;
 	const attachWebEnd = () => {
 		if (stopped || webEnd) return true;
+		if (!list) return false;
 		const paused = untracked(followPaused);
 		webEnd = observeWebChatEnd(
+			list,
 			restore === null && !paused && !userScrolledBeforeAttach,
 			(metrics) =>
 				away.set(shouldShowChatScrollToLatest(metrics, untracked(away))),
@@ -658,8 +683,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const jumpToLatest = (animated: boolean) => {
 		restoring = false;
 		followPaused.set(false);
-		webEnd?.startScrollToEnd();
-		list?.scrollToEnd({ animated });
+		if (webEnd) webEnd.scrollToEnd(animated);
+		else list?.scrollToEnd({ animated });
 	};
 	if (!web) {
 		let hasBeenActive = false;

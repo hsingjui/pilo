@@ -48,8 +48,10 @@ export interface WebChatWheelInput {
 }
 
 export interface WebChatScrollCommand {
-	/** Non-null when the DOM `scrollTop` should be clamped to this offset. */
+	/** Non-null when the list should move to this offset. */
 	scrollTop: number | null;
+	/** Catch up to the end instead of clamping to it in one frame. */
+	animated?: boolean;
 }
 
 export interface WebChatScrollFollower {
@@ -391,6 +393,7 @@ export function createWebChatScrollFollower(
 					WEB_CHAT_BOTTOM_TOLERANCE_PX;
 				if (following || wasNearPrevEnd) {
 					scrollingUp = false;
+					programmaticScrollToEnd = false;
 					updateFollowing(true);
 					bottomPinUntilMs = Math.max(bottomPinUntilMs, nowMs + 300);
 				}
@@ -407,7 +410,9 @@ export function createWebChatScrollFollower(
 				Math.abs(nextEnd - metrics.scrollTop) > 1
 			) {
 				lastOffset = nextEnd;
-				return { scrollTop: nextEnd };
+				return collapsedDisclosure && !viewportShrank
+					? { scrollTop: nextEnd, animated: true }
+					: { scrollTop: nextEnd };
 			}
 
 			lastOffset = metrics.scrollTop;
@@ -447,6 +452,7 @@ export function createWebChatScrollFollower(
 				nowMs + WEB_CHAT_BOTTOM_PIN_MS,
 			);
 			if (Math.abs(maxOffset - metrics.scrollTop) > 1) {
+				programmaticScrollToEnd = false;
 				lastOffset = maxOffset;
 				return { scrollTop: maxOffset };
 			}
