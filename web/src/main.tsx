@@ -1,6 +1,13 @@
 import "./index.css";
 
-import { StrictMode, useCallback, useEffect, useState } from "react";
+import {
+	lazy,
+	StrictMode,
+	Suspense,
+	useCallback,
+	useEffect,
+	useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 
 import { isRemotePairingUrl } from "@shared/remote-pairing";
@@ -17,7 +24,12 @@ import {
 import { RemoteAuthRequiredView } from "./remote/RemoteAuthRequiredView";
 import { initWebThemeController } from "./remote/theme";
 import { initWebViewportController } from "./remote/viewport";
-import { RemoteWorkspace } from "./workspace/RemoteWorkspace";
+
+const RemoteWorkspace = lazy(() =>
+	import("./workspace/RemoteWorkspace").then((mod) => ({
+		default: mod.RemoteWorkspace,
+	})),
+);
 
 initializeI18n();
 
@@ -123,11 +135,13 @@ function App() {
 	}
 
 	return (
-		<RemoteWorkspace
-			token={token}
-			onAuthExpired={handleAuthExpired}
-			onSignOut={handleSignOut}
-		/>
+		<Suspense fallback={<div className="min-h-dvh bg-background" />}>
+			<RemoteWorkspace
+				token={token}
+				onAuthExpired={handleAuthExpired}
+				onSignOut={handleSignOut}
+			/>
+		</Suspense>
 	);
 }
 

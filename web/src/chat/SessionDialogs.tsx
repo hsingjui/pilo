@@ -1,129 +1,180 @@
-import { useEffect, useState, type FormEvent } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
+import { useEffect, useState } from "react";
 
-import type { SessionIndexEntry } from "@shared/api/sessions-types";
 import { t } from "../../../app/shell/i18n";
 
 export interface RenameSessionDialogProps {
-	session: SessionIndexEntry | null;
-	onClose: () => void;
-	onSubmit: (newTitle: string) => void;
+	open: boolean;
+	initialTitle: string;
+	onCancel: () => void;
+	onConfirm: (nextTitle: string) => Promise<void> | void;
 }
 
 export function RenameSessionDialog({
-	session,
-	onClose,
-	onSubmit,
+	open,
+	initialTitle,
+	onCancel,
+	onConfirm,
 }: RenameSessionDialogProps) {
-	const [value, setValue] = useState("");
+	const [value, setValue] = useState(initialTitle);
+	const [busy, setBusy] = useState(false);
 
 	useEffect(() => {
-		if (session) {
-			setValue(
-				session.titleOverride ??
-					session.name ??
-					session.firstUserMessagePreview ??
-					"",
-			);
+		if (open) {
+			setValue(initialTitle);
+			setBusy(false);
 		}
-	}, [session]);
+	}, [open, initialTitle]);
 
-	if (!session) return null;
-
-	const handleSubmit = (e: FormEvent) => {
-		e.preventDefault();
+	const handleSubmit = async (event: React.FormEvent) => {
+		event.preventDefault();
 		const trimmed = value.trim();
-		if (!trimmed) return;
-		onSubmit(trimmed);
-		onClose();
+		if (!trimmed || busy) return;
+		setBusy(true);
+		try {
+			await onConfirm(trimmed);
+		} finally {
+			setBusy(false);
+		}
 	};
 
 	return (
-		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-			<div
-				role="dialog"
-				aria-modal="true"
-				className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-			>
-				<h2 className="text-base font-semibold">{t("sidebar.rename")}</h2>
-				<form onSubmit={handleSubmit} className="mt-4 space-y-4">
-					<input
-						type="text"
-						value={value}
-						onChange={(e) => setValue(e.target.value)}
-						autoFocus
-						className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-					/>
-					<div className="flex justify-end gap-2">
-						<button
-							type="button"
-							onClick={onClose}
-							className="h-9 rounded-lg border border-border px-3.5 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
-						>
-							{t("common.cancel")}
-						</button>
-						<button
-							type="submit"
-							className="h-9 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90"
-						>
-							{t("common.confirm")}
-						</button>
+		<Dialog.Root
+			open={open}
+			onOpenChange={(next) => {
+				if (!next) onCancel();
+			}}
+		>
+			<Dialog.Portal>
+				<Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
+				<Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-4 shadow-xl focus:outline-none">
+					<div className="flex items-center justify-between gap-2">
+						<Dialog.Title className="text-sm font-semibold text-foreground">
+							{t("chat.renameDialogTitle")}
+						</Dialog.Title>
+						<Dialog.Close asChild>
+							<button
+								type="button"
+								aria-label={t("common.close")}
+								className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+							>
+								<X className="h-4 w-4" />
+							</button>
+						</Dialog.Close>
 					</div>
-				</form>
-			</div>
-		</div>
+					<Dialog.Description className="mt-1 text-xs text-muted-foreground">
+						{t("chat.renameDialogDescription")}
+					</Dialog.Description>
+					<form onSubmit={handleSubmit} className="mt-3 space-y-3">
+						<input
+							type="text"
+							value={value}
+							onChange={(e) => setValue(e.target.value)}
+							placeholder={t("navigation.renamePlaceholder")}
+							autoFocus
+							className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-ring focus:outline-none"
+						/>
+						<div className="flex justify-end gap-2">
+							<button
+								type="button"
+								onClick={onCancel}
+								disabled={busy}
+								className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
+							>
+								{t("chat.renameDialogCancel")}
+							</button>
+							<button
+								type="submit"
+								disabled={busy || !value.trim()}
+								className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+							>
+								{busy ? t("common.saving") : t("chat.renameDialogConfirm")}
+							</button>
+						</div>
+					</form>
+				</Dialog.Content>
+			</Dialog.Portal>
+		</Dialog.Root>
 	);
 }
 
 export interface DeleteSessionDialogProps {
-	session: SessionIndexEntry | null;
-	onClose: () => void;
-	onConfirm: () => void;
+	open: boolean;
+	sessionTitle: string;
+	onCancel: () => void;
+	onConfirm: () => Promise<void> | void;
 }
 
 export function DeleteSessionDialog({
-	session,
-	onClose,
+	open,
+	sessionTitle,
+	onCancel,
 	onConfirm,
 }: DeleteSessionDialogProps) {
-	if (!session) return null;
+	const [busy, setBusy] = useState(false);
 
-	const title =
-		session.titleOverride?.trim() ||
-		session.name?.trim() ||
-		session.firstUserMessagePreview?.trim() ||
-		t("sidebar.newSession");
+	useEffect(() => {
+		if (open) setBusy(false);
+	}, [open]);
+
+	const handleConfirm = async () => {
+		if (busy) return;
+		setBusy(true);
+		try {
+			await onConfirm();
+		} finally {
+			setBusy(false);
+		}
+	};
 
 	return (
-		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-			<div
-				role="dialog"
-				aria-modal="true"
-				className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-			>
-				<h2 className="text-base font-semibold">{t("common.delete")}</h2>
-				<p className="mt-2 text-sm text-muted-foreground">
-					Delete “{title}”? This removes the session file.
-				</p>
-				<div className="mt-5 flex justify-end gap-2">
-					<button
-						type="button"
-						onClick={onClose}
-						className="h-9 rounded-lg border border-border px-3.5 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
-					>
-						{t("common.cancel")}
-					</button>
-					<button
-						type="button"
-						onClick={() => {
-							onConfirm();
-							onClose();
-						}}
-						className="h-9 rounded-lg bg-destructive px-4 text-xs font-medium text-destructive-foreground hover:opacity-90"
-					>
-						{t("common.delete")}
-					</button>
-				</div>
-			</div>
-		</div>
+		<Dialog.Root
+			open={open}
+			onOpenChange={(next) => {
+				if (!next) onCancel();
+			}}
+		>
+			<Dialog.Portal>
+				<Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
+				<Dialog.Content className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-4 shadow-xl focus:outline-none">
+					<div className="flex items-center justify-between gap-2">
+						<Dialog.Title className="text-sm font-semibold text-foreground">
+							{t("chat.deleteSession")}
+						</Dialog.Title>
+						<Dialog.Close asChild>
+							<button
+								type="button"
+								aria-label={t("common.close")}
+								className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+							>
+								<X className="h-4 w-4" />
+							</button>
+						</Dialog.Close>
+					</div>
+					<Dialog.Description className="mt-2 text-xs text-muted-foreground">
+						{sessionTitle}
+					</Dialog.Description>
+					<div className="mt-4 flex justify-end gap-2">
+						<button
+							type="button"
+							onClick={onCancel}
+							disabled={busy}
+							className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
+						>
+							{t("common.cancel")}
+						</button>
+						<button
+							type="button"
+							onClick={handleConfirm}
+							disabled={busy}
+							className="rounded-lg bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
+						>
+							{busy ? t("common.removing") : t("navigation.confirmDelete")}
+						</button>
+					</div>
+				</Dialog.Content>
+			</Dialog.Portal>
+		</Dialog.Root>
 	);
 }

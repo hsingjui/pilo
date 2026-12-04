@@ -1,17 +1,18 @@
-import { signal, type Accessor } from "@pilo-reactive";
+import { type Accessor, signal } from "@pilo-reactive";
 
+import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type { HostClient } from "@shared/api/host-client";
 import type { ChatQueueKind } from "@shared/api/host-methods";
-import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import { chatRuntimeBusy } from "@shared/chat/chat-session-runtime-model";
 import {
-	createChatSubmission,
 	type ChatImageAttachment,
 	type ChatSubmission,
+	createChatSubmission,
 } from "@shared/chat/chat-submission";
 import { randomId } from "@shared/random-id";
 
 import { requestPiRpcOutcome } from "../../../app/client/chat-rpc";
+import { t } from "../../../app/shell/i18n";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type {
 	HostChatQueueStore,
@@ -30,6 +31,10 @@ export interface WebComposerImage {
 export interface WebComposerState {
 	value: string;
 	images: WebComposerImage[];
+	mentions: string[];
+	suggestion: string | null;
+	previousBeforeEnhance: string | null;
+	enhancing: boolean;
 	sendMode: ChatQueueKind;
 	sending: boolean;
 	status: string | null;
@@ -48,13 +53,13 @@ function readFileAsBase64(file: File): Promise<string> {
 	});
 }
 
-/**
- * Pure-React composer controller for Remote WebUI.
- * - Direct prompt sends attach a stable `clientRequestId` for L2-1 idempotency.
- * - While a turn is running, sends enqueue into the Host-owned L2-1 queue.
- * - Stopping a turn calls `chat.interrupt` and restores any Host-returned
- *   queued messages into the draft without auto-resending `unconfirmed` items.
- */
+function formatOutgoingText(text: string, mentions: readonly string[]): string {
+	const trimmed = text.trim();
+	if (mentions.length === 0) return trimmed;
+	const prefix = mentions.map((path) => `@${path}`).join(" ");
+	return trimmed ? `${prefix}\n\n${trimmed}` : prefix;
+}
+
 export class WebComposerController implements HostQueueDraftRestorer {
 	private readonly client: HostClient;
 	private readonly queue: HostChatQueueStore;
@@ -63,18 +68,30 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	private readonly chatSessions: Accessor<readonly ChatSessionRuntimeState[]>;
 	private readonly drafts = new Map<
 		string,
-		{ value: string; images: WebComposerImage[] }
+		{
+			value: string;
+			images: WebComposerImage[];
+			mentions: string[];
+			suggestion: string | null;
+		}
 	>();
+	private readonly localImageUrls = new Map<string, string>();
 	private readonly targetSignal = signal<HostQueueTarget | null>(null);
 	private readonly current = signal<WebComposerState>({
 		value: "",
 		images: [],
+		mentions: [],
+		suggestion: null,
+		previousBeforeEnhance: null,
+		enhancing: false,
 		sendMode: "follow_up",
 		sending: false,
 		status: null,
 	});
+	private enhanceRequestId = 0;
 
 	readonly state: Accessor<WebComposerState> = this.current;
+	readonly target: Accessor<HostQueueTarget | null> = this.targetSignal;
 
 	constructor(deps: {
 		client: HostClient;
@@ -90,6 +107,9 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		this.chatSessions = deps.chatSessions;
 	}
 
+	resolveLocalImageUrl = (imageId: string): string | undefined =>
+		this.localImageUrls.get(imageId);
+
 	setTarget(target: HostQueueTarget | null): void {
 		const prev = this.targetSignal();
 		if (prev?.sessionKey === target?.sessionKey) return;
@@ -98,6 +118,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			this.drafts.set(prev.sessionKey, {
 				value: cur.value,
 				images: cur.images,
+				mentions: cur.mentions,
+				suggestion: cur.suggestion,
 			});
 		}
 		this.targetSignal.set(target);
@@ -106,12 +128,20 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			...s,
 			value: nextDraft?.value ?? "",
 			images: nextDraft?.images ?? [],
+			mentions: nextDraft?.mentions ?? [],
+			suggestion: nextDraft?.suggestion ?? null,
+			previousBeforeEnhance: null,
+			enhancing: false,
 			status: null,
 		}));
 	}
 
 	setValue(value: string): void {
-		this.current.update((s) => ({ ...s, value }));
+		this.current.update((s) => ({
+			...s,
+			value,
+			previousBeforeEnhance: null,
+		}));
 	}
 
 	setSendMode(sendMode: ChatQueueKind): void {
@@ -122,6 +152,121 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		this.current.update((s) => ({ ...s, status: null }));
 	}
 
+	addMention(filePath: string): void {
+		const normalized = filePath.trim();
+		if (!normalized) return;
+		this.current.update((s) =>
+			s.mentions.includes(normalized)
+				? s
+				: { ...s, mentions: [...s.mentions, normalized] },
+		);
+	}
+
+	removeMention(filePath: string): void {
+		this.current.update((s) => ({
+			...s,
+			mentions: s.mentions.filter((item) => item !== filePath),
+		}));
+	}
+
+	async searchProjectFiles(query: string): Promise<string[]> {
+		const projectId = this.targetSignal()?.projectId;
+		if (!projectId) return [];
+		try {
+			return await this.client.searchProjectFiles(projectId, query);
+		} catch {
+			return [];
+		}
+	}
+
+	setSuggestion(sessionKey: string, text: string | null): void {
+		const active = this.targetSignal();
+		const normalized = text?.trim() || null;
+		if (active?.sessionKey === sessionKey) {
+			this.current.update((s) => ({ ...s, suggestion: normalized }));
+		} else {
+			const prev = this.drafts.get(sessionKey);
+			this.drafts.set(sessionKey, {
+				value: prev?.value ?? "",
+				images: prev?.images ?? [],
+				mentions: prev?.mentions ?? [],
+				suggestion: normalized,
+			});
+		}
+	}
+
+	adoptSuggestion(): void {
+		const cur = this.current();
+		if (!cur.suggestion) return;
+		const combined = cur.value.trim()
+			? `${cur.value.trim()}\n${cur.suggestion}`
+			: cur.suggestion;
+		this.current.update((s) => ({
+			...s,
+			value: combined,
+			suggestion: null,
+			previousBeforeEnhance: null,
+		}));
+	}
+
+	dismissSuggestion(): void {
+		this.current.update((s) => ({ ...s, suggestion: null }));
+	}
+
+	async enhanceDraft(): Promise<void> {
+		const target = this.targetSignal();
+		const cur = this.current();
+		const raw = cur.value.trim();
+		if (!target || !raw || cur.enhancing) return;
+		const requestId = ++this.enhanceRequestId;
+		this.current.update((s) => ({ ...s, enhancing: true, status: null }));
+		try {
+			const enhanced = await this.client.enhancePrompt(
+				target.projectId,
+				raw,
+				null,
+			);
+			if (requestId !== this.enhanceRequestId) return;
+			const trimmed = enhanced.trim();
+			if (trimmed) {
+				this.current.update((s) => ({
+					...s,
+					value: trimmed,
+					previousBeforeEnhance: cur.value,
+				}));
+			}
+		} catch (error) {
+			if (requestId === this.enhanceRequestId) {
+				const message = error instanceof Error ? error.message : String(error);
+				this.current.update((s) => ({ ...s, status: message }));
+				this.toasts.show({
+					variant: "error",
+					title: t("chat.enhancePromptFailed"),
+					description: message,
+				});
+			}
+		} finally {
+			if (requestId === this.enhanceRequestId) {
+				this.current.update((s) => ({ ...s, enhancing: false }));
+			}
+		}
+	}
+
+	cancelEnhance(): void {
+		this.enhanceRequestId += 1;
+		this.current.update((s) => ({ ...s, enhancing: false }));
+	}
+
+	undoEnhance(): void {
+		const prev = this.current().previousBeforeEnhance;
+		if (!prev) return;
+		this.current.update((s) => ({
+			...s,
+			value: prev,
+			previousBeforeEnhance: null,
+		}));
+	}
+
 	async addFiles(files: readonly File[]): Promise<void> {
 		const imageFiles = files.filter((f) => f.type.startsWith("image/"));
 		if (imageFiles.length === 0) return;
@@ -129,16 +274,19 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		for (const file of imageFiles) {
 			try {
 				const data = await readFileAsBase64(file);
+				const id = randomId();
+				const mimeType = file.type || "image/png";
+				this.localImageUrls.set(id, `data:${mimeType};base64,${data}`);
 				loaded.push({
-					id: randomId(),
+					id,
 					name: file.name || "image.png",
-					mimeType: file.type || "image/png",
+					mimeType,
 					data,
 				});
 			} catch {
 				this.toasts.show({
 					variant: "error",
-					title: "Failed to read image",
+					title: t("common.loadFailed"),
 					description: file.name,
 				});
 			}
@@ -188,6 +336,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			this.drafts.set(target.sessionKey, {
 				value: [text, prev?.value].filter(Boolean).join("\n\n"),
 				images: prev?.images ?? [],
+				mentions: prev?.mentions ?? [],
+				suggestion: prev?.suggestion ?? null,
 			});
 		}
 	}
@@ -196,7 +346,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		const target = this.targetSignal();
 		if (!target) return;
 		const cur = this.current();
-		const text = cur.value.trim();
+		const text = formatOutgoingText(cur.value, cur.mentions);
 		if (!text && cur.images.length === 0) return;
 
 		const wireImages: ChatImageAttachment[] = cur.images.map((img) => ({
@@ -208,11 +358,13 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}));
 		const submission = createChatSubmission(text, wireImages);
 
-		// Clear composer immediately for responsive feel; restore on error.
 		this.current.update((s) => ({
 			...s,
 			value: "",
 			images: [],
+			mentions: [],
+			suggestion: null,
+			previousBeforeEnhance: null,
 			sending: true,
 			status: null,
 		}));
@@ -236,8 +388,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			);
 			if (!prepared) {
 				throw new Error(
-					this.runConfig.state()?.error ||
-						"Failed to apply model or thinking configuration before sending.",
+					this.runConfig.state()?.error || t("common.unknownError"),
 				);
 			}
 
@@ -265,13 +416,12 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				clientRequestId,
 			);
 			if (outcome.type === "reply" && outcome.reply.success === false) {
-				throw new Error(outcome.reply.error || "Prompt rejected by Pi");
+				throw new Error(outcome.reply.error || t("common.unknownError"));
 			}
 			if (outcome.type === "unconfirmed") {
 				this.current.update((s) => ({
 					...s,
-					status:
-						"Delivery was not confirmed. Check the conversation before resending.",
+					status: t("chat.promptUnconfirmed"),
 				}));
 			}
 			void this.runConfig.refresh();
@@ -279,13 +429,14 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			const message = error instanceof Error ? error.message : String(error);
 			this.current.update((s) => ({
 				...s,
-				value: [text, s.value].filter(Boolean).join("\n\n"),
+				value: [cur.value, s.value].filter(Boolean).join("\n\n"),
 				images: [...cur.images, ...s.images],
+				mentions: [...cur.mentions, ...s.mentions],
 				status: message,
 			}));
 			this.toasts.show({
 				variant: "error",
-				title: "Send failed",
+				title: t("common.unknownError"),
 				description: message,
 			});
 		} finally {
@@ -304,7 +455,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			const message = error instanceof Error ? error.message : String(error);
 			this.toasts.show({
 				variant: "error",
-				title: "Failed to stop turn",
+				title: t("common.unknownError"),
 				description: message,
 			});
 		}

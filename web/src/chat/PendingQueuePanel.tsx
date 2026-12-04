@@ -1,44 +1,47 @@
+import { AlertTriangle, Clock, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import type { ChatQueueEntry } from "@shared/api/host-methods";
+
+import { t } from "../../../app/shell/i18n";
 
 export interface PendingQueuePanelProps {
 	entries: readonly ChatQueueEntry[];
 	onResend: (entryId: string) => void;
 	onUpdate: (entryId: string, text: string) => void;
 	onRemove: (entryId: string) => void;
-	onClearAll: () => void;
+	onClear: () => void;
 }
 
-function stateBadge(entry: ChatQueueEntry): {
+function statusBadge(entry: ChatQueueEntry): {
 	label: string;
-	className: string;
+	tone: string;
+	isWarning: boolean;
 } {
 	switch (entry.state.type) {
-		case "pending":
-			return {
-				label: "Queued",
-				className: "bg-secondary text-secondary-foreground",
-			};
-		case "sent_to_pi":
-			return {
-				label: "Sending",
-				className: "bg-primary/15 text-primary",
-			};
-		case "observed_by_pi":
-			return {
-				label: "Confirmed",
-				className: "bg-status-success/15 text-status-success",
-			};
 		case "unconfirmed":
 			return {
-				label: "Unconfirmed",
-				className: "bg-status-warning/20 text-status-warning",
+				label: t("chat.promptUnconfirmed"),
+				tone: "bg-status-warning/15 text-status-warning border-status-warning/30",
+				isWarning: true,
 			};
 		case "failed":
 			return {
-				label: "Failed",
-				className: "bg-destructive/15 text-destructive",
+				label: entry.state.error || t("common.unknownError"),
+				tone: "bg-destructive/15 text-destructive border-destructive/30",
+				isWarning: true,
+			};
+		case "sent_to_pi":
+			return {
+				label: t("common.processing"),
+				tone: "bg-primary/10 text-primary border-primary/25",
+				isWarning: false,
+			};
+		default:
+			return {
+				label: entry.kind === "steer" ? "Steer" : t("chat.followUp"),
+				tone: "bg-secondary text-secondary-foreground border-border",
+				isWarning: false,
 			};
 	}
 }
@@ -48,7 +51,7 @@ export function PendingQueuePanel({
 	onResend,
 	onUpdate,
 	onRemove,
-	onClearAll,
+	onClear,
 }: PendingQueuePanelProps) {
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editText, setEditText] = useState("");
@@ -60,71 +63,58 @@ export function PendingQueuePanel({
 		setEditText(entry.submission.text);
 	};
 
-	const saveEdit = (entryId: string) => {
+	const commitEdit = (entryId: string) => {
 		const trimmed = editText.trim();
 		if (trimmed) {
 			onUpdate(entryId, trimmed);
 		}
 		setEditingId(null);
+		setEditText("");
 	};
 
 	return (
-		<div
-			className="mx-auto w-full max-w-3xl px-3 pb-2 sm:px-4"
-			aria-label="Queued messages"
-		>
-			<div className="rounded-xl border border-border bg-card/95 p-2.5 shadow-xs">
-				<div className="mb-1.5 flex items-center justify-between px-1">
-					<span className="text-[11px] font-medium text-muted-foreground">
-						Queued ({entries.length})
+		<div className="border-t border-border/80 bg-card/90 px-3 py-2 sm:px-6">
+			<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+				<div className="flex items-center justify-between text-[11px] text-muted-foreground">
+					<span className="inline-flex items-center gap-1.5 font-medium">
+						<Clock className="h-3.5 w-3.5" />
+						<span>
+							{entries.length} {t("common.messages")}
+						</span>
 					</span>
-					{entries.length > 1 ? (
-						<button
-							type="button"
-							onClick={onClearAll}
-							className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-hover hover:text-destructive transition-colors"
-						>
-							Clear all
-						</button>
-					) : null}
+					<button
+						type="button"
+						onClick={onClear}
+						className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-hover hover:text-destructive"
+					>
+						{t("common.remove")}
+					</button>
 				</div>
 
 				<div className="space-y-1.5">
 					{entries.map((entry) => {
-						const badge = stateBadge(entry);
-						const isUnconfirmed = entry.state.type === "unconfirmed";
-						const isFailed = entry.state.type === "failed";
-						const canResend = isUnconfirmed || isFailed;
-						const canEdit =
-							entry.state.type === "pending" ||
+						const badge = statusBadge(entry);
+						const isEditing = editingId === entry.id;
+						const canResend =
 							entry.state.type === "unconfirmed" ||
 							entry.state.type === "failed";
-						const isEditing = editingId === entry.id;
-
 						return (
 							<div
 								key={entry.id}
-								className={`rounded-lg border px-2.5 py-2 text-xs ${
-									isUnconfirmed
-										? "border-status-warning/40 bg-status-warning/5"
-										: isFailed
-											? "border-destructive/40 bg-destructive/5"
-											: "border-border/80 bg-background/70"
-								}`}
+								className="rounded-lg border border-border/80 bg-background px-3 py-2 text-xs"
 							>
 								<div className="flex items-start justify-between gap-2">
 									<div className="min-w-0 flex-1">
-										<div className="mb-1 flex flex-wrap items-center gap-1.5">
-											<span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-												{entry.kind === "steer" ? "Steer" : "Follow-up"}
-											</span>
+										<div className="mb-1 flex min-w-0 items-center gap-1.5">
 											<span
-												className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${badge.className}`}
+												className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.tone}`}
 											>
-												{badge.label}
+												{badge.isWarning ? (
+													<AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+												) : null}
+												<span className="truncate">{badge.label}</span>
 											</span>
 										</div>
-
 										{isEditing ? (
 											<div className="mt-1 flex gap-1.5">
 												<input
@@ -132,76 +122,56 @@ export function PendingQueuePanel({
 													value={editText}
 													onChange={(e) => setEditText(e.target.value)}
 													onKeyDown={(e) => {
-														if (e.key === "Enter") saveEdit(entry.id);
+														if (e.key === "Enter") commitEdit(entry.id);
 														if (e.key === "Escape") setEditingId(null);
 													}}
-													className="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-													autoFocus
+													className="min-w-0 flex-1 rounded border border-input bg-card px-2 py-1 text-xs text-foreground focus:border-ring focus:outline-none"
 												/>
 												<button
 													type="button"
-													onClick={() => saveEdit(entry.id)}
-													className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
+													onClick={() => commitEdit(entry.id)}
+													className="rounded bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground"
 												>
-													Save
-												</button>
-												<button
-													type="button"
-													onClick={() => setEditingId(null)}
-													className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-hover"
-												>
-													Cancel
+													{t("common.save")}
 												</button>
 											</div>
 										) : (
-											<p className="line-clamp-2 whitespace-pre-wrap break-words text-foreground">
+											<p className="whitespace-pre-wrap break-words text-foreground">
 												{entry.submission.text}
 											</p>
 										)}
-
-										{isUnconfirmed ? (
-											<p className="mt-1 text-[11px] text-status-warning">
-												Delivery was not confirmed after reconnect. Click Resend
-												to send again.
-											</p>
-										) : null}
-										{isFailed && entry.state.type === "failed" ? (
-											<p className="mt-1 text-[11px] text-destructive">
-												{entry.state.error}
-											</p>
-										) : null}
 									</div>
 
-									{!isEditing ? (
-										<div className="flex shrink-0 items-center gap-1">
-											{canResend ? (
-												<button
-													type="button"
-													onClick={() => onResend(entry.id)}
-													className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 transition-opacity"
-												>
-													Resend
-												</button>
-											) : null}
-											{canEdit ? (
-												<button
-													type="button"
-													onClick={() => startEdit(entry)}
-													className="rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
-												>
-													Edit
-												</button>
-											) : null}
+									<div className="flex shrink-0 items-center gap-1">
+										{canResend ? (
 											<button
 												type="button"
-												onClick={() => onRemove(entry.id)}
-												aria-label="Remove queued message"
-												className="rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+												onClick={() => onResend(entry.id)}
+												className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:opacity-90"
 											>
-												✕
+												<RotateCw className="h-3 w-3" />
+												<span>{t("common.retry")}</span>
 											</button>
-										</div>
-									) : null}
+										) : null}
+										{!isEditing && entry.state.type === "pending" ? (
+											<button
+												type="button"
+												onClick={() => startEdit(entry)}
+												aria-label={t("navigation.rename")}
+												className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+											>
+												<Pencil className="h-3.5 w-3.5" />
+											</button>
+										) : null}
+										<button
+											type="button"
+											onClick={() => onRemove(entry.id)}
+											aria-label={t("common.remove")}
+											className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+										>
+											<Trash2 className="h-3.5 w-3.5" />
+										</button>
+									</div>
 								</div>
 							</div>
 						);
