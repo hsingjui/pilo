@@ -14,6 +14,7 @@ import {
 	type WebSocketLike,
 } from "@shared/api/host-transport";
 import type { PiloClientEventMessage } from "@shared/api/pilo-client";
+import { createTranscriptSubscriptions } from "../../web/transcript-subscriptions";
 
 class FakeScheduler implements SchedulerLike {
 	private currentTime = 1_000;
@@ -555,6 +556,76 @@ describe("HttpTransport & HostClient", () => {
 		assert.equal(sockets.length, 1);
 		assert.ok(states.includes("incompatible"));
 
+		transport.dispose();
+	});
+
+	it("shares one WebSocket session subscription between transcript and run config", () => {
+		const socket = new FakeSocket("wss://host.example", []);
+		const transport = new HttpTransport({
+			origin: "https://host.example",
+			hostId: "host-a",
+			tokens: { getToken: () => "token" },
+			scheduler: new FakeScheduler(),
+			createWebSocket: () => socket,
+			fetch: async () => jsonResponse(200, {}),
+		});
+		const client = new HostClient(transport);
+		const key = '["p","draft"]';
+		const transcriptVersions: number[] = [];
+		const recovered: string[] = [];
+		const received: string[] = [];
+		const transcripts = createTranscriptSubscriptions(client, {
+			receiveSessionPatches(patches) {
+				for (const patch of patches) transcriptVersions.push(patch.version);
+			},
+			async resync(sessionKey) {
+				if (sessionKey) recovered.push(sessionKey);
+			},
+		});
+		transcripts.watch([key]);
+		socket.emitMessage(makeHello());
+		const stopRunConfig = client.subscribeSession(key, 0, (message) =>
+			received.push(
+				message.type === "session.patch" ? message.kind : message.type,
+			),
+		);
+		transcripts.watch([key]);
+		const sent = () => socket.sent.map((frame) => JSON.parse(frame).type);
+		assert.deepEqual(sent(), ["session.subscribe"]);
+
+		socket.emitMessage({
+			type: "session.patch",
+			sessionKey: key,
+			version: 1,
+			kind: "run_config",
+			body: {},
+		});
+		socket.emitMessage({
+			type: "session.patch",
+			sessionKey: key,
+			version: 2,
+			kind: "transcript",
+			body: {},
+		});
+		socket.emitMessage({
+			type: "session.snapshot",
+			sessionKey: key,
+			version: 260,
+			state: {},
+		});
+		assert.deepEqual(transcriptVersions, [1, 2]);
+		assert.deepEqual(received, [
+			"run_config",
+			"transcript",
+			"session.snapshot",
+		]);
+		assert.deepEqual(recovered, [key]);
+
+		transcripts.watch([]);
+		assert.deepEqual(sent(), ["session.subscribe"]);
+		stopRunConfig();
+		assert.deepEqual(sent(), ["session.subscribe", "session.unsubscribe"]);
+		transcripts.dispose();
 		transport.dispose();
 	});
 

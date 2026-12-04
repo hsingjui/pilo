@@ -622,8 +622,8 @@ export class HttpTransport implements HostTransport {
 	): () => void {
 		if (this.disposed) return () => undefined;
 		let entry = this.sessionListeners.get(sessionKey);
-		const isFirst = !entry;
 		const normalizedSince = Math.max(0, Math.floor(since));
+		const needsSubscription = !entry || normalizedSince < entry.since;
 		if (!entry) {
 			entry = { since: normalizedSince, listeners: new Set() };
 			this.sessionListeners.set(sessionKey, entry);
@@ -632,14 +632,16 @@ export class HttpTransport implements HostTransport {
 		}
 		entry.listeners.add(listener);
 		this.ensureSocket();
-		if (this.socketReady && this.socket?.readyState === WS_OPEN) {
-			if (isFirst || normalizedSince <= entry.since) {
-				this.sendSocketJson({
-					type: "session.subscribe",
-					sessionKey,
-					since: entry.since,
-				});
-			}
+		if (
+			needsSubscription &&
+			this.socketReady &&
+			this.socket?.readyState === WS_OPEN
+		) {
+			this.sendSocketJson({
+				type: "session.subscribe",
+				sessionKey,
+				since: entry.since,
+			});
 		}
 		return () => {
 			const current = this.sessionListeners.get(sessionKey);

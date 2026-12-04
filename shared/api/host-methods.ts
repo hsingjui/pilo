@@ -31,6 +31,26 @@ export type ChatQueueEntry = {
 
 export type ChatQueueReceipt = { entryId?: string; version: number };
 
+export type RunConfigIntent = {
+	model: Pick<PiModel, "provider" | "id"> | null;
+	thinking: PiThinkingLevel | null;
+	sendMode: PersistedComposerSendMode;
+	version: number;
+};
+
+export type RunConfigPartial = {
+	model?: NonNullable<RunConfigIntent["model"]>;
+	thinking?: PiThinkingLevel | null;
+	sendMode?: PersistedComposerSendMode;
+};
+
+export type RunConfig = {
+	desired: RunConfigIntent;
+	applied: RunConfigIntent;
+	pending: boolean;
+	error: string | null;
+};
+
 export type SessionPatchKind =
 	| "queue"
 	| "binding"
@@ -64,6 +84,7 @@ export type SessionSyncResult =
 	  };
 
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
+import type { PersistedComposerSendMode } from "@shared/chat/send-mode";
 import type {
 	ConnectionHealth,
 	ConnectionTestResult,
@@ -714,6 +735,14 @@ export type HostApiMethods = {
 		params: { sessionKey: string };
 		result: { entries: ChatQueueEntry[]; version: number };
 	};
+	"chat.runConfig.set": {
+		params: { sessionKey: string; partial: RunConfigPartial };
+		result: { version: number };
+	};
+	"chat.runConfig.get": {
+		params: { sessionKey: string };
+		result: RunConfig;
+	};
 	"session.sync": {
 		params: { sessionKey: string; since: number; waitMs?: number };
 		result: SessionSyncResult;
@@ -849,6 +878,8 @@ export const HOST_API_METHOD_META: Record<
 	"chat.queue.clear": { scope: "chat", kind: "json" },
 	"chat.queue.resend": { scope: "chat", kind: "json" },
 	"chat.queue.get": { scope: "chat", kind: "json" },
+	"chat.runConfig.set": { scope: "chat", kind: "json" },
+	"chat.runConfig.get": { scope: "chat", kind: "json" },
 	"session.sync": { scope: "chat", kind: "json" },
 	"files.search": { scope: "chat", kind: "json" },
 	"files.image": { scope: "chat", kind: "binary_out" },

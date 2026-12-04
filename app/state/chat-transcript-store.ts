@@ -762,8 +762,15 @@ export class ChatTranscriptStore {
 		}
 	}
 
-	resync() {
-		for (const transcript of this.temporary.values()) void transcript.resync();
+	resync(sessionKey?: string): Promise<boolean | void> {
+		if (sessionKey === undefined) {
+			for (const transcript of this.temporary.values())
+				void transcript.resync();
+		} else {
+			const temporary = this.temporary.get(sessionKey);
+			if (temporary) return temporary.resync();
+			if (this.target?.sessionKey !== sessionKey) return Promise.resolve();
+		}
 		if (
 			this.target &&
 			!this.cursor.reading &&
@@ -796,14 +803,7 @@ export class ChatTranscriptStore {
 		return key ? [...this.temporaryKeys(), key] : this.temporaryKeys();
 	});
 
-	pollSession(sessionKey: string, waitMs: number): Promise<boolean> {
-		const transcript =
-			this.temporary.get(sessionKey) ??
-			(this.target?.sessionKey === sessionKey ? this : undefined);
-		return transcript?.syncTarget(waitMs) ?? Promise.resolve(false);
-	}
-
-	private async syncTarget(waitMs?: number): Promise<boolean> {
+	private async syncTarget(): Promise<boolean> {
 		const { cursor, target } = this;
 		if (!target || cursor.reading || cursor.syncing) return false;
 		cursor.syncing = true;
@@ -813,7 +813,6 @@ export class ChatTranscriptStore {
 				const result = await this.client.syncSession(
 					target.sessionKey,
 					cursor.version,
-					waitMs,
 				);
 				if (this.cursor !== cursor) return false;
 				if (cursor.reading) {
@@ -839,11 +838,10 @@ export class ChatTranscriptStore {
 						}
 					}
 				}
-				waitMs = undefined;
 			} while (this.cursor === cursor && cursor.needed && !cursor.reading);
 			return this.cursor === cursor && this.current().status !== "failed";
 		} catch {
-			// Keep the cursor so the next notice, reconnect, or poll retries the gap.
+			// Keep the cursor so the next notice or reconnect retries the gap.
 			return false;
 		} finally {
 			cursor.syncing = false;

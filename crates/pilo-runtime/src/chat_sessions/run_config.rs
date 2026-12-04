@@ -542,7 +542,7 @@ mod tests {
         let runtime = Runtime::new(paths.clone()).unwrap();
         add_project(&runtime).await;
         let sink = super::super::event_sink::ChatEventSink {
-            turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
+            turn: Arc::new(super::super::turn_projection::SessionTurn::new(&key, true)),
             events: runtime.events.clone(),
             session_key: key.clone(),
             project_id: project.to_owned(),
