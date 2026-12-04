@@ -4,7 +4,15 @@ on:
   push:
     tags:
       - "v*"
+  schedule:
+    - cron: "42 0 * * *"
+      timezone: Asia/Shanghai
   workflow_dispatch:
+    inputs:
+      publish_nightly:
+        description: Publish Nightly from main (leave off to only build artifacts)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,8 +30,13 @@ jobs:
     name: Validate release metadata
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      nightly_version: ${{ steps.version.outputs.nightly_version }}
       nsh_manifest: ${{ steps.version.outputs.nsh_manifest }}
 
     steps:
@@ -34,73 +47,29 @@ jobs:
         id: version
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly) }}
           NSH_UPDATE_PUBLIC_KEY: ${{ vars.NSH_UPDATE_PUBLIC_KEY }}
-        run: |
-          python3 - <<'PY'
-          import base64
-          import json
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
+        run: python3 scripts/release-version.py prepare
 
-          def toml(path):
-              return tomllib.loads(Path(path).read_text(encoding="utf-8"))
-
-          workspace = toml("Cargo.toml")["workspace"]
-          version = workspace["package"]["version"]
-          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", version):
-              raise SystemExit(f"Unsupported release version: {version!r}")
-
-          def check(label, actual, expected=version):
-              if actual != expected:
-                  raise SystemExit(f"{label}: expected {expected!r}, got {actual!r}")
-
-          desktop = toml("crates/pilo-desktop/Cargo.toml")["package"]
-          check("crates/pilo-desktop/Cargo.toml", desktop["version"])
-          nsh_manifest = json.loads(Path("nsh.json").read_text(encoding="utf-8"))
-          check("nsh.json", nsh_manifest["version"])
-          # Local dev runs against app.hsingjui.pilo.dev to stay isolated from installed Pilo.
-          nsh_manifest["name"] = "Pilo"
-          nsh_manifest["id"] = "app.hsingjui.pilo"
-          check("web/nsh.json", json.loads(Path("web/nsh.json").read_text(encoding="utf-8"))["version"])
-          members = [toml(f"{path}/Cargo.toml")["package"]["name"] for path in workspace["members"]]
-          # The bundled CLI is built separately with the root lockfile.
-          desktop_members = [name for name in members if name != "pilo-cli"]
-          for path, names in [
-              ("Cargo.lock", members),
-              ("crates/pilo-desktop/Cargo.lock", [*desktop_members, desktop["name"]]),
-          ]:
-              local_packages = {pkg["name"]: pkg["version"] for pkg in toml(path)["package"] if "source" not in pkg}
-              for name in names:
-                  check(f"{path} ({name})", local_packages.get(name))
-
-          if os.environ["GITHUB_REF_TYPE"] == "tag":
-              check("Release tag", os.environ["GITHUB_REF_NAME"], f"v{version}")
-
-          public_key = os.environ["NSH_UPDATE_PUBLIC_KEY"].strip()
-          if public_key:
-              try:
-                  if len(base64.b64decode(public_key, validate=True)) != 32:
-                      raise ValueError()
-              except ValueError:
-                  raise SystemExit("NSH_UPDATE_PUBLIC_KEY must contain an nsh keygen .pub file")
-              nsh_manifest["updater"] = {"github": os.environ["GITHUB_REPOSITORY"], "publicKey": public_key}
-          elif os.environ["GITHUB_REF_TYPE"] == "tag":
-              raise SystemExit("Missing GitHub Actions variable: NSH_UPDATE_PUBLIC_KEY")
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print(f"version={version}", file=output)
-              print(f"nsh_manifest={json.dumps(nsh_manifest)}", file=output)
-          print(f"Building Pilo {version}")
-          PY
+      - name: Pin Nightly version for reruns
+        if: steps.version.outputs.save_nightly_version == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pilo-nightly-version
+          path: ${{ runner.temp }}/pilo-nightly-version/version.txt
+          if-no-files-found: error
+          retention-days: 30
 
   runtimes:
     name: Build server runtimes
     needs: preflight
     uses: ./.github/workflows/server-runtimes.yml
+    with:
+      nightly_version: ${{ needs.preflight.outputs.nightly_version }}
 
   webui:
+    needs: preflight
     name: Package WebUI
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -120,7 +89,11 @@ jobs:
           version: ${{ env.NSH_VERSION }}
 
       - name: Build nsh WebUI
-        run: node scripts/build-nsh-web.mjs
+        env:
+          NIGHTLY_VERSION: ${{ needs.preflight.outputs.nightly_version }}
+        run: |
+          python3 scripts/release-version.py stamp "$NIGHTLY_VERSION"
+          node scripts/build-nsh-web.mjs
 
       - name: Upload WebUI
         uses: actions/upload-artifact@v7
@@ -128,6 +101,7 @@ jobs:
           name: pilo-webui
           path: dist/
           if-no-files-found: error
+          overwrite: ${{ needs.preflight.outputs.nightly_version != '' }}
           retention-days: 14
 
   build:
@@ -160,6 +134,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Stamp Nightly workspace version
+        if: needs.preflight.outputs.nightly_version != ''
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/release-version.py stamp "$VERSION"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -429,16 +408,23 @@ jobs:
           name: ${{ env.ASSET }}
           path: release-assets/*
           if-no-files-found: error
+          overwrite: ${{ needs.preflight.outputs.nightly_version != '' }}
           retention-days: 14
 
   publish:
-    name: Create GitHub Release draft
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    name: Publish Nightly or create release draft
+    if: needs.preflight.outputs.release_tag != ''
     needs: [preflight, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: ${{ needs.preflight.outputs.release_tag == 'nightly' && 'release-nightly-publish' || format('release-publish-{0}', github.run_id) }}
+      queue: max
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
 
     steps:
       - name: Checkout
@@ -449,7 +435,7 @@ jobs:
       - name: Download desktop packages
         uses: actions/download-artifact@v8
         with:
-          pattern: Pilo-v*
+          pattern: Pilo-v${{ env.VERSION }}-*
           path: release-assets
           merge-multiple: true
 
@@ -471,6 +457,14 @@ jobs:
         run: |
           set -euo pipefail
           : "${TAURI_SIGNING_PRIVATE_KEY:?Missing GitHub Actions secret: TAURI_SIGNING_PRIVATE_KEY}"
+          for file in "Pilo-v$VERSION-windows-x64-setup.exe" "Pilo-Portable-$VERSION-windows-x86_64.zip" \
+            "Pilo-v$VERSION-macos-arm64.dmg" "Pilo-$VERSION-macos-aarch64.tar.gz" \
+            "Pilo-$VERSION-linux-x86_64.tar.gz" "Pilo-v$VERSION-linux-x64."{deb,rpm,AppImage}; do
+            if [[ ! -s "release-assets/$file" ]]; then
+              echo "Missing release asset: $file" >&2
+              exit 1
+            fi
+          done
           for package in release-assets/*; do
             test -s "$package"
             "$RUNNER_TEMP/pilo-release-signer/node_modules/.bin/tauri" signer sign "$package"
@@ -485,7 +479,6 @@ jobs:
       - name: Generate and sign nsh update manifest
         shell: bash
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
           NSH_MANIFEST: ${{ needs.preflight.outputs.nsh_manifest }}
           NSH_UPDATE_PRIVATE_KEY: ${{ secrets.NSH_UPDATE_PRIVATE_KEY }}
         run: |
@@ -504,16 +497,22 @@ jobs:
           )
           for archive in "${archives[@]}"; do test -s "$archive"; done
           nsh update-manifest --entry . --key "$key" --out release-assets \
-            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG" \
             "${archives[@]}"
           test -s release-assets/latest.json
           test -s release-assets/latest.json.sig
 
+      - name: Publish Nightly
+        if: env.RELEASE_TAG == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish-nightly.py
+
       - name: Create draft
+        if: env.RELEASE_TAG != 'nightly'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
           base_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
@@ -524,13 +523,6 @@ jobs:
           linux_deb="Pilo-$GITHUB_REF_NAME-linux-x64.deb"
           linux_rpm="Pilo-$GITHUB_REF_NAME-linux-x64.rpm"
           linux_appimage="Pilo-$GITHUB_REF_NAME-linux-x64.AppImage"
-          for file in "$windows_installer" "$windows_portable" "$macos_dmg" "$linux_archive" \
-            "$linux_deb" "$linux_rpm" "$linux_appimage"; do
-            if [[ ! -s "release-assets/$file" ]]; then
-              echo "Missing release asset: $file" >&2
-              exit 1
-            fi
-          done
 
           flags=(--draft --verify-tag --title "Pilo $GITHUB_REF_NAME")
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then

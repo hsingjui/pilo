@@ -6,6 +6,7 @@ import {
 	openUrl as defaultOpenUrl,
 	platform,
 	signal,
+	Storage,
 	untracked,
 } from "nsh";
 import { Application } from "nsh/desktop";
@@ -27,6 +28,8 @@ export const RELEASES_URL = `${REPOSITORY_URL}/releases`;
 const GITHUB_RELEASE_API_URL =
 	"https://api.github.com/repos/hsingjui/pilo/releases/tags";
 const RELEASE_NOTES_TIMEOUT_MS = 15_000;
+const NIGHTLY_CHANNEL = "nightly";
+const NIGHTLY_UPDATES_KEY = "pilo.receiveNightlyUpdates";
 
 export type DesktopUpdateStatus =
 	| "idle"
@@ -53,6 +56,7 @@ export interface DesktopUpdaterApi {
 export type ReleaseNotesFetcher = (
 	tag: string,
 	signal: AbortSignal,
+	version: string,
 ) => Promise<string | null>;
 
 export interface DesktopUpdateOptions {
@@ -80,8 +84,9 @@ export function formatUpdateError(caught: unknown): string {
 	return message || t("about.updateFailed");
 }
 
-/** Normalizes a version string to its GitHub Release tag (`0.4.2` → `v0.4.2`). */
+/** Stable releases have a versioned tag; Nightly builds share one release page. */
 export function releaseTagForVersion(version: string): string {
+	if (/^v?\d+\.\d+\.\d+-nightly\.\d+$/.test(version)) return NIGHTLY_CHANNEL;
 	return version.startsWith("v") ? version : `v${version}`;
 }
 
@@ -122,6 +127,7 @@ export function formatUpdateMegabytes(bytes: number, locale: string): string {
 async function fetchGitHubReleaseNotes(
 	tag: string,
 	abortSignal: AbortSignal,
+	version: string,
 ): Promise<string | null> {
 	const response = await fetch(
 		`${GITHUB_RELEASE_API_URL}/${encodeURIComponent(tag)}`,
@@ -141,6 +147,13 @@ async function fetchGitHubReleaseNotes(
 		(typeof data.body !== "string" && data.body !== null)
 	) {
 		throw new Error("Invalid GitHub Release body");
+	}
+	if (
+		tag === NIGHTLY_CHANNEL &&
+		(!("name" in data) || data.name !== `Pilo Nightly v${version}`)
+	) {
+		// The rolling release may already describe a newer build than the dialog.
+		return null;
 	}
 	return data.body?.trim() || null;
 }
@@ -179,7 +192,28 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 	const error = signal<string | null>(null);
 	const downloadedBytes = signal(0);
 	const downloadTotalBytes = signal<number | null>(null);
+	const receiveNightly = signal<boolean | null>(null);
+	const savingNightly = signal(false);
+	const nightlyLoaded = Storage.getItem(NIGHTLY_UPDATES_KEY).then(
+		(saved) => receiveNightly.set(saved === "1"),
+		(caught: unknown) => {
+			console.error("Failed to load update preference", caught);
+			receiveNightly.set(false);
+		},
+	);
+	const canChangeNightly = computed(() => {
+		const current = status();
+		return (
+			receiveNightly() !== null &&
+			!savingNightly() &&
+			current !== "checking" &&
+			current !== "downloading" &&
+			current !== "installing" &&
+			current !== "ready_to_restart"
+		);
+	});
 
+	let disposed = false;
 	let checking = false;
 	let openOnAvailable = false;
 	let installing = false;
@@ -198,6 +232,7 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 	};
 
 	const checkForUpdates = async ({ openDialog = true } = {}) => {
+		if (disposed || savingNightly()) return;
 		if (installing || status() === "ready_to_restart") {
 			if (openDialog) dialogOpen.set(true);
 			return;
@@ -221,8 +256,20 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 		downloadTotalBytes.set(null);
 
 		try {
-			const update = await updater.checkForUpdate({ locale: appLocale() });
+			await nightlyLoaded;
 			if (currentRequest !== requestId) return;
+			const locale = appLocale();
+			let update = await updater.checkForUpdate({ locale });
+			if (currentRequest !== requestId) return;
+			// nsh downloads the result of the last check, so only check Nightly
+			// after confirming that there is no newer stable release.
+			if (!update && receiveNightly()) {
+				update = await updater.checkForUpdate({
+					channel: NIGHTLY_CHANNEL,
+					locale,
+				});
+				if (currentRequest !== requestId) return;
+			}
 			if (!update) {
 				status.set("latest");
 				return;
@@ -245,8 +292,20 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 		}
 	};
 
+	const setReceiveNightly = async (enabled: boolean) => {
+		if (disposed || !canChangeNightly() || receiveNightly() === enabled) return;
+		savingNightly.set(true);
+		try {
+			await Storage.setItem(NIGHTLY_UPDATES_KEY, enabled ? "1" : "0");
+			receiveNightly.set(enabled);
+		} finally {
+			savingNightly.set(false);
+		}
+		await checkForUpdates({ openDialog: false });
+	};
+
 	const previewUpdate = () => {
-		if (!isDev || installing) return;
+		if (!isDev || installing || savingNightly()) return;
 		requestId++;
 		checking = false;
 		previewMode.set(true);
@@ -277,6 +336,7 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 	};
 
 	const installUpdate = async (onNotice?: (message: string) => void) => {
+		if (savingNightly()) return;
 		if (isDev && previewMode()) {
 			onNotice?.(t("settings.updatePreviewOnly"));
 			return;
@@ -330,6 +390,7 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 	};
 
 	const dispose = () => {
+		disposed = true;
 		requestId++;
 		checking = false;
 	};
@@ -354,6 +415,9 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 		hasActiveWork,
 		isDev,
 		fetchReleaseNotes,
+		receiveNightly,
+		canChangeNightly,
+		setReceiveNightly,
 		openUrl: updater.openUrl,
 		setDialogOpen,
 		checkForUpdates,
@@ -409,7 +473,7 @@ export function createReleaseNotes(
 			RELEASE_NOTES_TIMEOUT_MS,
 		);
 
-		void fetchNotes(tag, controller.signal)
+		void fetchNotes(tag, controller.signal, targetVersion)
 			.then((notes) => {
 				if (active) {
 					result.set({

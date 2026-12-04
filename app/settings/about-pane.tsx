@@ -1,6 +1,7 @@
 import { appInfo, cleanup, Image, openUrl, Text, View } from "nsh";
 
 import appIcon from "../assets/app-icon.png";
+import { AppToaster, showToast } from "../shell/app-toasts";
 import type { DesktopShell } from "../shell/desktop-shell";
 import {
 	createDesktopUpdate,
@@ -12,6 +13,7 @@ import { t } from "../shell/i18n";
 import { UpdateDialog } from "../shell/update-dialog";
 import { Icon } from "../ui/icon";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import {
 	SettingsActionButton,
 	SettingsRow,
@@ -30,6 +32,7 @@ export function AboutPane(props: {
 	update?: DesktopUpdate;
 }) {
 	const { version } = appInfo();
+	const toasts = AppToaster();
 	const openExternal = props.shell?.openExternal ?? openUrl;
 	const ownedUpdate = props.update
 		? null
@@ -182,6 +185,27 @@ export function AboutPane(props: {
 							</SettingsActionButton>
 						) : null}
 					</View>
+				</SettingsRow>
+				<SettingsRow
+					label={t("settings.nightlyUpdates")}
+					helper={t("settings.nightlyUpdatesHelp")}
+				>
+					{() => (
+						<Switch
+							testID="settings-nightly-updates"
+							accessibilityLabel={t("settings.nightlyUpdates")}
+							checked={update.receiveNightly() ?? false}
+							disabled={!update.canChangeNightly()}
+							onChange={({ checked }) => {
+								void update.setReceiveNightly(checked).catch(() =>
+									showToast(toasts, {
+										variant: "error",
+										title: t("settings.nightlyUpdatesSaveFailed"),
+									}),
+								);
+							}}
+						/>
+					)}
 				</SettingsRow>
 				<SettingsRow label={t("settings.releaseNotes")} ghostEdge="both">
 					<SettingsActionButton

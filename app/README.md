@@ -237,9 +237,9 @@ Once the workflow is on the default branch, open **Actions → Release → Run w
 in GitHub and select the branch to build. Download the packages from that run's
 **Artifacts**: a Windows x64
 installer and portable ZIP, an Apple Silicon DMG and app tarball, and a Linux
-x64 tarball (GTK 4.14 or later). Manual runs never create a GitHub Release or
-an update manifest. They embed the update source only when the public key below
-is configured.
+x64 tarball (GTK 4.14 or later). Manual builds only upload workflow artifacts
+unless you select **Publish Nightly from main**. They embed the update source
+only when the public key below is configured.
 
 For a release, make sure the root `Cargo.toml` workspace version matches
 `nsh.json`, the desktop `Cargo.toml`, and the local package entries in both
@@ -283,6 +283,32 @@ publishes both alongside the archives it hashes: the Windows portable ZIP,
 the macOS app tarball, and the Linux tarball. Neither the DMG nor the Windows
 installer is an in-place update archive. Drafts and prereleases are not offered
 by the default GitHub update source.
+
+### Nightly builds
+
+At 00:42 `Asia/Shanghai`, **Release** builds `main` and updates the rolling
+[Nightly prerelease](https://github.com/hsingjui/pilo/releases/tag/nightly). To
+publish on demand, run the same workflow from `main` with **Publish Nightly
+from main** selected. Other branches can build artifacts but cannot publish
+Nightly.
+
+The workflow takes the next patch after the latest published stable release
+and appends `-nightly.<run_number>` (e.g. `0.6.3-nightly.142` after `0.6.2`).
+It stamps that version into CI checkouts only, and reuses it on reruns. All
+three desktop packages are built and signed before the channel changes.
+Only the live manifest and its signature are replaced; uploaded packages keep
+their names and bytes. Before replacing the live files, the publisher backs up
+the current signed pair on GitHub. If interrupted, the next publish attempt
+repairs the feed before trying to advance it. The release retains the latest
+three published builds. Use the commit link in the release notes for the
+current build’s source, not the GitHub-generated archive for the rolling tag.
+
+In **Settings → About → Updates**, turn on **Receive Nightly updates**. The
+app checks for stable updates first and checks Nightly only when no newer
+stable release is offered. Turning the switch off stops Nightly checks; the
+app will not downgrade. The setting is local to the desktop app.
+
+### Installed packages
 
 On Windows, the installer puts the app in the `pilo-app` subdirectory so the
 updater replaces only Pilo's files, not Inno Setup's uninstall files. For

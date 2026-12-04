@@ -10,12 +10,14 @@
 
 ## nsh 发布打包
 
-- **触发**：`.github/workflows/release.yml` 支持手动构建与 `v*` tag 推送。手动操作只上传 Artifacts；版本匹配的 tag 在三个构建全部成功后创建草稿。
+- **触发**：`.github/workflows/release.yml` 的普通手动构建只上传 Artifacts；版本匹配的 `v*` tag 在三个构建全部成功后创建草稿；定时或从 `main` 手动选择 `publish_nightly` 时更新 `nightly` 预发行。
 - **入口**：`nsh package --target <macos|windows|linux> --out .nsh/release`。该命令只生成 nsh 应用；发布包还需要 `scripts/build-nsh-web.mjs` 的 `dist/` 和同次 run 的 `pilo-server-runtimes` artifact。
 - **资源布局**：macOS 在 `Pilo.app/Contents/Resources/`，Windows/Linux 在 `Pilo/` 内与可执行文件同级。WebUI 放 `webui/`，四个运行时放 `runtime/`，Unix 打包保留可执行权限。
-- **失败条件**：版本文件不一致、tag 不匹配、`dist/index.html` 或任一运行时文件缺失、发布或更新签名密钥缺失或签名失败时，不产出 Release 草稿。
-- **发布签名**：手动构建只上传各平台包，不生成 `.sig`；tag 构建在创建草稿前用原 Tauri 签名密钥给每个最终下载包生成同名 `.sig`。这些签名用于下载验签，不替代 macOS 应用的 ad hoc 签名。旧 Tauri 用户手动安装一次 nsh 版，不提供旧版更新清单。
-- **nsh 更新**：同一份注入了 `NSH_UPDATE_PUBLIC_KEY` 和 GitHub 更新源的 `nsh.json` 用于打包及生成清单。用 `NSH_UPDATE_PRIVATE_KEY` 签 `latest.json.sig`；清单只引用最终的 Windows 便携 ZIP、macOS `.app` tarball 和 Linux tarball，不引用安装器或 DMG。三个更新包的文件名用不带 `v` 的版本（如 `Pilo-0.4.1-linux-x86_64.tar.gz`），下载基址用带 `v` 的 tag。否则 `nsh update-manifest` 无法解析包名。默认更新源不提供草稿或预发行版本。
+- **失败条件**：版本文件不一致、tag 不匹配、`dist/index.html` 或任一运行时文件缺失、发布或更新签名密钥缺失或签名失败时，不创建正式版草稿，也不更新 Nightly 清单。
+- **发布签名**：仅构建 Artifacts 的手动运行不生成 `.sig`；tag 或 Nightly 发布用原 Tauri 签名密钥给每个最终下载包生成同名 `.sig`。这些签名用于下载验签，不替代 macOS 应用的 ad hoc 签名。旧 Tauri 用户手动安装一次 nsh 版，不提供旧版更新清单。
+- **nsh 更新**：同一份注入了 `NSH_UPDATE_PUBLIC_KEY` 和 GitHub 更新源的 `nsh.json` 用于打包及生成清单。用 `NSH_UPDATE_PRIVATE_KEY` 签 `latest.json.sig`；清单只引用最终的 Windows 便携 ZIP、macOS `.app` tarball 和 Linux tarball，不引用安装器或 DMG。三个更新包的文件名用不带 `v` 的版本（如 `Pilo-0.4.1-linux-x86_64.tar.gz`），正式版的下载基址用带 `v` 的 tag，Nightly 用固定的 `nightly` tag。包名不符合上述格式时，`nsh update-manifest` 无法解析。默认更新源不提供草稿或预发行版本。
+- **Nightly 合约**：`scripts/release-version.py prepare` 以 GitHub Latest 正式版本的下一 patch 生成 `X.Y.Z-nightly.<run_number>`，把该值固定在同次 run 的 `pilo-nightly-version` artifact。`stamp <nightly-version>` 只在 CI checkout 对齐两个 Cargo manifest、两个 lockfile 和桌面/WebUI 的 `nsh.json`，本地版本不变。`scripts/publish-nightly.py` 串行发布有签名的 `latest.json` 与 `latest.json.sig`；只从公开 Release 的标题 `Pilo Nightly v<version>` 读取已发布版本，不用零散附件判断新旧。覆盖现行清单前，把该版本的清单和签名一起保存为 `Pilo-<version>-update-feed.zip`；下次发布先用其摘要比对并恢复缺失或不匹配的附件，再判断是否跳过。上传版本化包时拒绝覆盖已上传的不同内容；现行清单和签名都上传成功才更新 Release 标题。验证中断后重跑可恢复上一版、较新失败 run 的残留附件不会挡住较旧的完整构建。
+- **Nightly 检查**：`pilo.receiveNightlyUpdates` 在 nsh `Storage` 中默认关闭。`checkForUpdate({ locale })` 返回 `null` 且用户订阅时，才调用 `checkForUpdate({ channel: "nightly", locale })`。不可并发查询后自行择优：nsh 下载/安装用的是最后一次检查结果。验证开关持久化、稳定优先、关闭不降级、Nightly 手动安装链接指向 `/releases/tag/nightly`；发布验证同日再次手动运行能更新、普通手动运行不发布、失败或重跑不覆盖成功产物。
 - **Linux AppImage**：发布流程固定 `appimagetool` 和 Type 2 runtime 的版本及 SHA-256，任一校验失败即停止打包；用 `--runtime-file` 传入已校验的 runtime，不允许工具自行下载。`AppRun` 设置 `PILO_APPIMAGE=1`，通过 `nsh.json` 的 `capabilities.process.env` 提供给桌面更新逻辑。挂载或 `--appimage-extract-and-run` 启动时，发现新版本都只打开 Release 页面，不下载或原地替换；不能依赖目录不可写来识别 AppImage。普通 tarball 不设此标记，保留 nsh 的更新判断。
 - **Windows 更新布局**：nsh 会替换可执行文件所在目录。Inno Setup 将应用文件放在 `pilo-app` 子目录，卸载器留在父目录。更新顺序是 `downloadUpdate()` → `installOnQuit()` → 等待 `client.shutdown()` → `Application.restart()`；暂存或关闭 Host 失败时不继续重启。在有本地会话的 Windows 安装版上确认重启后已换成新版。
 - **更新说明与重试**：桌面 JS 只获准对 `https://api.github.com/repos/hsingjui/pilo/releases/tags/` 发 `GET`；失败时仍显示清单提供的说明。重新检查更新先关闭旧弹窗，再清空旧版本；只有找到更新才重新打开，避免无弹窗时仍禁用快捷键。

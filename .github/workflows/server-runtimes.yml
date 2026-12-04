@@ -2,6 +2,10 @@ name: Server runtimes
 
 on:
   workflow_call:
+    inputs:
+      nightly_version:
+        type: string
+        default: ""
   workflow_dispatch:
   push:
     branches:
@@ -17,6 +21,7 @@ on:
       - "crates/pilo-protocol/**"
       - "crates/pilo-server/**"
       - "scripts/build-pilo-server.sh"
+      - "scripts/release-version.py"
       - "scripts/verify-pilo-server-resources.sh"
       - ".github/workflows/server-runtimes.yml"
 
@@ -46,6 +51,8 @@ jobs:
       - name: Resolve runtime build inputs
         id: inputs
         shell: bash
+        env:
+          NIGHTLY_VERSION: ${{ inputs.nightly_version }}
         run: |
           set -euo pipefail
           TOOLCHAIN=$(rustc --version | awk '{print $2}')
@@ -53,10 +60,11 @@ jobs:
           HASH=$(
             {
               rustc --version
+              printf '%s\n' "$NIGHTLY_VERSION"
               git ls-tree -r HEAD -- \
                 Cargo.toml Cargo.lock .cargo rust-toolchain rust-toolchain.toml \
                 crates/pilo-domain/Cargo.toml crates/pilo-runtime/Cargo.toml crates/pilo-protocol crates/pilo-server \
-                scripts/build-pilo-server.sh scripts/verify-pilo-server-resources.sh \
+                scripts/build-pilo-server.sh scripts/release-version.py scripts/verify-pilo-server-resources.sh \
                 .github/workflows/server-runtimes.yml
             } | sha256sum | cut -d ' ' -f 1
           )
@@ -82,6 +90,7 @@ jobs:
           name: pilo-server-runtimes
           path: resources/pilo-server-*
           if-no-files-found: error
+          overwrite: ${{ inputs.nightly_version != '' }}
           retention-days: 14
 
   build:
@@ -139,7 +148,11 @@ jobs:
 
       - name: Build runtime
         shell: bash
-        run: bash scripts/build-pilo-server.sh "${{ matrix.target }}"
+        env:
+          NIGHTLY_VERSION: ${{ inputs.nightly_version }}
+        run: |
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/release-version.py stamp "$NIGHTLY_VERSION"
+          bash scripts/build-pilo-server.sh "${{ matrix.target }}"
 
       - name: Ad hoc sign macOS runtime
         if: matrix.target == 'darwin-aarch64'
@@ -163,6 +176,7 @@ jobs:
           name: pilo-server-${{ matrix.target }}
           path: resources/${{ matrix.resource }}
           if-no-files-found: error
+          overwrite: ${{ inputs.nightly_version != '' }}
           retention-days: 14
 
   bundle:
@@ -178,7 +192,7 @@ jobs:
       - name: Download runtimes
         uses: actions/download-artifact@v8
         with:
-          pattern: pilo-server-*
+          pattern: pilo-server-*-*
           path: resources
           merge-multiple: true
 
@@ -192,6 +206,7 @@ jobs:
           name: pilo-server-runtimes
           path: resources/pilo-server-*
           if-no-files-found: error
+          overwrite: ${{ inputs.nightly_version != '' }}
           retention-days: 14
 
       - name: Save verified runtime set

@@ -371,6 +371,10 @@ const enUS = {
 		openLogDirectoryAction: "Open log directory",
 		update: "Updates",
 		updateCheck: "Check for updates",
+		nightlyUpdates: "Receive Nightly updates",
+		nightlyUpdatesHelp:
+			"Nightly builds may be unstable. Turning this off won’t downgrade your app.",
+		nightlyUpdatesSaveFailed: "Could not save the update preference.",
 		latest: "Up to date",
 		releaseNotesLabel: "Release notes",
 		sendTestNotification: "Send test notification",
