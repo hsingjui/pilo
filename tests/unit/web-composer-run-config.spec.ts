@@ -377,7 +377,6 @@ test("React restores a refused prompt but not one with an unknown outcome", asyn
 				? "prompt refused"
 				: translate("chat.promptOutcomeUnknown"),
 		);
-		assert.equal(composer.state().canRetry, false);
 		assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 1);
 	};
 	await Promise.all([
@@ -396,7 +395,6 @@ test("React composer retries a lost HTTP reply with the same clientRequestId", a
 	await composer.send();
 	assert.equal(composer.state().value, "");
 	assert.equal(composer.state().status, null);
-	assert.equal(composer.state().canRetry, false);
 	const rpcCalls = calls.filter(({ method }) => method === "chat.rpc");
 	assert.equal(rpcCalls.length, 2);
 	const first = rpcCalls[0].params as { clientRequestId: string };
@@ -422,10 +420,10 @@ test("disposing the React workspace cancels a send waiting in retry backoff", as
 	composer.dispose();
 	await sending;
 	assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 1);
-	assert.equal(composer.state().canRetry, false);
+	assert.equal(composer.state().status, null);
 });
 
-test("React composer surfaces retryable failure when retries exhaust and retrySend reuses the same clientRequestId", async (t) => {
+test("React composer ends an exhausted send without offering a replay", async (t) => {
 	let attempts = 0;
 	const { composer, calls } = await setup(t, false, () => {
 		attempts += 1;
@@ -437,39 +435,43 @@ test("React composer surfaces retryable failure when retries exhaust and retrySe
 	await composer.send();
 	assert.equal(composer.state().value, "");
 	assert.equal(composer.state().status, translate("chat.promptOutcomeUnknown"));
-	assert.equal(composer.state().canRetry, true);
+	assert.equal(composer.state().sending, false);
+	assert.equal("retrySend" in composer, false);
 
-	await composer.retrySend();
-	assert.equal(composer.state().value, "");
-	assert.equal(composer.state().status, null);
-	assert.equal(composer.state().canRetry, false);
+	const requestIds = () =>
+		calls
+			.filter(({ method }) => method === "chat.rpc")
+			.map(
+				({ params }) => (params as { clientRequestId: string }).clientRequestId,
+			);
+	const [exhaustedId] = requestIds();
+	assert.ok(exhaustedId);
+	assert.deepEqual(requestIds(), [exhaustedId, exhaustedId, exhaustedId]);
 
-	const rpcCalls = calls.filter(({ method }) => method === "chat.rpc");
-	assert.equal(rpcCalls.length, 4);
-	const ids = new Set(
-		rpcCalls.map(
-			({ params }) => (params as { clientRequestId: string }).clientRequestId,
-		),
-	);
-	assert.equal(ids.size, 1);
+	composer.dismissStatus();
+	await composer.send();
+	assert.equal(requestIds().length, 3);
+
+	composer.setValue("new submission");
+	await composer.send();
+	const newId = requestIds()[3];
+	assert.ok(newId);
+	assert.notEqual(newId, exhaustedId);
 });
 
-test("React composer restores draft when manual retrySend receives a definitive Host rejection", async (t) => {
+test("React composer restores the draft and stops when an automatic retry is definitively rejected", async (t) => {
 	let attempts = 0;
-	const { composer } = await setup(t, false, () => {
+	const { composer, calls } = await setup(t, false, () => {
 		attempts += 1;
-		if (attempts <= 3) return new TypeError("Failed to fetch");
-		return new HostApiError("conflict", "session busy");
+		return attempts === 1
+			? new TypeError("Failed to fetch")
+			: new HostApiError("conflict", "session busy");
 	});
 	composer.setValue("rejected on retry");
 	await composer.send();
-	assert.equal(composer.state().canRetry, true);
-	assert.equal(composer.state().value, "");
-
-	await composer.retrySend();
-	assert.equal(composer.state().canRetry, false);
 	assert.equal(composer.state().value, "rejected on retry");
 	assert.equal(composer.state().status, "session busy");
+	assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 2);
 });
 
 test("React composer retries a queued send with the same clientRequestId after a lost HTTP reply", async (t) => {
@@ -485,7 +487,6 @@ test("React composer retries a queued send with the same clientRequestId after a
 	await composer.send();
 	assert.equal(composer.state().value, "");
 	assert.equal(composer.state().status, null);
-	assert.equal(composer.state().canRetry, false);
 	const enqueueCalls = calls.filter(
 		({ method }) => method === "chat.queue.enqueue",
 	);

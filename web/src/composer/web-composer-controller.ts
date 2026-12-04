@@ -37,7 +37,6 @@ export interface WebComposerState {
 	sendMode: ChatQueueKind;
 	sending: boolean;
 	status: string | null;
-	canRetry: boolean;
 }
 
 interface DraftSnapshot {
@@ -46,12 +45,10 @@ interface DraftSnapshot {
 	mentions: string[];
 }
 
-interface PendingSendRetry {
-	target: HostQueueTarget;
-	clientRequestId: string;
+interface SendAttempt {
+	sessionKey: string;
 	draft: DraftSnapshot;
 	refreshRunConfig: boolean;
-	status: string;
 	submit: () => Promise<void>;
 }
 
@@ -125,7 +122,6 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 	>();
 	private readonly localImageUrls = new Map<string, string>();
-	private readonly pendingRetries = new Map<string, PendingSendRetry>();
 	private readonly retryDelaysMs: readonly number[];
 	private readonly lifetime = new AbortController();
 	private readonly targetSignal = signal<HostQueueTarget | null>(null);
@@ -138,7 +134,6 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		enhancing: false,
 		sending: false,
 		status: null,
-		canRetry: false,
 	});
 	private enhanceRequestId = 0;
 
@@ -169,7 +164,6 @@ export class WebComposerController implements HostQueueDraftRestorer {
 
 	dispose(): void {
 		this.lifetime.abort();
-		this.pendingRetries.clear();
 	}
 
 	setTarget(target: HostQueueTarget | null): void {
@@ -186,9 +180,6 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 		this.targetSignal.set(target);
 		const nextDraft = target ? this.drafts.get(target.sessionKey) : undefined;
-		const nextRetry = target
-			? this.pendingRetries.get(target.sessionKey)
-			: undefined;
 		this.current.update((s) => ({
 			...s,
 			value: nextDraft?.value ?? "",
@@ -197,8 +188,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			suggestion: nextDraft?.suggestion ?? null,
 			previousBeforeEnhance: null,
 			enhancing: false,
-			status: nextRetry?.status ?? null,
-			canRetry: Boolean(nextRetry),
+			status: null,
 		}));
 	}
 
@@ -215,11 +205,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	}
 
 	dismissStatus(): void {
-		const active = this.targetSignal();
-		if (active) {
-			this.pendingRetries.delete(active.sessionKey);
-		}
-		this.current.update((s) => ({ ...s, status: null, canRetry: false }));
+		this.current.update((s) => ({ ...s, status: null }));
 	}
 
 	addMention(filePath: string): void {
@@ -432,18 +418,18 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 	}
 
-	private setSessionStatus(
-		sessionKey: string,
-		status: string | null,
-		canRetry: boolean,
-	): void {
+	private setSessionStatus(sessionKey: string, status: string | null): void {
 		if (this.targetSignal()?.sessionKey === sessionKey) {
-			this.current.update((s) => ({ ...s, status, canRetry }));
+			this.current.update((s) => ({ ...s, status }));
 		}
 	}
 
-	private async submitWithRetry(pending: PendingSendRetry): Promise<void> {
-		const { sessionKey } = pending.target;
+	private async submitWithRetry({
+		sessionKey,
+		draft,
+		refreshRunConfig,
+		submit,
+	}: SendAttempt): Promise<void> {
 		const { signal } = this.lifetime;
 		for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt += 1) {
 			if (attempt > 0) {
@@ -453,12 +439,11 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			if (signal.aborted) return;
 			try {
 				// oxlint-disable-next-line no-await-in-loop -- Bounded sequential retry with the same clientRequestId.
-				await pending.submit();
+				await submit();
 				if (signal.aborted) return;
-				this.pendingRetries.delete(sessionKey);
-				this.setSessionStatus(sessionKey, null, false);
+				this.setSessionStatus(sessionKey, null);
 				if (
-					pending.refreshRunConfig &&
+					refreshRunConfig &&
 					this.targetSignal()?.sessionKey === sessionKey
 				) {
 					void this.runConfig.refresh();
@@ -467,11 +452,10 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			} catch (error) {
 				if (signal.aborted) return;
 				if (isRejectedSendError(error)) {
-					this.pendingRetries.delete(sessionKey);
 					const message =
 						error instanceof Error ? error.message : String(error);
-					this.restoreDraft(sessionKey, pending.draft);
-					this.setSessionStatus(sessionKey, message, false);
+					this.restoreDraft(sessionKey, draft);
+					this.setSessionStatus(sessionKey, message);
 					this.toasts.show({
 						variant: "error",
 						title: t("common.unknownError"),
@@ -479,40 +463,11 @@ export class WebComposerController implements HostQueueDraftRestorer {
 					});
 					return;
 				}
-				if (!isRetryableSendError(error)) {
-					this.pendingRetries.delete(sessionKey);
-					this.setSessionStatus(
-						sessionKey,
-						t("chat.promptOutcomeUnknown"),
-						false,
-					);
-					return;
-				}
+				if (!isRetryableSendError(error)) break;
 			}
 		}
 
-		const status = t("chat.promptOutcomeUnknown");
-		this.pendingRetries.set(sessionKey, { ...pending, status });
-		this.setSessionStatus(sessionKey, status, true);
-	}
-
-	async retrySend(): Promise<void> {
-		const target = this.targetSignal();
-		if (!target || this.current().sending || this.lifetime.signal.aborted)
-			return;
-		const pending = this.pendingRetries.get(target.sessionKey);
-		if (!pending) return;
-		this.current.update((s) => ({
-			...s,
-			sending: true,
-			status: null,
-			canRetry: false,
-		}));
-		try {
-			await this.submitWithRetry(pending);
-		} finally {
-			this.current.update((s) => ({ ...s, sending: false }));
-		}
+		this.setSessionStatus(sessionKey, t("chat.promptOutcomeUnknown"));
 	}
 
 	async send(): Promise<void> {
@@ -537,7 +492,6 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}));
 		const submission = createChatSubmission(text, wireImages);
 
-		this.pendingRetries.delete(target.sessionKey);
 		this.current.update((s) => ({
 			...s,
 			value: "",
@@ -547,18 +501,15 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			previousBeforeEnhance: null,
 			sending: true,
 			status: null,
-			canRetry: false,
 		}));
 
 		try {
 			const clientRequestId = randomId();
 			if (this.running()) {
 				await this.submitWithRetry({
-					target,
-					clientRequestId,
+					sessionKey: target.sessionKey,
 					draft,
 					refreshRunConfig: false,
-					status: "",
 					submit: async () => {
 						await this.queue.enqueue(
 							target,
@@ -593,11 +544,9 @@ export class WebComposerController implements HostQueueDraftRestorer {
 					: {}),
 			};
 			await this.submitWithRetry({
-				target,
-				clientRequestId,
+				sessionKey: target.sessionKey,
 				draft,
 				refreshRunConfig: true,
-				status: "",
 				submit: async () => {
 					await this.client.sendChatRpc(
 						target.sessionKey,
@@ -610,7 +559,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			if (this.lifetime.signal.aborted) return;
 			const message = error instanceof Error ? error.message : String(error);
 			this.restoreDraft(target.sessionKey, draft);
-			this.setSessionStatus(target.sessionKey, message, false);
+			this.setSessionStatus(target.sessionKey, message);
 			this.toasts.show({
 				variant: "error",
 				title: t("common.unknownError"),
