@@ -1,5 +1,4 @@
-import type { Accessor } from "nsh";
-import { signal } from "nsh";
+import { type Accessor, signal } from "@pilo-reactive";
 
 import type { HostClient } from "@shared/api/host-client";
 import type { PiCommand } from "@shared/api/pi-runtime-types";

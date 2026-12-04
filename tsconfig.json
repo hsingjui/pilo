@@ -10,7 +10,8 @@
 			"process": ["./.nsh/types/process.d.ts"],
 			"@shared/*": ["./shared/*"],
 			"@pilo-i18n-catalog": ["./shared/i18n/locale-catalog.ts"],
-			"@pilo-builtin-themes": ["./app/shell/builtin-themes.ts"]
+			"@pilo-builtin-themes": ["./app/shell/builtin-themes.ts"],
+			"@pilo-reactive": ["./app/reactive.ts"]
 		}
 	},
 	"include": [
@@ -20,5 +21,14 @@
 		"web/**/*.ts",
 		"web/**/*.tsx"
 	],
-	"exclude": ["target", "crates", "dist", "node_modules", "tests", "scripts"]
+	"exclude": [
+		"target",
+		"crates",
+		"dist",
+		"node_modules",
+		"tests",
+		"scripts",
+		"web/src",
+		"web/vite.config.ts"
+	]
 }

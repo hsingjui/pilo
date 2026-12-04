@@ -1,4 +1,4 @@
-import { type Accessor, signal } from "nsh";
+import { type Accessor, signal } from "@pilo-reactive";
 
 import type { ProjectPiModels } from "@shared/api/pi-models-types";
 import { probeProjectPiModels } from "@shared/api/pi-models-probe";

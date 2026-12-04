@@ -1,5 +1,4 @@
-import { platform } from "nsh";
-import type { Accessor } from "nsh";
+import { type Accessor, platform } from "@pilo-reactive";
 
 import type { HostClient } from "@shared/api/host-client";
 import type { PiModel } from "@shared/api/pi-runtime-types";

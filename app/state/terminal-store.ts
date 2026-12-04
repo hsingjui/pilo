@@ -1,4 +1,4 @@
-import { type Accessor, signal } from "nsh";
+import { type Accessor, signal } from "@pilo-reactive";
 
 import type { HostClient } from "@shared/api/host-client";
 import { HostApiError, type TerminalEvent } from "@shared/api/host-methods";

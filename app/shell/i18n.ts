@@ -1,5 +1,9 @@
-import { platform, locale as systemLocale, signal } from "nsh";
-import { setLocale } from "nsh/i18n";
+import {
+	platform,
+	setLocale,
+	locale as systemLocale,
+	signal,
+} from "@pilo-reactive";
 
 import {
 	resolveInitialLocale,
