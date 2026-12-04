@@ -146,8 +146,8 @@ Frontend controller eviction alone is not backend process cleanup.
   saved chat, reconcile history or an idle snapshot before dropping an unmatched
   local prompt, and only if it had already been accepted before the idle runtime
   check was requested. Keep unindexed new drafts in the sidebar by session key
-  until the send settles, even before a runtime exists or while MCP approval is
-  pending. Reopening a chat shows the pending selection even before dispatch,
+  until the send settles, even before a runtime exists. Reopening a chat shows
+  the pending selection even before dispatch,
   then refreshes live Pi state after config preparation. If preparation blocks
   the still-open chat's startup refresh, run a read-only refresh after the first
   successful preparation or when the batch drains. Never reapply Scope defaults
@@ -157,7 +157,7 @@ Frontend controller eviction alone is not backend process cleanup.
   failed send still restores unsent input on the original session.
 - WebUI explicit navigation away from a temporary chat (new draft, project
   change or session selection) stops its old session key. A late temporary start
-  or MCP approval completion checks the active key and stops an abandoned runtime.
+  checks the active key and stops an abandoned runtime.
   Do not use effect cleanup on network/auth changes to kill live work. Browser
   disappearance still has no lease-based cleanup; temporary state cannot be
   restored and must not be silently included in the persisted-session TTL.
@@ -218,8 +218,9 @@ Frontend controller eviction alone is not backend process cleanup.
 - Responses with `pilo-` or `remote-` ids are caller-correlated: command rejection
   rejects that RPC, not the whole session. Runtime errors and terminal process
   events reject all pending RPCs for that session and clear activity, compaction,
-  and retry UI. MCP approval intentionally interrupts initialization; preserve
-  its session-keyed prompt for approval/resume instead of displaying a fatal turn.
+  and retry UI. Pi's MCP confirms use the generic session-keyed
+  `extension_ui_response` path; Pilo neither persists approvals nor retries
+  startup on approval.
 - Explicit `stop`/`detach` remove and close the process, then asynchronously emit
   `ProcessState::Stopped` with its generation. Notification must not block detach
   on a session lock. Under the registry lock, skip the old notification when a
@@ -392,7 +393,7 @@ Frontend controller eviction alone is not backend process cleanup.
 | WebUI model/thinking/fork/manual refresh after eviction | Ensure the target before RPC; background polling stays read-only |
 | Old stdout finishes after explicit stop | Joined before ACK; cannot cancel or emit into a same-stream restart |
 | Read-only state/model polling | Does not extend idle TTL |
-| WebUI explicitly leaves temporary chat | Stop the old key, including late startup/approval completion |
+| WebUI explicitly leaves temporary chat | Stop the old key, including after late startup |
 | Title-generation HTTP timeout or unregistered worker error | Session drop schedules cleanup; no abandoned stream ownership |
 | Stop while Pi start is probing or waiting for the process registry | Cancel the pending dispatch; it cannot spawn a late child. Fresh starts after the stop ACK remain valid |
 | Ordinary server request saturation | Return server_busy; keep independent stop capacity |
@@ -490,7 +491,7 @@ The following targeted regressions remain to be added with explicit authorizatio
   server stdout failure, request saturation with stop/EOF still responsive,
   queued/in-flight byte permit release, oversized responses and unterminated
   oversized Pi stdout lines. Native Windows/macOS and Local/WSL/SSH remain pending.
-- Navigate away from a WebUI temporary chat during startup and MCP approval;
+- Navigate away from a WebUI temporary chat during startup;
   stop only the abandoned key. Network/auth changes must not stop running work.
 - `chat_sessions/idle_cache.rs`: LRU order, retained key, busy/compacting/initializing/
   temporary/unsaved/in-flight exclusions, busy-flag rollback on failed send.
@@ -516,8 +517,8 @@ The following targeted regressions remain to be added with explicit authorizatio
   replay the interrupted prompt.
   Temporary sessions expose no reconnect action.
 - WebUI command rejection with a `remote-` id does not end an unrelated active turn;
-  terminal process events reject only that session's RPCs. MCP approval resumes
-  the original session after switching away. Runtime recovery preserves its path.
+  terminal process events reject only that session's RPCs. Runtime recovery
+  preserves its path.
 - External activity: a confirmed owner with an old open tail remains active;
   fallback candidates retain stale-tail filtering; a terminal message larger than
   128 KiB remains idle; trailing metadata/partial lines do not hide the last message;
