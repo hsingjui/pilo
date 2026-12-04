@@ -189,7 +189,11 @@ export type EmptyParams = Record<string, never>;
 
 export type HostApiMethods = {
 	"host.bootstrap": {
-		params: { includePreferences?: boolean; includeUiState?: boolean };
+		params: {
+			includePreferences?: boolean;
+			includeUiState?: boolean;
+			includeLocalPiResources?: boolean;
+		};
 		result: HostBootstrapWire;
 	};
 	"host.shutdown": { params: EmptyParams; result: void };

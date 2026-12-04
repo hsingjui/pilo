@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use pilo_protocol::{Envelope, PROTOCOL_VERSION, SERVER_CAPABILITIES, read_frame, write_frame};
+use pilo_protocol::{Envelope, PROTOCOL_VERSION, read_frame, server_capabilities, write_frame};
 use serde_json::{Value, json};
 use tokio::{io::BufReader, process::Command};
 
@@ -59,7 +59,7 @@ impl PendingServer {
                     "serverVersion": "test",
                     "os": std::env::consts::OS,
                     "arch": std::env::consts::ARCH,
-                    "capabilities": SERVER_CAPABILITIES,
+                    "capabilities": server_capabilities().collect::<Vec<_>>(),
                 }),
             ),
         )
