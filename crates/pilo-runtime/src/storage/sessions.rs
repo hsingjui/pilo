@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Connection as SqliteConnection, OptionalExtension, params};
+use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
 
 use pilo_domain::{SessionIndexEntry, SessionUiStateUpdate};
 
@@ -211,58 +211,77 @@ pub fn set_session_name_scan(
     Ok(())
 }
 
-pub fn remove_session_for_project(
-    db: &SqliteConnection,
+fn delete_session_rows(
+    tx: &Transaction<'_>,
     project_id: &str,
     session_path: &str,
-) -> Result<bool, String> {
-    super::clear_next_prompts_for_path(db, project_id, session_path)?;
-    let removed = db
-        .execute(
-            "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
-            params![project_id, session_path],
-        )
-        .map_err(|error| error.to_string())?
-        > 0;
-    if removed {
-        db.execute(
-            "DELETE FROM session_read_state WHERE project_id=?1 AND session_path=?2",
-            params![project_id, session_path],
-        )
-        .map_err(|error| error.to_string())?;
-        db.execute(
-            "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
-            params![project_id, session_path],
+    pi_session_id: &str,
+) -> Result<usize, String> {
+    super::clear_next_prompts_for_path(tx, project_id, session_path)?;
+    tx.execute(
+        "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
+        params![project_id, session_path],
+    )
+    .map_err(|error| error.to_string())?;
+    tx.execute(
+        "DELETE FROM session_read_state WHERE project_id=?1 AND session_path=?2",
+        params![project_id, session_path],
+    )
+    .map_err(|error| error.to_string())?;
+    if !pi_session_id.is_empty() {
+        tx.execute(
+            "DELETE FROM cli_session_aliases WHERE project_id=?1 AND pi_session_id=?2",
+            params![project_id, pi_session_id],
         )
         .map_err(|error| error.to_string())?;
     }
-    Ok(removed)
+    tx.execute(
+        "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
+        params![project_id, session_path],
+    )
+    .map_err(|error| error.to_string())
+}
+
+pub fn remove_session_for_project(
+    tx: &Transaction<'_>,
+    project_id: &str,
+    session_path: &str,
+) -> Result<bool, String> {
+    let pi_session_id = tx
+        .query_row(
+            "SELECT pi_session_id FROM sessions WHERE project_id=?1 AND session_path=?2",
+            params![project_id, session_path],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(pi_session_id) = pi_session_id else {
+        super::clear_next_prompts_for_path(tx, project_id, session_path)?;
+        return Ok(false);
+    };
+    Ok(delete_session_rows(tx, project_id, session_path, &pi_session_id)? > 0)
 }
 
 pub fn remove_missing_sessions(
-    db: &SqliteConnection,
+    tx: &Transaction<'_>,
     project_id: &str,
     paths: &[String],
 ) -> Result<u64, String> {
-    let mut statement = db
-        .prepare("SELECT session_path FROM sessions WHERE project_id=?1")
+    let mut statement = tx
+        .prepare("SELECT session_path,pi_session_id FROM sessions WHERE project_id=?1")
         .map_err(|error| error.to_string())?;
     let existing = statement
-        .query_map(params![project_id], |row| row.get::<_, String>(0))
+        .query_map(params![project_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
     let paths = paths.iter().map(String::as_str).collect::<HashSet<_>>();
     let mut removed = 0;
-    for session_path in existing {
+    for (session_path, pi_session_id) in existing {
         if !paths.contains(session_path.as_str()) {
-            super::clear_next_prompts_for_path(db, project_id, &session_path)?;
-            removed += db
-                .execute(
-                    "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
-                    params![project_id, session_path],
-                )
-                .map_err(|error| error.to_string())? as u64;
+            removed += delete_session_rows(tx, project_id, &session_path, &pi_session_id)? as u64;
         }
     }
     Ok(removed)
