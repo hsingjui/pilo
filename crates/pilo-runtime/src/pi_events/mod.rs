@@ -12,7 +12,8 @@ use super::token_usage::TokenUsage;
 
 pub(super) fn turn_completed_at_ms(entry: &Value) -> Option<i64> {
     if entry.get("type").and_then(Value::as_str) != Some("custom")
-        || entry.get("customType").and_then(Value::as_str) != Some("pilo.turn-completed.v1")
+        || entry.get("customType").and_then(Value::as_str)
+            != Some(pilo_protocol::markers::TURN_COMPLETED)
     {
         return None;
     }

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+pub mod markers;
 mod pi_extensions;
 pub use pi_extensions::{BuiltinExtension, SshWorkspaceConfig};
 
