@@ -85,7 +85,7 @@ impl ChatEventSink {
                 .as_str()
                 .filter(|id| id.starts_with(super::transcript::HISTORY_RPC_PREFIX))
         {
-            self.turn.receive_history_error(id, message);
+            self.turn.receive_history_response(id, message);
             return;
         }
         let was_busy =

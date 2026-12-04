@@ -163,6 +163,7 @@ async fn temporary_snapshot_recovers_completed_turn_after_patch_eviction() {
 "#.to_vec()],
                     TranscriptWindow::default(),
                     Some("a".into()),
+                    false,
                 ))
             },
         )

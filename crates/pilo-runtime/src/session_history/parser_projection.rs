@@ -25,6 +25,7 @@ pub(super) fn project_branch(
     start: ProjectionState,
     checkpoint: Option<usize>,
     resumed: bool,
+    followed_by_user: bool,
 ) -> Option<(SessionHistory, Option<ProjectionState>)> {
     let mut history = SessionHistory {
         model: start.model,
@@ -144,7 +145,7 @@ pub(super) fn project_branch(
         }
     }
 
-    finish_turn(&mut history.events, &mut turn, true);
+    finish_turn(&mut history.events, &mut turn, !followed_by_user);
     Some((history, checkpoint_state))
 }
 

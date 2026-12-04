@@ -237,6 +237,9 @@ done
     follow_up["type"] = json!("pilo_follow_up_prompt");
     follow_up["piloQueueOwner"] = json!("test-owner");
     let fresh = json!({ "type": "prompt", "id": "fresh", "message": "explicit send" });
+    let history = json!({
+        "type": "pilo_read_transcript_history", "id": "history", "arguments": {"id": "history"},
+    });
 
     for (index, (method, params, expected_events, expected_error)) in [
         (
@@ -266,6 +269,14 @@ done
                 json!({"type": "agent_end", "messages": [{"role": "assistant", "errorMessage": "PILO_STREAM_STALLED: test"}]}),
                 json!({"type": "agent_settled"}),
             ],
+            None,
+        ),
+        (
+            "pi.send",
+            send(history),
+            vec![json!({
+                "type": "prompt", "id": "history", "message": "/pilo-transcript-history {\"id\":\"history\"}",
+            })],
             None,
         ),
         (

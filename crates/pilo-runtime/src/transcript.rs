@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,6 +7,8 @@ use super::{
     events::turn_projection::{ProjectedUserImages, TurnLive},
     handle::Runtime,
 };
+
+pub(crate) const TEMPORARY_HISTORY_DEADLINE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,7 +51,12 @@ impl Runtime {
         window: TranscriptWindow,
     ) -> Result<TranscriptSnapshot, String> {
         self.chat_sessions
-            .transcript_snapshot(&self.session_history_cache, session_key, window)
+            .transcript_snapshot(
+                &self.session_history_cache,
+                session_key,
+                window,
+                TEMPORARY_HISTORY_DEADLINE,
+            )
             .await
     }
 }
