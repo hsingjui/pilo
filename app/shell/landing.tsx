@@ -1,57 +1,29 @@
 import {
 	type Accessor,
+	cleanup,
 	computed,
-	keyboardFrame,
 	platform,
-	Scroll,
 	signal,
 	Text,
 	token,
+	untracked,
 	View,
-	windowSize,
 } from "nsh";
-import {
-	Button as BaseButton,
-	MenuItem as BaseMenuItem,
-	Popover as BasePopover,
-	type PopoverProps,
-} from "nsh/base";
+import { Button as BaseButton, type PopoverProps } from "nsh/base";
 
-import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
+import type { Project } from "@shared/api/projects-types";
 import { ConversationColumnLayout } from "../chat/conversation-column";
-import { hostPerspective } from "../hosts/host-perspective";
 import type { AppStore } from "../state/app-store";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
-import { Menu, menuPopupStyle } from "../ui/menu";
-import { MenuItem } from "../ui/menu-item";
-import {
-	chevronRotateStyle,
-	popupMotionStyles,
-	tactileTransition,
-} from "../ui/motion";
+import { chevronRotateStyle, tactileTransition } from "../ui/motion";
 import { Skeleton } from "../ui/skeleton";
 import { displayFontFamily } from "./appearance";
-import { connectionLabel } from "./connection-label";
 import { t } from "./i18n";
+import { projectConnectionLabel, projectLabel } from "./landing-project-labels";
 import { PiLogo } from "./pi-logo";
-
-function projectLabel(project: Project) {
-	return isDefaultWorkspace(project)
-		? t("sidebar.defaultWorkspace")
-		: project.name;
-}
-
-function projectConnectionLabel({ connection }: Project) {
-	const { remoteName } = hostPerspective();
-	return remoteName &&
-		connection.kind.type === "local" &&
-		connection.name === "Local"
-		? remoteName
-		: connectionLabel(connection, remoteName);
-}
 
 /**
  * The new-session landing: Pi's hero with the project picker, like the WebUI
@@ -145,7 +117,7 @@ export function SessionLanding(
 
 /**
  * The WebUI landing's `DraftProjectPicker`: a borderless trigger with the
- * project and its connection, and a menu of every project.
+ * project and its connection, and a lazily loaded menu/popover of every project.
  */
 export function LandingProjectPicker(props: {
 	projects: Accessor<Project[]>;
@@ -165,13 +137,53 @@ export function LandingProjectPicker(props: {
 	};
 	const open = signal(false);
 	const pointerBlur = blurOnPointerPress();
-	const trigger = (
+	const popoverModule = signal<
+		typeof import("./landing-project-popover") | null
+	>(null);
+	const menuModule = signal<typeof import("./landing-project-menu") | null>(
+		null,
+	);
+	let loadingPopup = false;
+	let alive = true;
+	cleanup(() => {
+		alive = false;
+	});
+	const loadPopup = () => {
+		if (useAnchoredPopover) {
+			if (popoverModule() || loadingPopup) return;
+			loadingPopup = true;
+			void import("./landing-project-popover").then(
+				(loaded) => {
+					loadingPopup = false;
+					if (alive) popoverModule.set(loaded);
+				},
+				() => {
+					loadingPopup = false;
+				},
+			);
+			return;
+		}
+		if (menuModule() || loadingPopup) return;
+		loadingPopup = true;
+		void import("./landing-project-menu").then(
+			(loaded) => {
+				loadingPopup = false;
+				if (alive) menuModule.set(loaded);
+			},
+			() => {
+				loadingPopup = false;
+			},
+		);
+	};
+
+	const renderTrigger = (onPress?: () => void) => (
 		// A plain press target, as the WebUI trigger is: no `Button` press
 		// scale, which would shrink the text while it is held.
 		<BaseButton
 			testID="landing-project-picker"
 			ref={pointerBlur.ref}
 			onMouseUp={pointerBlur.onMouseUp}
+			onPress={onPress}
 			class={classNames(
 				"max-w-full flex-row items-center gap-1.5 hover:bg-hover focus-visible:outline-hidden",
 				touch
@@ -234,132 +246,50 @@ export function LandingProjectPicker(props: {
 	// On phone/compact idioms `nsh/base`'s `Menu` turns into a bottom sheet
 	// (leaving fixed-width pickers stranded at the bottom of the screen).
 	// Anchor a Popover directly under the centered trigger instead.
-	if (useAnchoredPopover) {
-		const motion = () => popupMotionStyles();
-		const popupWidth = () => {
-			const max = Math.max(200, windowSize().width - 32);
-			return {
-				minWidth: Math.min(220, max),
-				maxWidth: Math.min(340, max),
-			};
-		};
-		const maxListHeight = () => {
-			const available =
-				props.availableHeight?.() ??
-				Math.max(0, windowSize().height - keyboardFrame().height);
-			return Math.min(288, Math.max(160, Math.round(available * 0.4)));
-		};
-		return (
-			<BasePopover
-				open={open()}
-				onOpenChange={(event) => open.set(event.open)}
-				onPosition={props.onPosition}
-				placement="bottom"
-				align="center"
-				offset={6}
-				margin={16}
-				popupClass="overflow-hidden rounded-(--pilo-mobile-menu-radius) bg-(--pilo-menu-background) p-(--pilo-mobile-menu-padding) font-sans text-foreground"
-				popupStyle={[menuPopupStyle(), popupWidth()]}
-				popupStartingStyle={motion().popupStartingStyle}
-				popupEndingStyle={motion().popupEndingStyle}
-				trigger={trigger}
-			>
-				<Scroll bounces={false} style={{ maxHeight: maxListHeight() }}>
-					<View
-						testID="landing-project-picker-popup"
-						role="menu"
-						class="w-full gap-0.5"
-					>
-						{props.projects().map((candidate) => {
-							const selected = () => props.project()?.id === candidate.id;
-							const label = projectLabel(candidate);
-							const connection = projectConnectionLabel(candidate);
-							return (
-								<BaseMenuItem
-									testID={`landing-project:${candidate.id}`}
-									role="menuitemradio"
-									checked={selected()}
-									closeOnSelect={false}
-									accessibilityLabel={`${label} · ${connection}`}
-									class={classNames(
-										"min-h-11 w-full flex-row items-center gap-2.5 rounded-(--pilo-mobile-menu-item-radius) px-2.5 py-1.5 text-left hover:bg-hover active:bg-hover",
-										selected() && "bg-muted/70",
-									)}
-									style={tactileTransition("background-color, color")}
-									onSelect={() => {
-										props.onSelect(candidate.id);
-										open.set(false);
-									}}
-								>
-									<Icon
-										name="Folder"
-										size={15}
-										color={token(
-											selected() ? "foreground" : "muted-foreground",
-										)}
-									/>
-									<Text
-										class={classNames(
-											"min-w-0 flex-1 truncate font-sans text-sm text-(length:--pilo-ui-text-sm) leading-tight text-foreground",
-											selected() ? "font-semibold" : "font-medium",
-										)}
-									>
-										{label}
-									</Text>
-									<Text class="min-w-0 max-w-[42%] shrink truncate font-sans text-xs text-(length:--pilo-ui-text-xs) leading-snug text-muted-foreground">
-										{connection}
-									</Text>
-									<View class="size-4 shrink-0 items-center justify-center">
-										{() =>
-											selected() ? (
-												<Icon name="Check" size={14} color={token("primary")} />
-											) : null
-										}
-									</View>
-								</BaseMenuItem>
-							);
-						})}
-					</View>
-				</Scroll>
-			</BasePopover>
-		);
-	}
-
-	return (
-		<Menu
-			align="center"
-			open={open()}
-			onOpenChange={(event) => open.set(event.open)}
-			// React's `min-w-48 max-w-[calc(100vw-2rem)]`.
-			popupStyle={{ minWidth: 192, maxWidth: windowSize().width - 32 }}
-			trigger={trigger}
-		>
-			<View class="gap-1">
-				{props.projects().map((candidate) => (
-					<MenuItem
-						testID={`landing-project:${candidate.id}`}
-						indicatorClass="hidden"
-						icon={<Icon name="Folder" size={14} />}
-						class={
-							props.project()?.id === candidate.id ? "bg-hover" : undefined
-						}
-						onSelect={() => props.onSelect(candidate.id)}
-					>
-						<Text
-							class={`min-w-0 flex-1 truncate font-sans font-medium ${
-								props.project()?.id === candidate.id
-									? "text-hover-foreground"
-									: ""
-							}`}
-						>
-							{projectLabel(candidate)}
-						</Text>
-						<Text class="min-w-0 max-w-[50%] shrink truncate font-sans text-xs text-muted-foreground">
-							{projectConnectionLabel(candidate)}
-						</Text>
-					</MenuItem>
-				))}
-			</View>
-		</Menu>
-	);
+	return () => {
+		if (useAnchoredPopover) {
+			const loaded = popoverModule();
+			return untracked(() => {
+				if (!loaded) {
+					return renderTrigger(() => {
+						open.set(true);
+						loadPopup();
+					});
+				}
+				const { LandingProjectPopover } = loaded;
+				return (
+					<LandingProjectPopover
+						open={open}
+						onOpenChange={(next) => open.set(next)}
+						projects={props.projects}
+						project={props.project}
+						onSelect={props.onSelect}
+						availableHeight={props.availableHeight}
+						onPosition={props.onPosition}
+						trigger={renderTrigger()}
+					/>
+				);
+			});
+		}
+		const loaded = menuModule();
+		return untracked(() => {
+			if (!loaded) {
+				return renderTrigger(() => {
+					open.set(true);
+					loadPopup();
+				});
+			}
+			const { LandingProjectMenu } = loaded;
+			return (
+				<LandingProjectMenu
+					open={open}
+					onOpenChange={(next) => open.set(next)}
+					projects={props.projects}
+					project={props.project}
+					onSelect={props.onSelect}
+					trigger={renderTrigger()}
+				/>
+			);
+		});
+	};
 }

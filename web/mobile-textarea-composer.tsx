@@ -46,10 +46,8 @@ import {
 	chatAttachmentImage,
 } from "../app/chat/chat-media-actions";
 import { ChatReadingFont } from "../app/chat/chat-reading-font";
-import { ComposerActions } from "../app/composer/composer-actions";
 import type { ComposerAssistance } from "../app/composer/composer-assistance";
 import { ComposerAssistanceNotices } from "../app/composer/composer-assistance-notices";
-import { ComposerContextUsage } from "../app/composer/composer-context-usage";
 import { createComposerEnhancement } from "../app/composer/composer-enhancement";
 import type { ComposerRunConfigProps } from "../app/composer/composer-run-config";
 import type { ComposerStore } from "../app/composer/composer-store";
@@ -57,11 +55,13 @@ import { Button } from "../app/ui/button";
 import { FileTypeIcon } from "../app/ui/file-type-icon";
 import { Icon, type IconName } from "../app/ui/icon";
 import { MOTION, tactileTransition } from "../app/ui/motion";
-import { menuPopupClass, menuPopupStyle } from "../app/ui/menu";
+import { menuPopupClass, menuPopupStyle } from "../app/ui/menu-style";
 import { menuRowClass } from "../app/ui/menu-row";
 import { Skeleton } from "../app/ui/skeleton";
 import { Spinner } from "../app/ui/spinner";
 import { styleVar } from "../app/ui/theme-style";
+import { MobileComposerActions } from "./mobile-composer-actions";
+import { MobileContextUsage } from "./mobile-context-usage";
 import { MobileRunConfig } from "./mobile-run-config";
 import { MobileViewport } from "./mobile-viewport";
 
@@ -621,10 +621,9 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 			) : null}
 
 			{props.runConfig ? (
-				<ComposerContextUsage
+				<MobileContextUsage
 					usage={() => config()?.session ?? null}
 					contextWindow={() => config()?.model?.contextWindow}
-					touch
 					availableHeight={availableHeight}
 					onCompact={() => void store.compact()}
 					compacting={() => store.compacting()}
@@ -634,7 +633,7 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 				/>
 			) : null}
 
-			<ComposerActions
+			<MobileComposerActions
 				toolbarWidth={toolbarWidth}
 				beforeSendMode={() =>
 					assistance?.canEnhance() ? (
@@ -667,8 +666,6 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 				hasContent={hasContent}
 				blocked={blocked}
 				sending={() => state().sending}
-				sendShortcut={() => (modEnter() ? "mod-enter" : "enter")}
-				touch
 				availableHeight={availableHeight}
 				onSend={submit}
 				onStop={() => void store.stop()}
@@ -691,10 +688,9 @@ export function MobileTextareaComposer(props: MobileTextareaComposerProps) {
 					/>
 				</View>
 				<View class="-mr-1.5 shrink-0">
-					<ComposerContextUsage
+					<MobileContextUsage
 						usage={() => config()?.session ?? null}
 						contextWindow={() => config()?.model?.contextWindow}
-						touch
 						availableHeight={availableHeight}
 						onCompact={() => void store.compact()}
 						compacting={() => store.compacting()}

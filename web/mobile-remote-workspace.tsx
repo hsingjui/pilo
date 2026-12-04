@@ -37,7 +37,7 @@ import {
 	createWebQueuePersistence,
 	RemoteChatQueue,
 } from "./remote-chat-queue";
-import { ChatExtensionUi } from "../app/chat/chat-extension-prompt";
+import { ChatExtensionUi } from "../app/chat/chat-extension-ui";
 import { webDesktopShell } from "./web-desktop-shell";
 import { browserSessionStorage } from "./web-remote-browser";
 import {

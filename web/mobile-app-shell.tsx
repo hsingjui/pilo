@@ -6,6 +6,7 @@ import {
 	effect,
 	keyboardFrame,
 	PanResponder,
+	platform,
 	reduceMotion,
 	safeArea,
 	signal,
@@ -22,7 +23,6 @@ import {
 } from "@shared/api/chat-session-key";
 import type { HostApiMethodName } from "@shared/api/host-methods";
 import { isDefaultWorkspace } from "@shared/api/projects-types";
-import { compactMiddlePath } from "@shared/project-path";
 import { userErrorMessage } from "@shared/app-error";
 import { resolveMobileComposerBottomPadding } from "@shared/mobile-viewport";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
@@ -35,10 +35,6 @@ import {
 	showToast,
 } from "../app/shell/app-toasts";
 import { followSavedAppearance } from "../app/shell/appearance";
-import { AddProjectDialog } from "../app/shell/add-project-dialog";
-import { deleteSessionWithToast } from "../app/shell/delete-session";
-import { FilePreviewLayer } from "../app/shell/file-preview-view";
-import { GitWorkspaceLayer } from "../app/shell/git-workspace-view";
 import { t } from "../app/shell/i18n";
 import { SessionLanding } from "../app/shell/landing";
 import { openChatTarget } from "../app/shell/open-chat";
@@ -46,26 +42,16 @@ import {
 	openMarkdownFileLink,
 	openToolFilePath,
 } from "../app/shell/open-file-link";
-import { TerminalLayer } from "../app/shell/terminal-view";
 import type { SessionForker } from "../app/shell/session-fork";
 import { sidebarGroups } from "../app/shell/sidebar-projects";
-import { CacheKeepAliveNotice } from "../app/chat/cache-keep-alive-notice";
-import { ChatAgentActivityIndicator } from "../app/chat/chat-agent-activity";
-import {
-	ChatExtensionPrompt,
-	type ChatExtensionUi,
-} from "../app/chat/chat-extension-prompt";
-import { ChatImageLightbox } from "../app/chat/chat-image-lightbox";
-import {
-	ChatMarkdown,
-	type ChatMarkdownFileLink,
-} from "../app/chat/chat-markdown";
+import type { ChatExtensionUi } from "../app/chat/chat-extension-ui";
+import { ChatHistorySkeleton } from "../app/chat/chat-history-skeleton";
+import { chatListView } from "../app/chat/chat-list-view";
+import type { ChatMarkdownFileLink } from "../app/chat/chat-markdown";
 import {
 	ChatMediaActions,
 	type ChatImagePreview,
 } from "../app/chat/chat-media-actions";
-import { ChatMessageList } from "../app/chat/chat-message-list";
-import { ChatPendingQueue } from "../app/chat/chat-pending-queue";
 import {
 	ChatReadingFont,
 	chatReadingFont,
@@ -93,18 +79,11 @@ import { TerminalStore } from "../app/state/terminal-store";
 import { WorkspaceStore } from "../app/state/workspace-store";
 import { Button } from "../app/ui/button";
 import { writeClipboardText } from "../app/ui/clipboard";
-import { Dialog } from "../app/ui/dialog";
-import { DialogDescription } from "../app/ui/dialog-description";
-import { DialogTitle } from "../app/ui/dialog-title";
 import { Icon } from "../app/ui/icon";
-import { Input } from "../app/ui/input";
 import { MOTION } from "../app/ui/motion";
 import { Spinner } from "../app/ui/spinner";
 import { ErrorState } from "../app/ui/state-view";
-import { MobileDrawer, mobileDrawerWidth } from "./mobile-drawer";
-import { setSessionArchivedWithToast } from "../app/shell/archive-session";
-import { menuListSpacing } from "../app/ui/menu";
-import { MobileDropdownItem, MobileDropdownMenu } from "./mobile-dropdown-menu";
+import { mobileDrawerWidth } from "./mobile-drawer-layout";
 import type { RemoteChatQueue } from "./remote-chat-queue";
 import {
 	MobileComposerSkeleton,
@@ -119,6 +98,38 @@ export { MobileAuthRequiredView } from "./mobile-auth-required-view";
 const SWIPE_OPEN_DISTANCE = 64;
 const SWIPE_OPEN_VELOCITY = 350;
 const SWIPE_OPEN_RATIO = 1.5;
+
+// Keep a loaded panel mounted so switching back to chat preserves its state.
+function lazyWorkspacePanel<T>(
+	active: () => boolean,
+	importPanel: () => Promise<T>,
+) {
+	const module = signal<T | "failed" | null>(null);
+	let loading = false;
+	let alive = true;
+	cleanup(() => {
+		alive = false;
+	});
+	const load = () => {
+		const current = module();
+		if (loading || (current && current !== "failed")) return;
+		loading = true;
+		module.set(null);
+		void importPanel().then(
+			(loaded) => {
+				if (alive) module.set(loaded);
+			},
+			() => {
+				loading = false;
+				if (alive) module.set("failed");
+			},
+		);
+	};
+	effect(() => {
+		if (active()) untracked(load);
+	});
+	return { module, load };
+}
 
 export interface MobileAppShellProps {
 	store: AppStore;
@@ -212,6 +223,8 @@ export function MobileAppShell(props: MobileAppShellProps) {
 		);
 	};
 	const previewImage = signal<ChatImagePreview | null>(null);
+	const workspaceMenuOpen = signal(false);
+	const sessionMenuOpen = signal(false);
 	const renamingSession = signal<{
 		projectId: string;
 		sessionPath: string;
@@ -235,16 +248,9 @@ export function MobileAppShell(props: MobileAppShellProps) {
 	const terminals =
 		props.workspaceClient && new TerminalStore(props.workspaceClient);
 	cleanup(() => terminals?.dispose());
-	const addProjectOpen = signal(false);
-	const removeProjectTarget = signal<NonNullable<
-		ReturnType<typeof project>
-	> | null>(null);
-	const removingProject = signal(false);
 	const workspaceClient = props.workspaceClient;
 	const canUse = (...methods: HostApiMethodName[]) =>
 		!!workspaceClient && props.canUseWorkspace?.(...methods) === true;
-	const canAddProject = () => canUse("project.add", "connection.list");
-	const canRemoveProject = () => canUse("project.remove");
 	const canUseGit = () => canUse("git.status", "git.diff");
 	const canPreview = () => canUse("project.file.preview");
 	const canUseTerminal = () =>
@@ -264,8 +270,109 @@ export function MobileAppShell(props: MobileAppShellProps) {
 	const activeTerminal = computed(() =>
 		canUseTerminal() ? (terminals?.activeTab(project()?.id) ?? null) : null,
 	);
-	const workspaceShowing = () =>
-		!!(activeTerminal() || activeFile() || activeGit());
+	const terminalPanel = lazyWorkspacePanel(
+		() => !!activeTerminal(),
+		() => import("../app/shell/terminal-view"),
+	);
+	const gitPanel = lazyWorkspacePanel(
+		() => !!activeGit(),
+		() => import("../app/shell/git-workspace-view"),
+	);
+	const filePanel = lazyWorkspacePanel(
+		() => !!activeFile(),
+		() => import("../app/shell/file-preview-view"),
+	);
+	const imageLightboxPanel = lazyWorkspacePanel(
+		() => previewImage() !== null,
+		() => import("../app/chat/chat-image-lightbox"),
+	);
+	const drawerPanel = lazyWorkspacePanel(
+		() => drawerOpen() || drawerDragProgress() !== null,
+		() => import("./mobile-drawer"),
+	);
+	const headerMenusPanel = lazyWorkspacePanel(
+		() => workspaceMenuOpen() || sessionMenuOpen(),
+		() => import("./mobile-header-menus"),
+	);
+	const sessionDialogsPanel = lazyWorkspacePanel(
+		() => renamingSession() !== null || confirmingHeaderDelete(),
+		() => import("./mobile-session-dialogs"),
+	);
+	const conversationView = computed(() => {
+		const current = chat.state();
+		const count = chat.messageCount
+			? chat.messageCount()
+			: chat.messages().length;
+		return chatListView(current, count);
+	});
+	const conversationNeeded = computed(() => {
+		const current = chat.state();
+		const view = conversationView();
+		return (
+			(view !== "empty" && view !== "closed") ||
+			current.waitingForReply === true ||
+			current.abortUnconfirmed === true ||
+			composer.compacting()
+		);
+	});
+	const conversationActivated = signal(false);
+	effect(() => {
+		if (conversationNeeded() && !untracked(conversationActivated)) {
+			conversationActivated.set(true);
+		}
+	});
+	const conversationPanel = lazyWorkspacePanel(
+		() => conversationNeeded() || drawerOpen(),
+		() => import("./mobile-chat-conversation"),
+	);
+	// Warm the drawer/menus chunk (overlays side WASM) and conversation chunk (TextView WASM)
+	// in staged idle timers after the first ready frame on Web.
+	let drawerWarmTimer: ReturnType<typeof setTimeout> | undefined;
+	let conversationWarmTimer: ReturnType<typeof setTimeout> | undefined;
+	cleanup(() => {
+		clearTimeout(drawerWarmTimer);
+		clearTimeout(conversationWarmTimer);
+	});
+	effect(() => {
+		if (
+			platform.os !== "web" ||
+			status() !== "ready" ||
+			drawerPanel.module() !== null ||
+			drawerWarmTimer !== undefined
+		) {
+			return;
+		}
+		drawerWarmTimer = setTimeout(() => {
+			drawerWarmTimer = undefined;
+			if (alive) {
+				drawerPanel.load();
+				headerMenusPanel.load();
+			}
+		}, 300);
+	});
+	effect(() => {
+		if (
+			platform.os !== "web" ||
+			status() !== "ready" ||
+			conversationPanel.module() !== null ||
+			conversationWarmTimer !== undefined
+		) {
+			return;
+		}
+		conversationWarmTimer = setTimeout(() => {
+			conversationWarmTimer = undefined;
+			if (alive) conversationPanel.load();
+		}, 800);
+	});
+	const selectedPanel = () =>
+		activeTerminal()
+			? terminalPanel
+			: activeFile()
+				? filePanel
+				: activeGit()
+					? gitPanel
+					: null;
+	const workspaceShowing = () => selectedPanel() !== null;
 	const showChat = () => {
 		workspace.selectChat(project()?.id);
 		terminals?.select(null);
@@ -276,10 +383,6 @@ export function MobileAppShell(props: MobileAppShellProps) {
 			workspace.reconcileProjects(projects);
 			terminals?.reconcileProjects(new Set(projects));
 		});
-	});
-	effect(() => {
-		if (!canAddProject()) addProjectOpen.set(false);
-		if (!canRemoveProject()) removeProjectTarget.set(null);
 	});
 	const claudeTheme = computed(
 		() => store.state().themeSettings?.themeFamily === "claude",
@@ -324,8 +427,6 @@ export function MobileAppShell(props: MobileAppShellProps) {
 			searchOpen() ||
 			renamingSession() ||
 			confirmingHeaderDelete() ||
-			addProjectOpen() ||
-			removeProjectTarget() ||
 			props.extensionUi?.dialog(chatSessionKey() ?? undefined).length,
 		);
 	const composerVisible = () =>
@@ -458,9 +559,10 @@ export function MobileAppShell(props: MobileAppShellProps) {
 	);
 	const headerOverlay = computed(
 		() =>
-			status() === "ready" &&
-			!hasMessages() &&
-			chat.state().status !== "loading",
+			status() === "starting" ||
+			(status() === "ready" &&
+				!hasMessages() &&
+				chat.state().status !== "loading"),
 	);
 	const headerTitle = computed(
 		() =>
@@ -618,6 +720,26 @@ export function MobileAppShell(props: MobileAppShellProps) {
 	const cacheKeepAliveStatusFor = (sessionKey: string) =>
 		store.state().chatSessions.find((item) => item.sessionKey === sessionKey)
 			?.cacheKeepAlive ?? null;
+	const hasCacheNotice = computed(() =>
+		cacheNoticeSessions().some((key) => cacheKeepAliveStatusFor(key) !== null),
+	);
+	const cacheKeepAlivePanel = lazyWorkspacePanel(
+		() => hasCacheNotice(),
+		() => import("../app/chat/cache-keep-alive-notice"),
+	);
+	const pendingQueuePanel = lazyWorkspacePanel(
+		() => (props.queue?.items(chatSessionKey()).length ?? 0) > 0,
+		() => import("../app/chat/chat-pending-queue"),
+	);
+	const extensionPromptPanel = lazyWorkspacePanel(
+		() =>
+			(props.extensionUi?.dialog(chatSessionKey() ?? undefined).length ?? 0) >
+			0,
+		() => import("../app/chat/chat-extension-prompt"),
+	);
+	const showWorkspaceActions = computed(() =>
+		Boolean(project() && (canUseGit() || canUseTerminal())),
+	);
 
 	// Restrict drawer swipe-open to the left edge (64px) so horizontal gestures
 	// inside wide code blocks and tables never accidentally open the drawer, while
@@ -866,88 +988,57 @@ export function MobileAppShell(props: MobileAppShellProps) {
 			</View>
 
 			<View class="shrink-0 flex-row items-center gap-0.5 pr-0.5">
-				{() =>
-					canAddProject() ||
-					(project() &&
-						(canRemoveProject() || canUseGit() || canUseTerminal())) ? (
-						<MobileDropdownMenu
-							align="end"
-							popupClass="w-60"
-							trigger={
+				{() => {
+					const starting = status() === "starting";
+					if (!starting && !showWorkspaceActions()) return null;
+					const loaded = headerMenusPanel.module();
+					return untracked(() => {
+						if (starting || !loaded || loaded === "failed") {
+							return (
 								<Button
 									testID="mobile-workspace-actions"
 									variant="ghost"
 									size="icon"
 									class="size-11 shrink-0 rounded-(--pilo-mobile-radius-md)"
+									disabled={starting}
 									accessibilityLabel={t("settings.remoteWorkspaceActions")}
+									onPress={() => workspaceMenuOpen.set(true)}
 								>
-									<Icon name="FolderOpen" size={16} />
+									<Icon
+										name="FolderOpen"
+										size={16}
+										color={token("foreground")}
+									/>
 								</Button>
-							}
-						>
-							{() =>
-								canAddProject() ? (
-									<MobileDropdownItem
-										testID="mobile-add-project"
-										onSelect={() => addProjectOpen.set(true)}
-									>
-										<Text>{() => t("project.addProject")}</Text>
-									</MobileDropdownItem>
-								) : null
-							}
-							{() =>
-								project() && canUseGit() ? (
-									<MobileDropdownItem
-										testID="mobile-open-git"
-										onSelect={() => {
-											const id = project()?.id;
-											if (!id) return;
-											terminals?.select(null);
-											workspace.openGit(id);
-										}}
-									>
-										<Text>{() => t("file.viewChanges")}</Text>
-									</MobileDropdownItem>
-								) : null
-							}
-							{() =>
-								project() && canUseTerminal() ? (
-									<MobileDropdownItem
-										testID="mobile-open-terminal"
-										onSelect={() => {
-											const id = project()?.id;
-											if (!id || !terminals) return;
-											workspace.selectChat(id);
-											void terminals
-												.selectOrOpen(id)
-												.catch((error: unknown) => {
-													showToast(toasts, {
-														variant: "error",
-														title: t("terminal.openFailed"),
-														description: userErrorMessage(error),
-													});
-												});
-										}}
-									>
-										<Text>{() => t("terminal.show")}</Text>
-									</MobileDropdownItem>
-								) : null
-							}
-							{() =>
-								project() &&
-								canRemoveProject() &&
-								!isDefaultWorkspace(project()!) ? (
-									<MobileDropdownItem
-										testID="mobile-remove-project"
-										onSelect={() => removeProjectTarget.set(project())}
-									>
-										<Text>{() => t("sidebar.removeProject")}</Text>
-									</MobileDropdownItem>
-								) : null
-							}
-						</MobileDropdownMenu>
-					) : null
-				}
+							);
+						}
+						const { MobileWorkspaceActionsMenu } = loaded;
+						return (
+							<MobileWorkspaceActionsMenu
+								open={workspaceMenuOpen}
+								onOpenChange={(next) => workspaceMenuOpen.set(next)}
+								project={project}
+								canUseGit={canUseGit}
+								canUseTerminal={canUseTerminal}
+								onOpenGit={(id) => {
+									terminals?.select(null);
+									workspace.openGit(id);
+								}}
+								onOpenTerminal={(id) => {
+									if (!terminals) return;
+									workspace.selectChat(id);
+									void terminals.selectOrOpen(id).catch((error: unknown) => {
+										showToast(toasts, {
+											variant: "error",
+											title: t("terminal.openFailed"),
+											description: userErrorMessage(error),
+										});
+									});
+								}}
+							/>
+						);
+					});
+				}}
 				<Button
 					testID="mobile-new-chat-button"
 					variant="ghost"
@@ -977,18 +1068,19 @@ export function MobileAppShell(props: MobileAppShellProps) {
 					/>
 				</Button>
 
-				{() =>
-					savedSessionOpen() ? (
-						<MobileDropdownMenu
-							align="end"
-							popupClass="w-72"
-							trigger={
+				{() => {
+					if (!savedSessionOpen()) return null;
+					const loaded = headerMenusPanel.module();
+					return untracked(() => {
+						if (!loaded || loaded === "failed") {
+							return (
 								<Button
 									testID="mobile-session-menu-button"
 									variant="ghost"
 									size="icon"
 									class="size-11 shrink-0 rounded-(--pilo-mobile-radius-md)"
 									accessibilityLabel={t("chat.sessionMenu")}
+									onPress={() => sessionMenuOpen.set(true)}
 								>
 									<Icon
 										name="MoreHorizontal"
@@ -996,155 +1088,28 @@ export function MobileAppShell(props: MobileAppShellProps) {
 										color={token("foreground")}
 									/>
 								</Button>
-							}
-						>
-							<View
-								testID="mobile-session-menu-popup"
-								style={menuListSpacing()}
-							>
-								<MobileDropdownItem
-									testID="mobile-session-copy-id"
-									class="px-2.5 py-1.5"
-									disabled={!openSessionId()}
-									onSelect={() => {
-										const id = openSessionId();
-										if (id) copyText(id);
-									}}
-								>
-									<View class="min-w-0 flex-1 gap-0.5">
-										<View class="flex-row items-center justify-between gap-2">
-											<Text class="font-sans text-sm text-(length:--pilo-ui-text-sm) leading-tight text-foreground">
-												{() => t("chat.sessionId")}
-											</Text>
-											<Icon
-												name="Copy"
-												size={13}
-												color={token("muted-foreground")}
-												style={{ opacity: 0.75 }}
-											/>
-										</View>
-										<Text class="min-w-0 truncate font-mono text-xs text-(length:--pilo-ui-text-xs) leading-tight text-muted-foreground">
-											{() => openSessionId() ?? "—"}
-										</Text>
-									</View>
-								</MobileDropdownItem>
-								<MobileDropdownItem
-									testID="mobile-session-copy-path"
-									class="px-2.5 py-1.5"
-									disabled={!openSessionPath()}
-									onSelect={() => {
-										const path = openSessionPath();
-										if (path) copyText(path);
-									}}
-								>
-									<View class="min-w-0 flex-1 gap-0.5">
-										<View class="flex-row items-center justify-between gap-2">
-											<Text class="font-sans text-sm text-(length:--pilo-ui-text-sm) leading-tight text-foreground">
-												{() => t("chat.sessionFilePath")}
-											</Text>
-											<Icon
-												name="Copy"
-												size={13}
-												color={token("muted-foreground")}
-												style={{ opacity: 0.75 }}
-											/>
-										</View>
-										<Text
-											class={`min-w-0 truncate text-xs text-(length:--pilo-ui-text-xs) leading-tight text-muted-foreground ${
-												openSessionPath() ? "font-mono" : "font-sans"
-											}`}
-										>
-											{() => {
-												const path = openSessionPath();
-												return path
-													? compactMiddlePath(path, 34)
-													: t("chat.sessionPathUnavailable");
-											}}
-										</Text>
-									</View>
-								</MobileDropdownItem>
-								<View class="mx-1.5 my-1 h-px bg-(--pilo-menu-edge)" />
-								<MobileDropdownItem
-									testID="mobile-session-rename"
-									class="gap-2.5 px-2.5 py-1.5"
-									icon={<Icon name="Pencil" size={14} />}
-									disabled={!openSessionPath() || !project()}
-									onSelect={() => {
-										const currentProject = project();
-										const path = openSessionPath();
-										if (currentProject && path) {
-											openRenameDialog({
-												projectId: currentProject.id,
-												sessionPath: path,
-												title: headerTitle(),
-											});
-										}
-									}}
-								>
-									<Text class="font-sans text-foreground">
-										{() => t("chat.renameSession")}
-									</Text>
-								</MobileDropdownItem>
-								<View class="mx-1.5 my-1 h-px bg-(--pilo-menu-edge)" />
-								<MobileDropdownItem
-									testID="mobile-header-archive"
-									icon={
-										<Icon
-											name={
-												openSessionEntry()?.archivedAt != null
-													? "ArchiveRestore"
-													: "Archive"
-											}
-											size={14}
-										/>
-									}
-									disabled={
-										!openSessionPath() ||
-										!project() ||
-										(openSessionEntry()?.archivedAt == null &&
-											composer.running())
-									}
-									onSelect={() => {
-										const current = project();
-										const path = openSessionPath();
-										const archived = openSessionEntry()?.archivedAt != null;
-										if (current && path && (archived || !composer.running())) {
-											void setSessionArchivedWithToast(
-												store,
-												toasts,
-												current.id,
-												path,
-												!archived,
-											);
-										}
-									}}
-								>
-									<Text class="font-sans">
-										{() =>
-											t(
-												openSessionEntry()?.archivedAt != null
-													? "sidebar.unarchive"
-													: composer.running()
-														? "sidebar.archiveRunning"
-														: "sidebar.archive",
-											)
-										}
-									</Text>
-								</MobileDropdownItem>
-								<MobileDropdownItem
-									testID="mobile-session-delete"
-									variant="destructive"
-									class="gap-2.5 px-2.5 py-1.5"
-									icon={<Icon name="Trash2" size={14} />}
-									disabled={!openSessionPath() || !project()}
-									onSelect={() => confirmingHeaderDelete.set(true)}
-								>
-									<Text class="font-sans">{() => t("chat.deleteSession")}</Text>
-								</MobileDropdownItem>
-							</View>
-						</MobileDropdownMenu>
-					) : null
-				}
+							);
+						}
+						const { MobileSessionHeaderMenu } = loaded;
+						return (
+							<MobileSessionHeaderMenu
+								open={sessionMenuOpen}
+								onOpenChange={(next) => sessionMenuOpen.set(next)}
+								store={store}
+								toasts={toasts}
+								project={project}
+								headerTitle={headerTitle}
+								openSessionId={openSessionId}
+								openSessionPath={openSessionPath}
+								openSessionEntry={openSessionEntry}
+								running={() => composer.running()}
+								onCopyText={copyText}
+								onOpenRename={openRenameDialog}
+								onRequestDelete={() => confirmingHeaderDelete.set(true)}
+							/>
+						);
+					});
+				}}
 			</View>
 		</View>
 	);
@@ -1180,14 +1145,12 @@ export function MobileAppShell(props: MobileAppShellProps) {
 															activeOffsetX: 14,
 															failOffsetY: 12,
 														}}
-														class="min-h-0 flex-1 justify-center"
+														class="min-h-0 min-w-0 flex-1 items-center justify-center p-6"
 													>
-														<ConversationColumn>
-															<SessionLanding loading touch />
-														</ConversationColumn>
+														<SessionLanding loading touch />
 													</View>
 													<View
-														class="w-full shrink-0"
+														class="relative z-20 -mt-4 w-full shrink-0"
 														style={{ paddingBottom: composerBottomPadding() }}
 													>
 														<ConversationColumn>
@@ -1243,69 +1206,73 @@ export function MobileAppShell(props: MobileAppShellProps) {
 													panActivation={{ activeOffsetX: 14, failOffsetY: 12 }}
 													class="min-h-0 min-w-0 flex-1"
 												>
-													<ChatMessageList
-														lastSubmission={composer.lastSubmission}
-														assistantText={(text, textKey, streaming) => (
-															<ChatMarkdown
-																text={text}
-																textKey={textKey}
-																streaming={streaming}
+													{() => {
+														if (!conversationActivated()) {
+															return (
+																<View
+																	testID="chat-message-list"
+																	class="min-h-0 min-w-0 flex-1"
+																>
+																	{() =>
+																		conversationView() === "closed" ? null : (
+																			<View
+																				testID="chat-empty"
+																				class="min-h-0 flex-1 items-center justify-center p-6"
+																			>
+																				<SessionLanding
+																					store={store}
+																					project={project}
+																					touch
+																					availableHeight={
+																						viewport.availableHeight
+																					}
+																				/>
+																			</View>
+																		)
+																	}
+																</View>
+															);
+														}
+														const loaded = conversationPanel.module();
+														if (loaded === "failed") {
+															return (
+																<ErrorState
+																	class="flex-1"
+																	title={() => t("common.loadFailed")}
+																	retryLabel={() => t("common.retry")}
+																	onRetry={conversationPanel.load}
+																/>
+															);
+														}
+														if (!loaded) {
+															return (
+																<View
+																	testID="chat-message-list"
+																	class="min-h-0 min-w-0 flex-1"
+																>
+																	<ChatHistorySkeleton />
+																</View>
+															);
+														}
+														const { MobileChatConversation } = loaded;
+														return (
+															<MobileChatConversation
+																store={store}
+																chat={chat}
+																composer={composer}
 																project={project}
+																canForkAssistant={() =>
+																	!!chatTarget()?.sessionPath
+																}
+																forker={props.forker}
+																forkDisabled={props.forkDisabled}
+																shell={props.shell}
 																readProjectImage={props.readProjectImage}
 																onFileLink={handleFileLink}
-																openExternal={props.shell?.openExternal}
-															/>
-														)}
-														preferences={() =>
-															store.state().preferences?.values
-														}
-														transcript={chat.state}
-														onForkAssistant={
-															props.forker
-																? (id) => void props.forker?.forkAssistant(id)
-																: undefined
-														}
-														canForkAssistant={() => !!chatTarget()?.sessionPath}
-														forkingMessageId={() =>
-															props.forker?.state().forkingMessageId ?? null
-														}
-														forkDisabled={() =>
-															(props.forkDisabled?.() ?? false) ||
-															!!props.forker?.state().forkingMessageId
-														}
-														onRetry={() => chat.refresh()}
-														onVisibleRangeChange={(start, end) =>
-															chat.loadRange(start, end)
-														}
-														isPlaceholderFailed={(index) =>
-															chat.isPlaceholderFailed?.(index) ?? false
-														}
-														onRetryPlaceholder={(index) =>
-															chat.retryPlaceholder?.(index)
-														}
-														footer={() => (
-															<View>
-																{() =>
-																	composer.compacting() ? (
-																		<ConversationColumn class="py-3">
-																			<ChatAgentActivityIndicator
-																				testID="chat-compacting"
-																				label={() => t("chat.compacting")}
-																			/>
-																		</ConversationColumn>
-																	) : null
-																}
-															</View>
-														)}
-														empty={() => (
-															<SessionLanding
-																store={store}
-																project={project}
-																touch
 																availableHeight={viewport.availableHeight}
 															/>
-														)}
-													/>
+														);
+													}}
 												</View>
 
 												{/* Bottom composer region, lifted smoothly above soft keyboard */}
@@ -1317,30 +1284,37 @@ export function MobileAppShell(props: MobileAppShellProps) {
 													<ConversationColumn class="relative">
 														{renderConnectionNotice}
 														{renderBackgroundExtensionNotice}
-														<Each
-															of={cacheNoticeSessions()}
-															key={(sessionKey) =>
-																`mobile-cache-keep-alive:${sessionKey}`
-															}
-														>
-															{(sessionKey) => (
-																<CacheKeepAliveNotice
-																	touch
-																	status={() =>
-																		cacheKeepAliveStatusFor(sessionKey())
+														{() => {
+															const loaded = cacheKeepAlivePanel.module();
+															if (!loaded || loaded === "failed") return null;
+															const { CacheKeepAliveNotice } = loaded;
+															return untracked(() => (
+																<Each
+																	of={cacheNoticeSessions()}
+																	key={(sessionKey) =>
+																		`mobile-cache-keep-alive:${sessionKey}`
 																	}
-																	onPause={
-																		props.onPauseCacheKeepAlive
-																			? () => {
-																					props.onPauseCacheKeepAlive?.(
-																						sessionKey(),
-																					);
-																				}
-																			: undefined
-																	}
-																/>
-															)}
-														</Each>
+																>
+																	{(sessionKey) => (
+																		<CacheKeepAliveNotice
+																			touch
+																			status={() =>
+																				cacheKeepAliveStatusFor(sessionKey())
+																			}
+																			onPause={
+																				props.onPauseCacheKeepAlive
+																					? () => {
+																							props.onPauseCacheKeepAlive?.(
+																								sessionKey(),
+																							);
+																						}
+																					: undefined
+																			}
+																		/>
+																	)}
+																</Each>
+															));
+														}}
 														{() => {
 															const sessionKey = chatSessionKey();
 															return sessionKey === null ? null : (
@@ -1351,31 +1325,45 @@ export function MobileAppShell(props: MobileAppShellProps) {
 																/>
 															);
 														}}
-														{props.queue ? (
-															<ChatPendingQueue
-																queue={props.queue}
-																composer={composer}
-																sessionKey={chatSessionKey}
-																disabled={() =>
-																	props.connectionState() !== "connected"
-																}
-																touch
-																availableHeight={viewport.availableHeight}
-															/>
-														) : null}
-														{props.extensionUi ? (
-															<ChatExtensionPrompt
-																ui={props.extensionUi}
-																sessionKey={chatSessionKey}
-																availableHeight={viewport.availableHeight}
-																inputFontSize={() =>
-																	webInputFontSize(token("pilo-ui-text-sm"))
-																}
-																disabled={() =>
-																	props.connectionState() !== "connected"
-																}
-															/>
-														) : null}
+														{() => {
+															if (!props.queue) return null;
+															const loaded = pendingQueuePanel.module();
+															if (!loaded || loaded === "failed") return null;
+															const { ChatPendingQueue } = loaded;
+															const queue = props.queue;
+															return untracked(() => (
+																<ChatPendingQueue
+																	queue={queue}
+																	composer={composer}
+																	sessionKey={chatSessionKey}
+																	disabled={() =>
+																		props.connectionState() !== "connected"
+																	}
+																	touch
+																	availableHeight={viewport.availableHeight}
+																/>
+															));
+														}}
+														{() => {
+															if (!props.extensionUi) return null;
+															const loaded = extensionPromptPanel.module();
+															if (!loaded || loaded === "failed") return null;
+															const { ChatExtensionPrompt } = loaded;
+															const extensionUi = props.extensionUi;
+															return untracked(() => (
+																<ChatExtensionPrompt
+																	ui={extensionUi}
+																	sessionKey={chatSessionKey}
+																	availableHeight={viewport.availableHeight}
+																	inputFontSize={() =>
+																		webInputFontSize(token("pilo-ui-text-sm"))
+																	}
+																	disabled={() =>
+																		props.connectionState() !== "connected"
+																	}
+																/>
+															));
+														}}
 														<MobileTextareaComposer
 															store={composer}
 															assistance={assistance}
@@ -1443,61 +1431,117 @@ export function MobileAppShell(props: MobileAppShellProps) {
 												</Button>
 											</View>
 											<View class="relative min-h-0 flex-1">
-												<TerminalLayer
-													terminals={terminals}
-													shown={() => activeTerminal()?.id ?? null}
-													preferences={() => store.state().preferences?.values}
-												/>
-												<GitWorkspaceLayer
-													workspace={workspace}
-													activeProjectId={activeGit}
-													git={workspaceClient}
-													preferences={() => store.state().preferences?.values}
-													canOpenFile={() => canPreview()}
-													onOpenFile={(path) =>
-														openToolFilePath(fileOpenContext, path)
-													}
-												/>
-												<FilePreviewLayer
-													workspace={workspace}
-													active={activeFile}
-													projectFor={(id) =>
-														store
-															.state()
-															.projects.find((entry) => entry.id === id) ?? null
-													}
-													preferences={() => store.state().preferences?.values}
-													readProjectImage={props.readProjectImage}
-													onFileLink={handleFileLink}
-												/>
+												{() => {
+													const loaded = terminalPanel.module();
+													if (!loaded || loaded === "failed") return null;
+													const { TerminalLayer } = loaded;
+													return (
+														<TerminalLayer
+															terminals={terminals}
+															shown={() => activeTerminal()?.id ?? null}
+															preferences={() =>
+																store.state().preferences?.values
+															}
+														/>
+													);
+												}}
+												{() => {
+													const loaded = gitPanel.module();
+													if (!loaded || loaded === "failed") return null;
+													const { GitWorkspaceLayer } = loaded;
+													return (
+														<GitWorkspaceLayer
+															workspace={workspace}
+															activeProjectId={activeGit}
+															git={workspaceClient}
+															preferences={() =>
+																store.state().preferences?.values
+															}
+															canOpenFile={() => canPreview()}
+															onOpenFile={(path) =>
+																openToolFilePath(fileOpenContext, path)
+															}
+														/>
+													);
+												}}
+												{() => {
+													const loaded = filePanel.module();
+													if (!loaded || loaded === "failed") return null;
+													const { FilePreviewLayer } = loaded;
+													return (
+														<FilePreviewLayer
+															workspace={workspace}
+															active={activeFile}
+															projectFor={(id) =>
+																store
+																	.state()
+																	.projects.find((entry) => entry.id === id) ??
+																null
+															}
+															preferences={() =>
+																store.state().preferences?.values
+															}
+															readProjectImage={props.readProjectImage}
+															onFileLink={handleFileLink}
+														/>
+													);
+												}}
+												{() => {
+													const panel = selectedPanel();
+													if (!panel) return null;
+													const loaded = panel.module();
+													if (loaded && loaded !== "failed") return null;
+													return (
+														<View class="flex-1 items-center justify-center p-6">
+															{loaded === "failed" ? (
+																<ErrorState
+																	title={() => t("common.loadFailed")}
+																	onRetry={panel.load}
+																	retryLabel={() => t("common.retry")}
+																/>
+															) : (
+																<Spinner
+																	accessibilityLabel={t("common.loading")}
+																/>
+															)}
+														</View>
+													);
+												}}
 											</View>
 										</View>
 									) : null}
 								</View>
 							</View>
 
-							<MobileDrawer
-								store={store}
-								open={drawerOpen}
-								onOpenChange={(open) => {
-									if (!open) drawerDragVelocity.set(0);
-									drawerOpen.set(open);
-								}}
-								dragProgress={drawerDragProgress}
-								dragVelocity={drawerDragVelocity}
-								connectionState={props.connectionState}
-								colorScheme={webColorScheme.preference}
-								onColorSchemeChange={webColorScheme.setPreference}
-								fontScale={webFontScale.preference}
-								onFontScaleChange={webFontScale.setPreference}
-								onReconnect={props.onReconnect}
-								onSignOut={props.onSignOut}
-								onRenameSession={openRenameDialog}
-								onOpenSearch={openSearch}
-								onSelectChat={showChat}
-								onNewChat={newChat}
-								onDefaultWorkspaceShown={props.onDefaultWorkspaceShown}
-							/>
+							{() => {
+								const loaded = drawerPanel.module();
+								if (!loaded || loaded === "failed") return null;
+								const { MobileDrawer } = loaded;
+								return untracked(() => (
+									<MobileDrawer
+										store={store}
+										open={drawerOpen}
+										onOpenChange={(open) => {
+											if (!open) drawerDragVelocity.set(0);
+											drawerOpen.set(open);
+										}}
+										dragProgress={drawerDragProgress}
+										dragVelocity={drawerDragVelocity}
+										connectionState={props.connectionState}
+										colorScheme={webColorScheme.preference}
+										onColorSchemeChange={webColorScheme.setPreference}
+										fontScale={webFontScale.preference}
+										onFontScaleChange={webFontScale.setPreference}
+										onReconnect={props.onReconnect}
+										onSignOut={props.onSignOut}
+										onRenameSession={openRenameDialog}
+										onOpenSearch={openSearch}
+										onSelectChat={showChat}
+										onNewChat={newChat}
+										onDefaultWorkspaceShown={props.onDefaultWorkspaceShown}
+									/>
+								));
+							}}
 
 							{() => {
 								const loaded = searchModule();
@@ -1515,169 +1559,54 @@ export function MobileAppShell(props: MobileAppShellProps) {
 								);
 							}}
 
-							<ChatImageLightbox
-								image={previewImage}
-								onClose={() => previewImage.set(null)}
-								openExternal={props.shell?.openExternal}
-								onSaveImage={props.shell?.saveImage}
-							/>
-							{workspaceClient ? (
-								<AddProjectDialog
-									open={addProjectOpen}
-									api={workspaceClient}
-									browseHostLocal
-									canReadDirectory={() => canUse("connection.readDir")}
-									onAdd={(id, path) => store.addProject(id, path)}
-									connectionId={() => project()?.connection.id ?? null}
-									projects={() => store.state().projects}
-								/>
-							) : null}
 							{() => {
-								const target = removeProjectTarget();
-								if (!target) return null;
+								const loaded = imageLightboxPanel.module();
+								if (!loaded || loaded === "failed") return null;
+								const { ChatImageLightbox } = loaded;
 								return (
-									<Dialog
-										open
-										onOpenChange={({ open }) => {
-											if (!open && !removingProject())
-												removeProjectTarget.set(null);
-										}}
-									>
-										<DialogTitle>
-											{() => t("sidebar.removeProject")}
-										</DialogTitle>
-										<DialogDescription>
-											{() =>
-												t("settings.remoteRemoveProjectDescription", {
-													name: target.name,
-												})
-											}
-										</DialogDescription>
-										<Button
-											testID="mobile-confirm-remove-project"
-											class="min-h-11"
-											variant="destructive"
-											disabled={removingProject()}
-											onPress={() => {
-												if (!canRemoveProject()) return;
-												removingProject.set(true);
-												void store
-													.removeProject(target.id)
-													.then(() => removeProjectTarget.set(null))
-													.catch((error: unknown) => {
-														showToast(toasts, {
-															variant: "error",
-															title: t("sidebar.removeProject"),
-															description: userErrorMessage(error),
-														});
-													})
-													.finally(() => removingProject.set(false));
-											}}
-										>
-											<Text>{() => t("sidebar.confirmRemove")}</Text>
-										</Button>
-									</Dialog>
+									<ChatImageLightbox
+										image={previewImage}
+										onClose={() => previewImage.set(null)}
+										openExternal={props.shell?.openExternal}
+										onSaveImage={props.shell?.saveImage}
+									/>
 								);
 							}}
 							{() => {
 								const target = renamingSession();
 								if (!target) return null;
-								return (
-									<Dialog
-										open
-										accessibilityLabel={t("chat.renameDialogTitle")}
-										closeOnEscape={!renaming()}
-										onOpenChange={({ open }) => {
-											if (!open && !renaming()) renamingSession.set(null);
-										}}
-									>
-										<DialogTitle>
-											{() => t("chat.renameDialogTitle")}
-										</DialogTitle>
-										<DialogDescription>
-											{() => t("chat.renameDialogDescription")}
-										</DialogDescription>
-										<Input
-											testID="mobile-rename-input"
-											autoFocus
-											value={renameValue()}
-											placeholder={t("sidebar.renamePlaceholder")}
-											disabled={renaming()}
-											style={{
-												fontSize: webInputFontSize(token("pilo-ui-text-sm")),
-											}}
-											onChange={({ value }) => renameValue.set(value)}
-											onSubmit={submitRename}
-										/>
-										<View class="flex-row justify-end gap-2">
-											<Button
-												variant="ghost"
-												class="min-h-11"
-												disabled={renaming()}
-												onPress={() => renamingSession.set(null)}
-											>
-												<Text>{() => t("chat.renameDialogCancel")}</Text>
-											</Button>
-											<Button
-												testID="mobile-rename-confirm"
-												class="min-h-11"
-												disabled={renaming() || !renameValue().trim()}
-												onPress={submitRename}
-											>
-												<Text>{() => t("chat.renameDialogConfirm")}</Text>
-											</Button>
-										</View>
-									</Dialog>
-								);
+								const loaded = sessionDialogsPanel.module();
+								if (!loaded || loaded === "failed") return null;
+								const { MobileRenameSessionDialog } = loaded;
+								return untracked(() => (
+									<MobileRenameSessionDialog
+										renameValue={renameValue}
+										renaming={renaming}
+										onChangeValue={(value) => renameValue.set(value)}
+										onSubmit={submitRename}
+										onClose={() => renamingSession.set(null)}
+									/>
+								));
 							}}
 							{() => {
 								if (!confirmingHeaderDelete()) return null;
 								const currentProject = project();
 								const path = openSessionPath();
 								if (!currentProject || !path) return null;
-								return (
-									<Dialog
-										open
-										accessibilityLabel={t("chat.deleteSession")}
-										onOpenChange={({ open }) => {
-											if (!open) confirmingHeaderDelete.set(false);
-										}}
-									>
-										<DialogTitle>{() => t("chat.deleteSession")}</DialogTitle>
-										<DialogDescription>{headerTitle}</DialogDescription>
-										<View class="flex-row justify-end gap-2">
-											<Button
-												variant="ghost"
-												class="min-h-11"
-												onPress={() => confirmingHeaderDelete.set(false)}
-											>
-												<Text>{() => t("common.cancel")}</Text>
-											</Button>
-											<Button
-												testID="mobile-header-delete-confirm"
-												variant="destructive"
-												class="min-h-11"
-												onPress={() => {
-													confirmingHeaderDelete.set(false);
-													void deleteSessionWithToast(
-														store,
-														toasts,
-														currentProject.id,
-														path,
-													);
-												}}
-											>
-												<Text>
-													{() =>
-														composer.running()
-															? t("sidebar.deleteRunningConfirm")
-															: t("common.delete")
-													}
-												</Text>
-											</Button>
-										</View>
-									</Dialog>
-								);
+								const loaded = sessionDialogsPanel.module();
+								if (!loaded || loaded === "failed") return null;
+								const { MobileDeleteSessionDialog } = loaded;
+								return untracked(() => (
+									<MobileDeleteSessionDialog
+										store={store}
+										toasts={toasts}
+										projectId={currentProject.id}
+										sessionPath={path}
+										headerTitle={headerTitle}
+										running={() => composer.running()}
+										onClose={() => confirmingHeaderDelete.set(false)}
+									/>
+								));
 							}}
 							<AppToastStack
 								toasts={toasts}

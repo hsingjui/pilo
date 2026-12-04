@@ -10,7 +10,7 @@ import {
 	type ViewStyle,
 } from "nsh";
 import {
-	MenuItem as BaseMenuItem,
+	Button as BaseButton,
 	Popover as BasePopover,
 	type PopoverProps,
 } from "nsh/base";
@@ -18,7 +18,7 @@ import {
 import { classNames } from "../app/ui/class-names";
 import { Foreground } from "../app/ui/foreground";
 import { Icon } from "../app/ui/icon";
-import { menuListSpacing, menuPopupStyle } from "../app/ui/menu";
+import { menuListSpacing, menuPopupStyle } from "../app/ui/menu-style";
 import { menuRowClass } from "../app/ui/menu-row";
 import {
 	popupMotionStyles,
@@ -118,12 +118,13 @@ export function MobileDropdownItem(props: MobileDropdownItemProps) {
 
 	return (
 		<Foreground.Provider value={foreground}>
-			<BaseMenuItem
+			<BaseButton
 				testID={props.testID}
-				role={props.role}
-				checked={props.checked}
+				role={props.role ?? "menuitem"}
+				accessibilityState={
+					props.checked !== undefined ? { checked: props.checked } : undefined
+				}
 				disabled={props.disabled}
-				closeOnSelect={false}
 				accessibilityLabel={props.accessibilityLabel}
 				class={classNames(
 					menuRowClass,
@@ -133,7 +134,7 @@ export function MobileDropdownItem(props: MobileDropdownItemProps) {
 					props.class,
 				)}
 				style={[tactileTransition("background-color, color"), props.style]}
-				onSelect={() => {
+				onPress={() => {
 					if (props.disabled) return;
 					props.onSelect?.();
 					if (props.closeOnSelect !== false) close();
@@ -158,7 +159,7 @@ export function MobileDropdownItem(props: MobileDropdownItemProps) {
 					</Foreground.Provider>
 				) : null}
 				{props.children}
-			</BaseMenuItem>
+			</BaseButton>
 		</Foreground.Provider>
 	);
 }

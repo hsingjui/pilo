@@ -3,21 +3,34 @@ import {
 	cleanup,
 	computed,
 	context,
-	Overlay,
-	safeArea,
 	signal,
 	type Signal,
-	Text,
-	token,
-	windowSize,
+	untracked,
 } from "nsh";
 
-import { resolveToastOverlayLayout } from "@shared/mobile-viewport";
+import type { ToastEntry, ToastManager } from "../ui/toast-stack";
 
-import { Button } from "../ui/button";
-import { Toast } from "../ui/toast";
-import { type ToastEntry, ToastManager, ToastStack } from "../ui/toast-stack";
-import { t } from "./i18n";
+type ToastRuntimeModule = typeof import("./app-toast-runtime");
+
+let toastRuntimeModule: ToastRuntimeModule | null = null;
+let toastRuntimePromise: Promise<ToastRuntimeModule | null> | null = null;
+const toastRuntimeReady = signal(false);
+
+function loadToastRuntime(): Promise<ToastRuntimeModule | null> {
+	if (toastRuntimeModule) return Promise.resolve(toastRuntimeModule);
+	toastRuntimePromise ??= import("./app-toast-runtime").then(
+		(loaded) => {
+			toastRuntimeModule = loaded;
+			toastRuntimeReady.set(true);
+			return loaded;
+		},
+		() => {
+			toastRuntimePromise = null;
+			return null;
+		},
+	);
+	return toastRuntimePromise;
+}
 
 export interface AppToast {
 	variant?: "default" | "success" | "info" | "warning" | "error";
@@ -37,19 +50,34 @@ const DEFAULT_TIMEOUT_MS = 4_000;
 const VISIBLE_TOASTS = 3;
 let sequence = 0;
 
+type QueuedToastOp =
+	| {
+			type: "push";
+			id: string;
+			value: unknown;
+			timeout: number | null;
+	  }
+	| {
+			type: "dismiss";
+			id: string;
+	  };
+
 /**
  * The app's toasts (React's global Sonner): copy results, fork outcomes and
  * settings errors push here; `AppToastStack` shows them.
+ *
+ * Lazily loads `nsh/base`'s `ToastManager` / `ToastStack` (`nsh_part_toast`
+ * side WASM) on first toast so cold startup stays free of toast WASM overhead.
  */
 export class AppToasts {
-	private readonly manager = new ToastManager();
+	private manager: ToastManager | null = null;
+	private queuedOps: QueuedToastOp[] = [];
 	// ToastManager stores JSON, so callbacks must stay on the JS side.
 	private readonly actions = new Map<string, () => void>();
 	private readonly countdowns = new Map<
 		string,
 		{
 			format: (secondsLeft: number) => string;
-			timeout: number;
 			deadline: number | null;
 			seconds: Signal<number>;
 		}
@@ -69,18 +97,27 @@ export class AppToasts {
 		if (countdown && Number.isFinite(timeout) && timeout > 0) {
 			this.countdowns.set(id, {
 				format: countdown,
-				timeout,
-				deadline: null,
+				deadline: performance.now() + timeout,
 				seconds: signal(Math.ceil(timeout / 1_000)),
 			});
 		}
 		if (onDismiss) this.dismissCallbacks.set(id, onDismiss);
 		const value = action ? { ...toast, actionLabel: action.label } : toast;
 		// Counted toasts use the same clock for their label and dismissal.
-		this.manager.push(id, value, {
-			timeout: this.countdowns.has(id) ? null : timeout,
-		});
-		this.tick();
+		const effectiveTimeout = this.countdowns.has(id) ? null : timeout;
+		const manager = this.ensureManager();
+		if (manager) {
+			manager.push(id, value, { timeout: effectiveTimeout });
+			this.tick();
+		} else {
+			this.queuedOps.push({
+				type: "push",
+				id,
+				value,
+				timeout: effectiveTimeout,
+			});
+			void loadToastRuntime().then(() => this.flushQueuedOps());
+		}
 		return id;
 	}
 
@@ -90,8 +127,12 @@ export class AppToasts {
 		this.dismissCallbacks.delete(id);
 		const countdown = this.countdowns.get(id);
 		if (countdown) countdown.deadline = null;
-		this.manager.dismiss(id);
-		this.tick();
+		if (this.manager) {
+			this.manager.dismiss(id);
+			this.tick();
+		} else if (this.queuedOps.length > 0) {
+			this.queuedOps.push({ type: "dismiss", id });
+		}
 		onDismiss?.();
 	}
 
@@ -122,28 +163,49 @@ export class AppToasts {
 		this.disposed = true;
 		if (this.timer !== null) clearInterval(this.timer);
 		this.timer = null;
+		this.queuedOps = [];
 		this.actions.clear();
 		this.countdowns.clear();
 		this.dismissCallbacks.clear();
-		this.manager.dispose();
+		this.manager?.dispose();
+		this.manager = null;
+	}
+
+	private ensureManager(): ToastManager | null {
+		if (this.manager) return this.manager;
+		if (!toastRuntimeModule) return null;
+		this.manager = new toastRuntimeModule.ToastManager();
+		return this.manager;
+	}
+
+	private flushQueuedOps(): void {
+		if (this.disposed || this.queuedOps.length === 0) return;
+		const manager = this.ensureManager();
+		if (!manager) return;
+		const ops = this.queuedOps;
+		this.queuedOps = [];
+		for (const op of ops) {
+			if (op.type === "push") {
+				manager.push(op.id, op.value, { timeout: op.timeout });
+			} else {
+				manager.dismiss(op.id);
+			}
+		}
+		this.tick();
 	}
 
 	private advance(): boolean {
+		const manager = this.manager;
+		if (!manager) return false;
 		const now = performance.now();
-		const { changed, presented, ending, removed } = this.manager.advance(
-			this.expanded(),
-		);
-		for (const id of presented) {
-			const countdown = this.countdowns.get(id);
-			if (countdown) countdown.deadline = now + countdown.timeout;
-		}
+		const { changed, ending, removed } = manager.advance(this.expanded());
 		let expired = false;
 		for (const [id, countdown] of this.countdowns) {
 			if (countdown.deadline === null) continue;
 			const remainingMs = countdown.deadline - now;
 			if (remainingMs <= 0) {
 				countdown.deadline = null;
-				if (this.manager.dismiss(id)) {
+				if (manager.dismiss(id)) {
 					ending.push(id);
 					expired = true;
 				}
@@ -162,23 +224,31 @@ export class AppToasts {
 			this.countdowns.delete(entry.id);
 		}
 		// An unmounted stack cannot report that the pointer left it.
-		if (removed.length > 0 && this.manager.isEmpty()) this.expanded.set(false);
+		if (removed.length > 0 && manager.isEmpty()) this.expanded.set(false);
 		return changed || expired;
 	}
 
 	// The lifecycle advances on a timer only while a toast is mounted.
 	private tick(): void {
+		const manager = this.manager;
+		if (!manager) return;
 		this.advance();
-		this.current.set(this.manager.visible(VISIBLE_TOASTS));
-		if (this.manager.isEmpty()) {
+		this.current.set(manager.visible(VISIBLE_TOASTS));
+		if (manager.isEmpty()) {
 			if (this.timer !== null) clearInterval(this.timer);
 			this.timer = null;
 		} else if (this.timer === null) {
 			this.timer = setInterval(() => {
-				if (this.advance()) {
-					this.current.set(this.manager.visible(VISIBLE_TOASTS));
+				const active = this.manager;
+				if (!active) {
+					if (this.timer !== null) clearInterval(this.timer);
+					this.timer = null;
+					return;
 				}
-				if (this.manager.isEmpty() && this.timer !== null) {
+				if (this.advance()) {
+					this.current.set(active.visible(VISIBLE_TOASTS));
+				}
+				if (active.isEmpty() && this.timer !== null) {
 					clearInterval(this.timer);
 					this.timer = null;
 				}
@@ -207,98 +277,19 @@ export interface AppToastStackProps {
 /** The stack at the window's top center, as React's Sonner. */
 export function AppToastStack(props: AppToastStackProps) {
 	const { toasts } = props;
-	const layout = computed(
-		() => {
-			const size = windowSize();
-			const insets = safeArea();
-			const topInset =
-				typeof props.topInset === "function"
-					? props.topInset()
-					: (props.topInset ?? insets.top);
-			return resolveToastOverlayLayout({
-				viewportWidth: size.width,
-				safeAreaTop: topInset,
-				safeAreaLeft: insets.left,
-				safeAreaRight: insets.right,
-				touch: Boolean(props.touch),
-			});
-		},
-		{
-			equals: (previous, next) =>
-				previous.top === next.top &&
-				previous.left === next.left &&
-				previous.width === next.width,
-		},
-	);
+	const hasToasts = computed(() => toasts.entries().length > 0);
 	cleanup(() => toasts.dispose());
-	return (
-		<If when={toasts.entries().length > 0}>
-			<Overlay
-				testID="app-toast-overlay"
-				style={{
-					top: layout().top,
-					left: layout().left,
-					width: layout().width,
-					zIndex: token("z-toast"),
-				}}
-			>
-				<ToastStack
-					class="w-full"
-					onExpandedChange={({ expanded }) => toasts.setExpanded(expanded)}
-					onCancel={() => {
-						const newest = toasts.entries().at(-1);
-						if (newest) toasts.dismiss(newest.id);
-					}}
-				>
-					<Each of={toasts.entries()} key={(entry) => entry.id}>
-						{(entry) => {
-							const toast = entry().value as Omit<AppToast, "action"> & {
-								actionLabel?: string;
-							};
-							return (
-								<Toast
-									testID={`app-toast-${entry().id}`}
-									touch={props.touch}
-									transitionStatus={entry().status}
-									variant={toast.variant}
-									description={toasts.descriptionFor(
-										entry().id,
-										toast.description,
-									)}
-									action={
-										toast.actionLabel && (
-											<Button
-												testID={`app-toast-action-${entry().id}`}
-												class={
-													props.touch
-														? "shrink-0 min-h-10 rounded-(--pilo-mobile-radius-lg) px-3.5"
-														: "shrink-0 h-7 rounded-(--pilo-radius-lg) px-2.5"
-												}
-												size="sm"
-												variant="default"
-												disabled={entry().status === "ending"}
-												accessibilityLabel={toast.actionLabel}
-												onPress={() => toasts.performAction(entry().id)}
-											>
-												<Text class="font-sans font-medium text-xs text-(length:--pilo-ui-text-xs)">
-													{toast.actionLabel}
-												</Text>
-											</Button>
-										)
-									}
-									accessibilityLabel={toast.title}
-									closeLabel={t("common.close")}
-									onDismissRequest={() => toasts.dismiss(entry().id)}
-								>
-									<Text class="font-sans font-medium text-sm text-(length:--pilo-ui-text-sm) leading-snug text-popover-foreground">
-										{toast.title}
-									</Text>
-								</Toast>
-							);
-						}}
-					</Each>
-				</ToastStack>
-			</Overlay>
-		</If>
-	);
+	return () => {
+		if (!toastRuntimeReady() || !hasToasts()) return null;
+		const loaded = toastRuntimeModule;
+		if (!loaded) return null;
+		const { AppToastOverlay } = loaded;
+		return untracked(() => (
+			<AppToastOverlay
+				toasts={toasts}
+				touch={props.touch}
+				topInset={props.topInset}
+			/>
+		));
+	};
 }

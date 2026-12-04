@@ -55,10 +55,13 @@ import {
 } from "../app/ui/motion";
 import { Spinner } from "../app/ui/spinner";
 import { styleVar } from "../app/ui/theme-style";
-import { menuListSpacing } from "../app/ui/menu";
+import { menuListSpacing } from "../app/ui/menu-style";
+import { mobileDrawerWidth } from "./mobile-drawer-layout";
 import { MobileDropdownItem, MobileDropdownMenu } from "./mobile-dropdown-menu";
 import { mobileSelectedRingStyle } from "./mobile-typography";
 import { MobileViewport } from "./mobile-viewport";
+
+export { mobileDrawerWidth } from "./mobile-drawer-layout";
 
 export interface MobileDrawerProps {
 	store: AppStore;
@@ -88,21 +91,12 @@ export interface MobileDrawerProps {
 
 type DrawerTab = "projects" | "recent";
 
-const MAX_DRAWER_WIDTH = 320;
-const BACKDROP_RESERVE = 64;
 const CLOSE_SWIPE_THRESHOLD = 64;
 const CLOSE_SWIPE_VELOCITY = 350;
 const DIRECTION_RATIO = 1.4;
 const PROJECT_SESSION_BATCH_SIZE = 50;
 const ROW_RADIUS_CLASS = "rounded-(--pilo-mobile-radius-md)";
 const ROW_ACTION_CLASS = `size-11 shrink-0 ${ROW_RADIUS_CLASS} hover:bg-sidebar-hover active:bg-sidebar-hover`;
-
-export function mobileDrawerWidth(viewportWidth: number): number {
-	return Math.max(
-		240,
-		Math.min(MAX_DRAWER_WIDTH, viewportWidth - BACKDROP_RESERVE),
-	);
-}
 
 function projectDisplayName(project: Project): string {
 	return isDefaultWorkspace(project)
