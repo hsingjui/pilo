@@ -334,3 +334,7 @@ fn active_branch_indices(entries: &[Value], anchor: Option<&str>) -> Option<Vec<
     }
     Some(indices)
 }
+
+#[cfg(test)]
+#[path = "remote_history_benchmark.rs"]
+mod remote_history_benchmark;
