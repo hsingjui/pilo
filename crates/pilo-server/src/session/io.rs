@@ -108,10 +108,16 @@ pub(crate) fn session_read(params: SessionReadParams) -> Result<(Value, Vec<u8>)
     if let Some(SessionReadEncoding::Zstd) = params.encoding {
         metadata["encoding"] = json!("zstd");
         metadata["rawLength"] = json!(data.len());
-        data = zstd::bulk::compress(&data, 3)
+        data = compress_session_chunk(&data)
             .map_err(|error| format!("failed to compress session chunk: {error}"))?;
     }
     Ok((metadata, data))
+}
+
+fn compress_session_chunk(data: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut compressor = zstd::bulk::Compressor::new(3)?;
+    compressor.include_checksum(true)?;
+    compressor.compress(data)
 }
 
 /// Delete a Pi session using the same policy as Pi's interactive session selector:

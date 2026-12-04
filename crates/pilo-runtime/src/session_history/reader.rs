@@ -110,6 +110,9 @@ async fn decode_chunk(metadata: &Value, binary: Vec<Vec<u8>>) -> Result<Vec<u8>,
     match metadata.get("encoding") {
         None => Ok(chunk),
         Some(encoding) if encoding == "zstd" => {
+            if chunk.is_empty() {
+                return Err("session.read returned a missing zstd frame".to_owned());
+            }
             let raw_length = metadata["rawLength"]
                 .as_u64()
                 .and_then(|length| usize::try_from(length).ok())
@@ -714,6 +717,22 @@ async fn read_source_once(
 #[cfg(test)]
 mod read_encoding_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn session_chunk_requires_a_zstd_frame_for_empty_ranges() {
+        let metadata = json!({ "encoding": "zstd", "rawLength": 0 });
+        assert!(decode_chunk(&metadata, vec![Vec::new()]).await.is_err());
+
+        let mut compressed = zstd::bulk::compress(&[], 3).unwrap();
+        assert!(
+            decode_chunk(&metadata, vec![compressed.clone()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        compressed.pop();
+        assert!(decode_chunk(&metadata, vec![compressed]).await.is_err());
+    }
 
     #[tokio::test]
     async fn session_chunk_decodes_zstd_and_accepts_legacy_raw_payload() {
