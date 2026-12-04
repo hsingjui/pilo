@@ -1650,6 +1650,11 @@
 					"name": "sessionKey",
 					"optional": false,
 					"type": "String"
+				},
+				{
+					"name": "queueOwner",
+					"optional": true,
+					"type": "Option<String>"
 				}
 			],
 			"scope": "chat",

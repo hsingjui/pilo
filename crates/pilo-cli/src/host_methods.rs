@@ -690,6 +690,7 @@ pub const CHAT_INTERRUPT: Method = Method {
     name: "chat.interrupt",
     params: &[
         Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "queueOwner", ty: "Option<String>", optional: true },
     ],
 };
 
