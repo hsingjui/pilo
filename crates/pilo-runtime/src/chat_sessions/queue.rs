@@ -379,6 +379,9 @@ impl SessionQueue {
 pub(crate) struct SessionInstance {
     id: u64,
     key: String,
+    /// Made after its key was deleted and revived; its first write lifts the
+    /// key's stored tombstone.
+    revived: bool,
     queue: StdMutex<InstanceQueue>,
     stored: Arc<StdMutex<Stored>>,
 }
@@ -397,10 +400,11 @@ struct Stored {
 }
 
 impl SessionInstance {
-    fn new(id: u64, key: String, queue: SessionQueue) -> Arc<Self> {
+    fn new(id: u64, key: String, queue: SessionQueue, revived: bool) -> Arc<Self> {
         Arc::new(Self {
             id,
             key,
+            revived,
             queue: StdMutex::new(InstanceQueue {
                 queue,
                 closed: false,
@@ -439,6 +443,8 @@ pub(crate) struct ChatQueues {
     /// `(project id, session name)` of deleted sessions; no instance is made
     /// for them until a session with that key starts. Locked after `instances`.
     deleted: StdMutex<HashSet<(String, String)>>,
+    /// Revived keys whose next instance lifts the stored tombstone.
+    revived: StdMutex<HashSet<String>>,
     shut_down: AtomicBool,
     next_instance: AtomicU64,
 }
@@ -484,7 +490,7 @@ impl ChatQueues {
         let instances: Vec<_> = restored
             .into_iter()
             .map(|(key, (id, entries))| {
-                SessionInstance::new(id, key, SessionQueue::restored(entries))
+                SessionInstance::new(id, key, SessionQueue::restored(entries), false)
             })
             .collect();
         self.lock().extend(
@@ -533,7 +539,13 @@ impl ChatQueues {
             return Err(DELETED_SESSION.to_owned());
         }
         let id = self.next_instance.fetch_add(1, Ordering::AcqRel) + 1;
-        let instance = SessionInstance::new(id, session_key.to_owned(), SessionQueue::default());
+        let revived = self
+            .revived
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session_key);
+        let instance =
+            SessionInstance::new(id, session_key.to_owned(), SessionQueue::default(), revived);
         instances.insert(session_key.to_owned(), Arc::clone(&instance));
         Ok(instance)
     }
@@ -611,10 +623,17 @@ impl ChatQueues {
     pub(crate) fn revive(&self, session_key: &str) {
         if let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) {
             let _instances = self.lock();
-            self.deleted
+            let deleted = self
+                .deleted
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&(project, name));
+            if deleted {
+                self.revived
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(session_key.to_owned());
+            }
         }
     }
 
@@ -855,6 +874,9 @@ impl ChatQueues {
                         return Ok(());
                     }
                     let tx = db.transaction().map_err(|error| error.to_string())?;
+                    if instance.revived {
+                        storage::revive_session_queue(&tx, &project_id, &instance.key)?;
+                    }
                     storage::replace_session_queue(
                         &tx,
                         &project_id,
