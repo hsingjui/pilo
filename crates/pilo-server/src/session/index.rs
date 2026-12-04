@@ -10,9 +10,8 @@ use std::{
 };
 
 use pilo_protocol::SessionFile;
+use pilo_shared::STDERR_INFO_PREFIX;
 use serde_json::Value;
-
-use crate::STDERR_INFO_PREFIX;
 
 pub(crate) use project_scan::session_scan;
 pub(crate) use summary::scan_index;

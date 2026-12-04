@@ -6,6 +6,7 @@ members = [
 	"crates/pilo-protocol",
 	"crates/pilo-runtime",
 	"crates/pilo-server",
+	"crates/pilo-shared",
 ]
 resolver = "2"
 

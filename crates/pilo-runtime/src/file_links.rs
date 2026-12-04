@@ -4,7 +4,7 @@ use std::{
 };
 
 use pilo_protocol::{FileLinkMetadata, MAX_BINARY_PAYLOAD_BYTES};
-use pilo_server::file_links::{MAX_PREVIEW_BYTES, check_system_extension, check_system_header};
+use pilo_shared::{MAX_PREVIEW_BYTES, check_system_extension, check_system_header};
 use serde::Serialize;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -485,30 +485,6 @@ mod tests {
             assert!(read_preview(&script).await.is_ok());
         }
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn system_open_only_allows_known_document_extensions() {
-        for name in [
-            "report.HTML",
-            "report.htm",
-            "document.pdf",
-            "photo.png",
-            "notes.txt",
-        ] {
-            assert!(check_system_extension(Path::new(name)).is_ok(), "{name}");
-        }
-        for name in [
-            "sandbox.wsb",
-            "sandbox.WSB",
-            "sandbox.wsb .",
-            "unknown.custom",
-            "no-extension",
-            "macro.docm",
-            "image.svg",
-        ] {
-            assert!(check_system_extension(Path::new(name)).is_err(), "{name}");
-        }
     }
 
     #[test]

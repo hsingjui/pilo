@@ -1050,7 +1050,7 @@ dependencies = [
  "pilo-domain",
  "pilo-ipc",
  "pilo-protocol",
- "pilo-server",
+ "pilo-shared",
  "regex",
  "rusqlite",
  "serde",
@@ -1074,6 +1074,7 @@ dependencies = [
  "memchr",
  "notify",
  "pilo-protocol",
+ "pilo-shared",
  "portable-pty",
  "serde",
  "serde_json",
@@ -1081,6 +1082,10 @@ dependencies = [
  "sysinfo",
  "tokio",
 ]
+
+[[package]]
+name = "pilo-shared"
+version = "0.6.2"
 
 [[package]]
 name = "pin-project-lite"

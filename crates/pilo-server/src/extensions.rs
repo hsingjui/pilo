@@ -5,6 +5,7 @@ use std::{
 };
 
 use pilo_protocol::BuiltinExtension;
+use pilo_shared::runtime_directory;
 
 const SOURCES: &[(&str, &str)] = &[
     (
@@ -28,42 +29,6 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../extensions/model-catalog.js"),
     ),
 ];
-
-/// Never default to the executable directory: installed resources may be read-only.
-pub fn runtime_directory() -> io::Result<PathBuf> {
-    if let Some(root) = std::env::var_os("PILO_SERVER_RUNTIME_DIR") {
-        let root = PathBuf::from(root);
-        if !root.is_absolute() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Pilo runtime directory must be absolute",
-            ));
-        }
-        return Ok(root);
-    }
-    #[cfg(windows)]
-    let cache = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    #[cfg(not(windows))]
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
-    cache
-        .map(|cache| {
-            let app = if cfg!(debug_assertions) {
-                "pilo-dev"
-            } else {
-                "pilo"
-            };
-            cache.join(app).join("server")
-        })
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "Pilo runtime cache directory is unavailable",
-            )
-        })
-}
 
 pub(crate) fn deploy() -> io::Result<PathBuf> {
     let dir = runtime_directory()?.join("extensions");
