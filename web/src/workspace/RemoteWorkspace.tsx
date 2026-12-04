@@ -32,6 +32,8 @@ import { AppStore } from "../../../app/state/app-store";
 import { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import { ModelCatalogStore } from "../../../app/state/model-catalog";
+import { effect } from "../reactive";
+import { createTranscriptSubscriptions } from "../../transcript-subscriptions";
 import { ChatConversationView } from "../chat/ChatConversationView";
 import { ExtensionUiDialog } from "../chat/ExtensionUiDialog";
 import { PendingQueuePanel } from "../chat/PendingQueuePanel";
@@ -78,6 +80,10 @@ function createWorkspaceRuntime(
 	const { transport, client } = createWebHostClient(token, onAuthExpired);
 	const chat = new ChatTranscriptStore(client, conversationContext());
 	const store = new AppStore(client, chat);
+	const transcripts = createTranscriptSubscriptions(client, chat);
+	const stopWatchingTranscripts = effect(() =>
+		transcripts.watch(chat.watchedSessions()),
+	);
 	const catalog = new ModelCatalogStore(client);
 	const runConfig = new ChatRunConfigStore(client, catalog.state);
 	const toasts = new WebAppToasts();
@@ -168,6 +174,8 @@ function createWorkspaceRuntime(
 		dispose: () => {
 			disposed = true;
 			stopEvents?.();
+			stopWatchingTranscripts();
+			transcripts.dispose();
 			extensionUi.dispose();
 			queue.dispose();
 			toasts.dispose();
