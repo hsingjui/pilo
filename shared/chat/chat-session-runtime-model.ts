@@ -1,4 +1,5 @@
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
+import { windows_compare_key } from "@shared/windows-path";
 
 export function chatRpcChangesActivity(message: unknown) {
 	return (
@@ -82,18 +83,9 @@ export function chatRuntimeShowsActivity(
 // Pi and the session index can spell the same Windows path with different separators,
 // drive letter casing, or verbatim prefixes (`\\?\`).
 export function runtimeSessionPathKey(path: string): string {
-	let normalized = path;
-	if (/^\\\\\?\\UNC\\/i.test(normalized)) {
-		normalized = `\\\\${normalized.slice(8)}`;
-	} else if (/^\\\\\?\\[a-z]:[\\/]/i.test(normalized)) {
-		normalized = normalized.slice(4);
-	}
-	if (/^[a-z]:[\\/]/i.test(normalized)) {
-		return `${normalized[0].toLowerCase()}${normalized.slice(1).replaceAll("\\", "/")}`;
-	}
-	return normalized.startsWith("\\\\")
-		? normalized.replaceAll("\\", "/")
-		: normalized;
+	return /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(path)
+		? windows_compare_key(path)
+		: path;
 }
 
 export function findReusableChatRuntime(
