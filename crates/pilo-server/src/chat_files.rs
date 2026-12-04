@@ -1,10 +1,11 @@
 use std::{fs, io::Write, path::PathBuf};
 
 use pilo_protocol::MAX_CHAT_FILE_BYTES;
+use pilo_shared::runtime_directory;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{extensions::runtime_directory, fs_ops::checked_mutation_path, to_value};
+use crate::{fs_ops::checked_mutation_path, to_value};
 
 #[derive(Deserialize)]
 pub(crate) struct ChatFileUploadParams {
