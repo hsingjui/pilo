@@ -649,13 +649,6 @@ export class HostClient implements PiloClient {
 		return this.call("chat.rpc", { sessionKey, command });
 	}
 
-	approveProjectMcpServer(
-		projectId: string,
-		serverName: string,
-	): Promise<void> {
-		return this.call("chat.mcp.approve", { projectId, serverName });
-	}
-
 	remoteHostState(): Promise<RemoteHostState> {
 		return this.call("remote.state", {});
 	}

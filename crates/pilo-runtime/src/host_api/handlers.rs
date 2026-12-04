@@ -431,9 +431,6 @@ register! {
         validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
         json(runtime_api::chat_session_send_rpc(rt, session_key, command).await.map_err(HostApiError::invalid)?)
     }
-    "chat.mcp.approve": Chat Json |rt, _who| (project_id: String, server_name: String) {
-        json(runtime_api::project_mcp_server_approve(rt, project_id, server_name).await.map_err(HostApiError::invalid)?)
-    }
     "files.search": Chat Json |rt, _who| (project_id: String, query: String) {
         let project = ready_project(rt, &project_id).await?;
         json(remote_fs::search(&rt.servers, &project, &query).await.map_err(HostApiError::internal)?)
