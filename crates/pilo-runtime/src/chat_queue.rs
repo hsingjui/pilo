@@ -690,7 +690,7 @@ mod tests {
         poll_pending(request.as_mut()).await;
         tokio::task::yield_now().await;
         queues.forget_session("p", &["s"]);
-        queues.revive(key);
+        queues.revive_now(key);
         drop(guard);
         assert!(request.await.is_err());
         assert!(queues.read(key, |queue| queue.entries().is_empty()));
@@ -728,7 +728,7 @@ mod tests {
         let mut interrupt = Box::pin(interrupt_now(&runtime, key.into()));
         poll_pending(interrupt.as_mut()).await;
         queues.forget_session("p", &["s"]);
-        queues.revive(key);
+        queues.revive_now(key);
         let successor = runtime.chat_sessions.begin_start(key).await;
         drop(guard);
         assert!(interrupt.await.is_err());
@@ -815,7 +815,7 @@ mod tests {
         // Pi reports for it are dropped too.
         queues.observe_pi(key, &[], &["late".to_owned()]);
         assert!(runtime.events.sessions().get(key).is_none());
-        queues.revive(key);
+        queues.revive_now(key);
         queues.observe_pi(key, &[], &["new session".to_owned()]);
         assert_eq!(queues.snapshot(key).0.len(), 1);
     }

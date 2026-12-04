@@ -296,7 +296,7 @@ mod tests {
         queues.instance(key).unwrap();
         sink.closed.store(true, Ordering::Release);
         queues.forget_session("p", &["s"]);
-        queues.revive(key);
+        queues.revive_now(key);
         let successor = queues.instance(key).unwrap();
         queues
             .try_update_instance(&successor, |queue| {

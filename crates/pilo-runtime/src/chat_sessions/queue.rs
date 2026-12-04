@@ -633,28 +633,37 @@ impl ChatQueues {
             .contains(&(project, name))
     }
 
-    /// Lets a session key queue again once a session with it has started.
-    /// Reads the database, so async callers run it on a blocking thread.
-    pub(crate) fn revive(&self, session_key: &str) {
-        let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) else {
-            return;
+    /// The stored tombstone a session starting under this key may lift once it
+    /// is up. Reads the database, so async callers run it on a blocking thread.
+    pub(crate) fn seal(&self, session_key: &str) -> Result<Option<i64>, String> {
+        let Ok([project, _]) = serde_json::from_str::<[String; 2]>(session_key) else {
+            return Ok(None);
         };
-        let tombstone = self.store.get().and_then(|(database, _)| {
-            database
-                .read_blocking(|db| storage::session_queue_tombstone(db, &project, session_key))
-                .inspect_err(|error| {
-                    log::warn!(target: "chat-queue", "failed to read the tombstone of {session_key}: {error}");
-                })
-                .ok()
-                .flatten()
-        });
+        match self.store.get() {
+            Some((database, _)) => database
+                .read_blocking(|db| storage::session_queue_tombstone(db, &project, session_key)),
+            None => Ok(None),
+        }
+    }
+
+    /// Lets a session key queue again once a session with it has started, but
+    /// only if no deletion landed since `seal` read `before`; otherwise, or when
+    /// the tombstone cannot be read, the key stays sealed. Reads the database,
+    /// so async callers run it on a blocking thread.
+    pub(crate) fn revive(&self, session_key: &str, before: Option<i64>) -> Result<(), String> {
+        let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) else {
+            return Ok(());
+        };
+        if self.seal(session_key)? != before {
+            return Ok(());
+        }
         let instances = self.lock();
         self.deleted
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&(project, name));
-        let Some(tombstone) = tombstone else {
-            return;
+        let Some(tombstone) = before else {
+            return Ok(());
         };
         match instances.get(session_key) {
             Some(instance) => {
@@ -671,6 +680,13 @@ impl ChatQueues {
                     .insert(session_key.to_owned(), tombstone);
             }
         }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn revive_now(&self, session_key: &str) {
+        let before = self.seal(session_key).unwrap();
+        self.revive(session_key, before).unwrap();
     }
 
     #[cfg(test)]
@@ -1314,7 +1330,7 @@ mod tests {
         };
         seed(&db, old.id, "old");
         queues.forget_session("p", &["/s.jsonl"]);
-        queues.revive(KEY);
+        queues.revive_now(KEY);
         let successor = queues.instance(KEY).unwrap();
         seed(&db, successor.id, "new");
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -1452,7 +1468,7 @@ mod tests {
                 queues.forget_session("p", &names);
             })
             .unwrap();
-            queues.revive(key);
+            queues.revive_now(key);
             let instance = queues.instance(key).unwrap();
             queues.update(key, |queue| {
                 queue.push(
@@ -1500,7 +1516,7 @@ mod tests {
             .unwrap();
         rt.block_on(async {
             let key = r#"["p","/s.jsonl"]"#;
-            restarted.revive(key);
+            restarted.revive_now(key);
             let instance = enqueue_pending(&restarted, key, "restored");
             wait_for_write(&instance, 1).await;
             let after_write = ChatQueues::default();
@@ -1533,7 +1549,7 @@ mod tests {
             .unwrap();
         rt.block_on(async {
             let key = r#"["p","/s.jsonl"]"#;
-            queues.revive(key);
+            queues.revive_now(key);
             let instance = enqueue_pending(&queues, key, "first");
             wait_for_write(&instance, 1).await;
             assert_eq!(

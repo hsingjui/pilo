@@ -127,6 +127,12 @@ impl ChatSessions {
             disable_context_files: process.disable_context_files,
             ..PiLaunchOptions::default()
         };
+        // Read before the start, so a deletion during it keeps the key sealed.
+        let (queues, key) = (Arc::clone(&self.queues), session_key.to_owned());
+        let seal = tokio::task::spawn_blocking(move || queues.seal(&key))
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|seal| seal);
         let reader = session.snapshot_reader();
         let result = tokio::select! {
             biased;
@@ -138,8 +144,15 @@ impl ChatSessions {
                 // A session that started under this key may queue again, even if an
                 // earlier one was deleted; a failed start leaves the key sealed.
                 let (queues, key) = (Arc::clone(&self.queues), session_key.to_owned());
-                if let Err(error) = tokio::task::spawn_blocking(move || queues.revive(&key)).await {
-                    log::warn!(target: "chat-queue", "failed to revive {session_key}: {error}");
+                let revived = match seal {
+                    Ok(before) => tokio::task::spawn_blocking(move || queues.revive(&key, before))
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|revived| revived),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = revived {
+                    log::warn!(target: "chat-queue", "kept {session_key} sealed: {error}");
                 }
                 runtime_trace(
                     "chat.spawn.end",
