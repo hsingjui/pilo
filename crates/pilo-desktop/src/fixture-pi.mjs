@@ -73,7 +73,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 		};
 		widget("pilo.next-prompt.v1", [JSON.stringify(result)]);
 	}
-	if (kind === "prompt" && command.id === "fixture-transcript-turn") {
+	if (
+		kind === "prompt" &&
+		["fixture-transcript-turn", "fixture-truncated-turn"].includes(command.id)
+	) {
 		for (const event of [
 			{ type: "agent_start" },
 			{
@@ -91,6 +94,14 @@ for await (const line of createInterface({ input: process.stdin })) {
 		]) {
 			print(event);
 		}
+		if (command.id === "fixture-truncated-turn")
+			print({
+				type: "message_update",
+				assistantMessageEvent: {
+					type: "text_delta",
+					delta: "x".repeat(17 * 1024 * 1024),
+				},
+			});
 	}
 	if (kind === "prompt" && !command.id) {
 		let reply = `"${command.message}"\nignored`;
