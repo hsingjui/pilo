@@ -1,7 +1,7 @@
 use std::{io::Read as _, path::Path};
 
-use pilo_protocol::MAX_BINARY_PAYLOAD_BYTES;
-use serde::{Deserialize, Serialize};
+use pilo_protocol::{FileLinkMetadata, MAX_BINARY_PAYLOAD_BYTES};
+use serde::Deserialize;
 
 pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 
@@ -9,11 +9,6 @@ pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 pub(crate) struct ReadFileLinkParams {
     path: String,
     preview: bool,
-}
-
-#[derive(Deserialize, Serialize)]
-pub struct FileLinkMetadata {
-    pub path: String,
 }
 
 pub fn check_system_extension(path: &Path) -> Result<(), String> {

@@ -92,6 +92,11 @@ pub enum Envelope {
     },
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct FileLinkMetadata {
+    pub path: String,
+}
+
 impl Envelope {
     pub fn request(id: u64, method: impl Into<String>, params: Value) -> Self {
         Self::Request {
@@ -429,6 +434,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_link_metadata_preserves_the_wire_shape() {
+        let json = serde_json::json!({ "path": "/workspace/报告.md" });
+        let metadata: FileLinkMetadata = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(metadata.path, "/workspace/报告.md");
+        assert_eq!(serde_json::to_value(metadata).unwrap(), json);
+    }
 
     #[tokio::test]
     async fn frame_round_trip_preserves_envelope_and_binary() {
