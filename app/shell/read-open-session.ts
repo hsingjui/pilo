@@ -1,4 +1,4 @@
-import { computed, effect, untracked } from "nsh";
+import { computed, effect, untracked } from "@pilo-reactive";
 
 import type { AppStore } from "../state/app-store";
 

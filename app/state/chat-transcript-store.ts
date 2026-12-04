@@ -1,4 +1,4 @@
-import { type Accessor, computed, signal } from "nsh";
+import { type Accessor, computed, signal } from "@pilo-reactive";
 
 import {
 	alignHistoryMessages,

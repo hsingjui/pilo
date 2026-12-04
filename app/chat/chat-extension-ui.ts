@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { signal } from "@pilo-reactive";
 
 import { parseChatSessionKey } from "@shared/api/chat-session-key";
 import { userErrorMessage } from "@shared/app-error";

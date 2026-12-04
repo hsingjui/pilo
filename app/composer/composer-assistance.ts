@@ -1,4 +1,11 @@
-import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
+import {
+	cleanup,
+	computed,
+	effect,
+	lifecycle,
+	signal,
+	untracked,
+} from "@pilo-reactive";
 
 import type { HostEventStream } from "@shared/api/host-transport";
 import type { PiAgentState } from "@shared/api/pi-runtime-types";
