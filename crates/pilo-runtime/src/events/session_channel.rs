@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -23,6 +23,11 @@ const SESSION_RING_CAPACITY: usize = WEB_EVENT_REPLAY_CAPACITY / 8;
 const SESSION_RING_MAX_BYTES: usize = WEB_EVENT_REPLAY_MAX_BYTES / 4;
 const SESSION_LIVE_CAPACITY: usize = WEB_EVENT_CHANNEL_CAPACITY / 8;
 const ALL_SESSIONS_CAPACITY: usize = WEB_EVENT_CHANNEL_CAPACITY / 2;
+/// Larger patches reach the all-sessions feed as body-less notices, so an
+/// unread feed holds at most the desktop event queue's 16 MiB.
+const ALL_SESSIONS_MAX_PATCH_BYTES: usize = 16 * 1024 * 1024 / ALL_SESSIONS_CAPACITY;
+/// Set in a channel's version once it left the map; it takes no more patches.
+const RETIRED: u64 = 1 << 63;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,6 +45,9 @@ pub struct SessionPatch {
     pub version: u64,
     pub kind: PatchKind,
     pub body: Value,
+    /// A notice without its body: the reader fetches the state with `session.sync`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
     /// The patch's encoded size, measured once when it is published.
     #[serde(skip)]
     bytes: usize,
@@ -107,8 +115,6 @@ pub struct SessionChannel {
     all: broadcast::Sender<Arc<SessionPatch>>,
     /// Readers holding a lease; counted under the channel map's lock.
     leases: AtomicUsize,
-    /// Set under the ring lock once the channel left the map; it takes no more patches.
-    retired: AtomicBool,
     closed: watch::Sender<bool>,
 }
 
@@ -122,7 +128,6 @@ impl SessionChannel {
             live: broadcast::channel(SESSION_LIVE_CAPACITY).0,
             all,
             leases: AtomicUsize::new(0),
-            retired: AtomicBool::new(false),
             closed: watch::Sender::new(false),
         }
     }
@@ -150,35 +155,43 @@ impl SessionChannel {
     }
 
     pub fn version(&self) -> u64 {
-        self.version.load(Ordering::Acquire)
-    }
-
-    fn published(&self) -> bool {
-        self.version() != self.base
+        self.version.load(Ordering::Acquire) & !RETIRED
     }
 
     /// Records `body` as the session's latest `kind` state and returns its version.
     pub fn publish(&self, kind: PatchKind, body: Value) -> Arc<SessionPatch> {
         let mut ring = self.lock_ring();
-        self.publish_locked(&mut ring, kind, body)
+        let version = (self.version.fetch_add(1, Ordering::AcqRel) & !RETIRED) + 1;
+        self.publish_locked(&mut ring, version, kind, body)
     }
 
+    /// Publishes unless the channel was retired; the check and the version
+    /// step are one atomic update, so a retired channel never takes a patch.
     fn try_publish(&self, kind: PatchKind, body: Value) -> Option<Arc<SessionPatch>> {
         let mut ring = self.lock_ring();
-        if self.retired.load(Ordering::Acquire) {
-            return None;
-        }
-        Some(self.publish_locked(&mut ring, kind, body))
+        let previous = self
+            .version
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |version| {
+                (version & RETIRED == 0).then_some(version + 1)
+            })
+            .ok()?;
+        Some(self.publish_locked(&mut ring, previous + 1, kind, body))
     }
 
-    fn publish_locked(&self, ring: &mut Ring, kind: PatchKind, body: Value) -> Arc<SessionPatch> {
-        // Versions are assigned under the ring lock so the ring stays ordered.
-        let version = self.version.fetch_add(1, Ordering::AcqRel) + 1;
+    // Versions are assigned under the ring lock so the ring stays ordered.
+    fn publish_locked(
+        &self,
+        ring: &mut Ring,
+        version: u64,
+        kind: PatchKind,
+        body: Value,
+    ) -> Arc<SessionPatch> {
         let mut patch = SessionPatch {
             session_key: self.session_key.clone(),
             version,
             kind,
             body,
+            truncated: false,
             bytes: 0,
         };
         let mut size = PayloadSize::default();
@@ -186,7 +199,19 @@ impl SessionChannel {
         let patch = Arc::new(patch);
         ring.push(Arc::clone(&patch));
         let _ = self.live.send(Arc::clone(&patch));
-        let _ = self.all.send(Arc::clone(&patch));
+        let feed = if patch.bytes <= ALL_SESSIONS_MAX_PATCH_BYTES {
+            Arc::clone(&patch)
+        } else {
+            Arc::new(SessionPatch {
+                session_key: patch.session_key.clone(),
+                version,
+                kind,
+                body: Value::Null,
+                truncated: true,
+                bytes: 0,
+            })
+        };
+        let _ = self.all.send(feed);
         patch
     }
 
@@ -323,21 +348,21 @@ impl SessionChannels {
         self.lock().get(session_key).cloned()
     }
 
-    /// Drops every channel whose key `drop` matches and wakes its readers.
+    /// Drops every channel whose key `matches` and wakes its readers. The
+    /// version floor rises before the map lock is released, so a channel
+    /// recreated for the key never reuses a version.
     pub fn remove_matching(&self, mut matches: impl FnMut(&str) -> bool) {
         let mut removed = Vec::new();
         self.lock().retain(|key, channel| {
-            let keep = !matches(key);
-            if !keep {
-                removed.push(Arc::clone(channel));
+            if !matches(key) {
+                return true;
             }
-            keep
+            let last = channel.version.fetch_or(RETIRED, Ordering::AcqRel) & !RETIRED;
+            self.floor.fetch_max(last, Ordering::AcqRel);
+            removed.push(Arc::clone(channel));
+            false
         });
         for channel in removed {
-            let ring = channel.lock_ring();
-            channel.retired.store(true, Ordering::Release);
-            self.floor.fetch_max(channel.version(), Ordering::AcqRel);
-            drop(ring);
             channel.closed.send_replace(true);
         }
     }
@@ -353,12 +378,19 @@ impl SessionChannels {
         {
             return;
         }
-        let ring = channel.lock_ring();
-        if !channel.published() {
-            channel.retired.store(true, Ordering::Release);
+        // Retires the channel only if nothing was published on it.
+        if channel
+            .version
+            .compare_exchange(
+                channel.base,
+                channel.base | RETIRED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
             map.remove(&channel.session_key);
         }
-        drop(ring);
     }
 }
 
@@ -485,6 +517,7 @@ mod tests {
             version: 4,
             kind: PatchKind::RunConfig,
             body: json!({}),
+            truncated: false,
             bytes: 0,
         };
         assert_eq!(
