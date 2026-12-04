@@ -20,8 +20,8 @@ pub(crate) use cache::cache_key;
 pub(crate) use cache::{SessionFileFingerprint, SessionHistoryCache};
 pub use images::read_history_image_bytes;
 pub(crate) use reader::{
-    RemoteTranscriptBase, read_fingerprint, read_remote_transcript_history,
-    record_remote_transcript_base,
+    PredictionFingerprint, RemoteTranscriptBase, prediction_fingerprint,
+    read_remote_transcript_history, record_remote_transcript_base,
 };
 pub use reader::{read_history_json, read_history_window_json};
 

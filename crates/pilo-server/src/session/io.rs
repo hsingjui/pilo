@@ -3,6 +3,7 @@ use std::{path::PathBuf, process::Command, time::UNIX_EPOCH};
 use pilo_protocol::MAX_BINARY_PAYLOAD_BYTES;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::agent_dir;
 use crate::to_value;
@@ -14,6 +15,8 @@ pub(crate) struct SessionReadParams {
     offset: u64,
     #[serde(default = "default_session_read_limit")]
     limit: usize,
+    #[serde(rename = "hashPrefixBytes")]
+    hash_prefix_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -48,15 +51,30 @@ pub(crate) fn session_read(params: SessionReadParams) -> Result<(Value, Vec<u8>)
     let path = checked_session_file(&params.path)?;
     let mut file = std::fs::File::open(&path)
         .map_err(|error| format!("failed to open session '{}': {error}", path.display()))?;
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    let file_size = metadata.len();
-    let file_mtime_ns = metadata
-        .modified()
-        .ok()
-        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
-        .map(|value| value.as_nanos() as u64)
-        .unwrap_or(0);
+    let fingerprint = |metadata: std::fs::Metadata| {
+        let mtime_ns = metadata
+            .modified()
+            .ok()
+            .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+            .map(|value| value.as_nanos() as u64)
+            .unwrap_or(0);
+        (metadata.len(), mtime_ns)
+    };
+    let (file_size, file_mtime_ns) =
+        fingerprint(file.metadata().map_err(|error| error.to_string())?);
     use std::io::{Read as _, Seek as _, SeekFrom};
+    let prefix_sha256 = if let Some(prefix_bytes) = params.hash_prefix_bytes {
+        let len = prefix_bytes.min(file_size);
+        let mut hasher = Sha256::new();
+        let read = std::io::copy(&mut (&mut file).take(len), &mut hasher)
+            .map_err(|error| error.to_string())?;
+        if read != len {
+            return Err("session changed while hashing its prefix".to_owned());
+        }
+        Some(format!("{:x}", hasher.finalize()))
+    } else {
+        None
+    };
     file.seek(SeekFrom::Start(params.offset))
         .map_err(|error| error.to_string())?;
     let limit = params.limit.min(MAX_BINARY_PAYLOAD_BYTES);
@@ -67,15 +85,20 @@ pub(crate) fn session_read(params: SessionReadParams) -> Result<(Value, Vec<u8>)
         .read_to_end(&mut data)
         .map_err(|error| error.to_string())?;
     let next_offset = params.offset.saturating_add(data.len() as u64);
-    Ok((
-        json!({
-            "nextOffset": next_offset,
-            "eof": next_offset >= file_size,
-            "fileSize": file_size,
-            "fileMtimeNs": file_mtime_ns,
-        }),
-        data,
-    ))
+    let mut metadata = json!({
+        "nextOffset": next_offset,
+        "eof": next_offset >= file_size,
+        "fileSize": file_size,
+        "fileMtimeNs": file_mtime_ns,
+    });
+    if let Some(digest) = prefix_sha256 {
+        let current = std::fs::metadata(&path).map_err(|error| error.to_string())?;
+        if fingerprint(current) != (file_size, file_mtime_ns) {
+            return Err("session changed while hashing its prefix".to_owned());
+        }
+        metadata["prefixSha256"] = json!(digest);
+    }
+    Ok((metadata, data))
 }
 
 /// Delete a Pi session using the same policy as Pi's interactive session selector:

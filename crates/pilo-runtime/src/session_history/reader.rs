@@ -62,7 +62,11 @@ impl HistorySource<'_> {
         offset: u64,
         limit: usize,
     ) -> Result<(Value, Vec<u8>), String> {
-        let params = json!({ "path": path, "offset": offset, "limit": limit });
+        self.read(json!({ "path": path, "offset": offset, "limit": limit }))
+            .await
+    }
+
+    async fn read(self, params: Value) -> Result<(Value, Vec<u8>), String> {
         let (metadata, mut binary) = match self {
             Self::Project(servers, project) => {
                 servers
@@ -108,6 +112,78 @@ pub(crate) async fn read_fingerprint(
     HistorySource::Project(servers, project)
         .fingerprint(path)
         .await
+}
+
+pub(crate) struct PredictionFingerprint {
+    pub(crate) file: SessionFileFingerprint,
+    pub(crate) prefix_sha256: Option<String>,
+}
+
+/// Check a prediction's JSONL boundary without transferring the original prefix.
+/// Pi appends names and model preferences independently of conversation entries.
+pub(crate) async fn prediction_fingerprint(
+    servers: &ServerManager,
+    project: &Project,
+    path: &str,
+    previous: Option<PredictionFingerprint>,
+) -> Result<Option<PredictionFingerprint>, String> {
+    const METADATA_TAIL_LIMIT: usize = 64 * 1024;
+    let source = HistorySource::Project(servers, project);
+    let offset = previous
+        .as_ref()
+        .map_or(0, |base| base.file.file_size.saturating_sub(1));
+    let probe = match &previous {
+        Some(_) => source.chunk(path, offset, METADATA_TAIL_LIMIT).await,
+        None => source.read(prefix_hash_request(path, u64::MAX)).await,
+    };
+    let (metadata, bytes) = match probe {
+        Ok(snapshot) => snapshot,
+        Err(error) if error.starts_with("session file '") && error.ends_with("(os error 2)") => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let current = fingerprint_from_metadata(&metadata)
+        .ok_or_else(|| "session.read returned no fingerprint".to_owned())?;
+    let Some(previous) = previous else {
+        return Ok(Some(PredictionFingerprint {
+            file: current,
+            prefix_sha256: metadata["prefixSha256"].as_str().map(str::to_owned),
+        }));
+    };
+    if current == previous.file {
+        return Ok(Some(previous));
+    }
+    let metadata_only = previous.file.file_size > 0
+        && current.file_size > previous.file.file_size
+        && current.file_size - offset == bytes.len() as u64
+        && bytes.first() == Some(&b'\n')
+        && bytes.last() == Some(&b'\n')
+        && bytes[1..bytes.len() - 1]
+            .split(|byte| *byte == b'\n')
+            .all(|line| {
+                serde_json::from_slice::<Value>(line).is_ok_and(|entry| {
+                    matches!(
+                        entry["type"].as_str(),
+                        Some("session_info" | "model_change" | "thinking_level_change")
+                    )
+                })
+            });
+    let Some(expected) = previous.prefix_sha256.as_deref().filter(|_| metadata_only) else {
+        return Ok(None);
+    };
+    let (checked, _) = source
+        .read(prefix_hash_request(path, previous.file.file_size))
+        .await?;
+    if fingerprint_from_metadata(&checked) != Some(current) {
+        return Err(HISTORY_CHANGED_DURING_READ.to_owned());
+    }
+    // Keep the original boundary and its digest together; the append stays bounded.
+    Ok((checked["prefixSha256"].as_str() == Some(expected)).then_some(previous))
+}
+
+fn prefix_hash_request(path: &str, size: u64) -> Value {
+    json!({ "path": path, "limit": 0, "hashPrefixBytes": size })
 }
 
 pub(crate) struct RemoteTranscriptBase {

@@ -33,8 +33,13 @@ are not a source for Connection-owned choices.
   deletes only the matching request. Both methods use Chat scope and never start Pi.
 - `session_next_prompts` stores at most one row per `(project_id, session_id)`
   with Pi `session_path`, `request_id`, settings `revision`, nullable `text`, and
-  the JSONL fingerprint (`file_size`, `file_mtime_ns`). Rows from schemas without
-  the fingerprint are not served. Project deletion cascades; Pi JSONL is unchanged.
+  the JSONL fingerprint (`file_size`, `file_mtime_ns`, nullable `prefix_sha256`).
+  Rows without size and mtime are not served. Project deletion cascades; Pi JSONL
+  is unchanged.
+- Internal `session.read` accepts optional `hashPrefixBytes: u64` and returns
+  `prefixSha256` (hex) for the first `min(hashPrefixBytes, fileSize)` bytes, in
+  addition to its existing range and metadata. With `limit: 0`, this does not
+  transfer the hashed bytes. A short hash read or changed stat returns an error.
 - `PiloClient.loadNextPromptSettings(connectionId)`,
   `saveNextPromptSettings(connectionId, enabled, model)`, and
   `requestNextPrompt(request)` use those same Host services.
@@ -169,11 +174,19 @@ are not a source for Connection-owned choices.
   dropped. A new saved session may not yet be indexed.
 - Recheck the file fingerprint on the project's Pi execution connection on
   `nextPrompt.get`. Use the actual JSONL, not the possibly stale session index.
-  Return `null` when the file changed (including resuming in standalone Pi), is
-  missing, or cannot be verified. Model/transport failure must not stop the main
-  chat or generate by replaying history.
-- A real `agent_start` clears the previous row, regardless of the selected
-  composer or whether prediction is enabled. Submitting a draft or a handled
+  An unchanged size and mtime preserves the suggestion. An append of complete
+  `session_info`, `model_change`, and `thinking_level_change` lines is allowed
+  only within the 64 KiB tail probe, when the old prefix SHA-256 still matches
+  and the tail and digest were read at the same fingerprint. Keep the original
+  size, mtime and digest together. Older Server/SQLite rows without a digest
+  use exact fingerprint matches only. A missing file or other changes return
+  `null` and remove only the matching request. Report I/O errors separately so
+  the client can retry. Model/transport failure must not stop the main chat or
+  generate by replaying history.
+- A real `agent_start` (including CLI-launched Pi), compaction start, or SSH
+  reattach with work in progress clears the previous row, independently of the
+  bounded prediction result queue. Process close invalidates pending results
+  without consuming an already saved suggestion. Submitting a draft or a handled
   slash command with no new turn does not clear it. Delete rows when deleting
   their project or session. A settings change rejects in-flight old revisions;
   disabling hides existing text without consuming it.
@@ -183,9 +196,12 @@ are not a source for Connection-owned choices.
   reason to reread; late/replayed events cannot supply a suggestion themselves.
 - `createComposerAssistance` reads through Host methods when available. Use the
   live Pi Session ID or the saved session index, not the draft/runtime key.
-  Refetch on selection, reconnect, foreground and matching invalidation. Only
+  Refetch on selection, reconnect, foreground, matching invalidation, and
+  a change of the selected indexed file or external Pi activity. Use the
+  remote hello method list to decide whether to use saved suggestions. Only
   show in the selected, idle, loaded composer with no draft, attachments or
-  blocking UI. Those conditions hide the suggestion, rather than consuming it.
+  blocking UI. Hide the previous result during revalidation and on read errors;
+  those conditions do not consume the Host record.
 - Adoption and explicit dismissal remove the matching Host request. If another
   turn already generated a newer request, a late dismissal is a no-op.
 - `createNextPromptSessionCache` remains a view-owned, in-memory fallback for
@@ -381,7 +397,9 @@ are not a source for Connection-owned choices.
 | Empty/overlong model provider or ID (>256/>512 bytes) | Reject save; retain old settings |
 | Invalid request ID (empty, >128 bytes, not ASCII alphanumeric/_/-), empty/>256-byte Session ID or >4096-byte session key | Reject request |
 | Disabled/stale settings revision | Reject generation; cancellation may still proceed; existing text is hidden while disabled |
-| Missing saved suggestion, unverified/changed JSONL, or stale dismissal request ID | Read returns null or dismissal is a no-op; never affect another session or newer suggestion |
+| Missing suggestion/file, changed conversation, or stale dismissal request ID | Read returns null or dismissal is a no-op; never affect another session or newer suggestion |
+| File grows only by allowed metadata but the old prefix digest is missing or differs | Return null and remove only the matching request |
+| Session file probe fails with an I/O or transport error, or the file changes between tail and digest reads | Read returns an error; keep the saved record hidden and allow the client to retry |
 | Process absent, replaced, busy, uninitialized or not prediction-ready | Reject without starting Pi or ordinary prompt fallback |
 | Missing model/auth, unsupported API, complete failure | Lightweight unavailable or no suggestion; primary chat unaffected |
 | No next intent / invalid output | Null/empty; no automatic retry or generic continue |
@@ -414,6 +432,8 @@ log SSH config, model credentials, prediction context or suggestion body.
   A fork uses a different Pi identity; a new turn cannot resurrect an old row.
   Wrong: trust the index's last scan or write after delete without checking the
   file. Correct: use the live JSONL fingerprint and serialize with removal.
+  Wrong: assume a metadata-only tail proves prior messages are unchanged.
+  Correct: compare the hash of the original prefix before allowing the append.
   Explicit unavailable targets must not use another model.
 
 ## 6. Tests Required (When Explicitly Authorized)

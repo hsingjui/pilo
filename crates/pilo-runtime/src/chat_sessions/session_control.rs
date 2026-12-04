@@ -167,7 +167,8 @@ impl ChatSessions {
             || snapshot.generation != generation
             || snapshot.state != PiProcessState::Running
             || !process.initialized.load(Ordering::Acquire)
-            || !session.next_prompt_ready()
+            // The Host also needs identity for the explicit "unavailable" marker.
+            || (command["type"] != "get_state" && !session.next_prompt_ready())
             || !session
                 .builtin_extensions()
                 .contains(&pilo_protocol::BuiltinExtension::NextPrompt)

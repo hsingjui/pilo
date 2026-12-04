@@ -158,20 +158,18 @@ async fn saved_session_fingerprint(
     runtime: &Runtime,
     project_id: &str,
     session_path: &str,
-) -> Option<session_history::SessionFileFingerprint> {
+    previous: Option<session_history::PredictionFingerprint>,
+) -> Result<Option<session_history::PredictionFingerprint>, String> {
     let host = runtime.clone();
     let project_id = project_id.to_owned();
     let project = tokio::task::spawn_blocking(move || {
         session_api::session_runtime_project(&host, &project_id)
     })
     .await
-    .ok()?
-    .ok()?;
+    .map_err(|error| error.to_string())??;
     // The index can lag changes made by another Pi process; probe the file itself.
-    session_history::read_fingerprint(&runtime.servers, &project, session_path)
+    session_history::prediction_fingerprint(&runtime.servers, &project, session_path, previous)
         .await
-        .ok()
-        .flatten()
 }
 
 pub async fn next_prompt_get(
@@ -182,16 +180,39 @@ pub async fn next_prompt_get(
     validate_saved_identity(&session_id, None)?;
     let paths = runtime.paths.clone();
     let project = project_id.clone();
+    let id = session_id.clone();
     let record = tokio::task::spawn_blocking(move || {
-        storage::get_saved_next_prompt(&storage::open_with_paths(&paths)?, &project, &session_id)
+        storage::get_saved_next_prompt(&storage::open_with_paths(&paths)?, &project, &id)
     })
     .await
     .map_err(|error| error.to_string())??;
     let Some(record) = record else {
         return Ok(None);
     };
-    let current = saved_session_fingerprint(runtime, &project_id, &record.session_path).await;
-    Ok((current == Some(record.fingerprint)).then_some(record.suggestion))
+    if saved_session_fingerprint(
+        runtime,
+        &project_id,
+        &record.session_path,
+        Some(record.fingerprint),
+    )
+    .await?
+    .is_some()
+    {
+        return Ok(Some(record.suggestion));
+    }
+    // A newer result might have arrived during the probe. Remove only this request.
+    let paths = runtime.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        storage::dismiss_saved_next_prompt(
+            &storage::open_with_paths(&paths)?,
+            &project_id,
+            &session_id,
+            &record.suggestion.request_id,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    Ok(None)
 }
 
 pub fn next_prompt_dismiss(

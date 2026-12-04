@@ -1,24 +1,25 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use pilo_domain::{NextPromptRequest, NextPromptSettings, SavedNextPrompt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::{
-    Runtime, events::RuntimeEvent, session_api, session_history::SessionFileFingerprint, storage,
+    Runtime, events::RuntimeEvent, session_api, session_history::PredictionFingerprint, storage,
 };
 
 pub(super) const REQUEST_PREFIX: &str = "pilo-host-next-prompt-";
 static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 enum Work {
-    Start(Option<String>),
-    Settled(u64),
+    Settled(u64, bool),
     State(u64, Value),
     Result(u64, PredictionResult),
-    Reset,
 }
 
 #[derive(Deserialize)]
@@ -36,55 +37,142 @@ enum Pending {
         generation: u64,
         id: String,
         settings: NextPromptSettings,
+        unavailable: bool,
     },
     Result {
         request: NextPromptRequest,
         session_path: String,
-        fingerprint: SessionFileFingerprint,
+        fingerprint: PredictionFingerprint,
     },
 }
 
+#[derive(Default)]
+struct Invalidation {
+    epoch: u64,
+    clear: Option<(u64, String)>,
+}
+
 #[derive(Clone)]
-pub(crate) struct NextPromptObserver(mpsc::Sender<Work>);
+pub(crate) struct NextPromptObserver {
+    work: mpsc::Sender<(u64, Work)>,
+    invalidation: Arc<watch::Sender<Invalidation>>,
+    closed: Arc<AtomicBool>,
+    can_predict: bool,
+    unavailable: Arc<AtomicBool>,
+}
 
 impl NextPromptObserver {
-    pub(crate) fn new(runtime: &Runtime, project_id: String, session_key: String) -> Self {
-        let (send, mut receive) = mpsc::channel(32);
+    pub(crate) fn new(
+        runtime: &Runtime,
+        project_id: String,
+        session_key: String,
+        closed: Arc<AtomicBool>,
+        can_predict: bool,
+    ) -> Self {
+        let (work, mut receive) = mpsc::channel(32);
+        let (invalidation, mut resets) = watch::channel(Invalidation::default());
         let runtime = runtime.downgrade();
-        // Process starts, replies and writes in stream order, without blocking Pi's
-        // event pump while an RPC send waits for the process lock.
+        let stopped = Arc::clone(&closed);
         tokio::spawn(async move {
             let mut pending = None;
-            while let Some(work) = receive.recv().await {
+            let mut seen = 0;
+            loop {
+                let work = tokio::select! {
+                    biased;
+                    changed = resets.changed() => {
+                        if changed.is_err() { break; }
+                        None
+                    }
+                    work = receive.recv() => {
+                        let Some(work) = work else { break; };
+                        Some(work)
+                    }
+                };
                 let Ok(runtime) = runtime.upgrade() else {
                     break;
                 };
-                if let Err(error) =
-                    apply(&runtime, &project_id, &session_key, &mut pending, work).await
+                let (epoch, clear) = {
+                    let latest = resets.borrow_and_update();
+                    (
+                        latest.epoch,
+                        latest
+                            .clear
+                            .as_ref()
+                            .filter(|(at, _)| *at > seen)
+                            .map(|(_, path)| path.clone()),
+                    )
+                };
+                if seen != epoch {
+                    pending = None;
+                    seen = epoch;
+                }
+                if let Some(path) = clear
+                    && let Err(error) = clear_saved(&runtime, &project_id, path).await
+                {
+                    log::warn!(target: "next-prompt", "could not clear saved prediction: {error}");
+                }
+                let Some((at, work)) = work.filter(|(at, _)| *at == epoch) else {
+                    continue;
+                };
+                let latest = resets.clone();
+                let closed = Arc::clone(&stopped);
+                let is_current =
+                    move || !closed.load(Ordering::Acquire) && latest.borrow().epoch == at;
+                if is_current()
+                    && let Err(error) = apply(
+                        &runtime,
+                        &project_id,
+                        &session_key,
+                        &mut pending,
+                        work,
+                        is_current,
+                    )
+                    .await
                 {
                     log::warn!(target: "next-prompt", "could not update saved prediction: {error}");
                 }
             }
         });
-        Self(send)
+        Self {
+            work,
+            invalidation: Arc::new(invalidation),
+            closed,
+            can_predict,
+            unavailable: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     fn enqueue(&self, work: Work) {
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.0.try_send(work) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let epoch = self.invalidation.borrow().epoch;
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.work.try_send((epoch, work)) {
             log::warn!(target: "next-prompt", "prediction event queue is full");
         }
     }
 
     pub(crate) fn started(&self, session_path: Option<String>) {
-        self.enqueue(Work::Start(session_path));
+        // A new turn must invalidate even if the bounded result queue is full.
+        self.invalidation.send_modify(|latest| {
+            latest.epoch += 1;
+            if let Some(path) = session_path {
+                latest.clear = Some((latest.epoch, path));
+            }
+        });
     }
 
     pub(crate) fn settled(&self, generation: u64) {
-        self.enqueue(Work::Settled(generation));
+        if self.can_predict {
+            self.enqueue(Work::Settled(
+                generation,
+                self.unavailable.load(Ordering::Acquire),
+            ));
+        }
     }
 
     /// Returns true for private results that must not enter the client replay buffer.
-    pub(crate) fn observe(&self, event: &RuntimeEvent) -> bool {
+    pub(crate) fn observe(&self, event: &RuntimeEvent, path: &Mutex<Option<String>>) -> bool {
         match event {
             RuntimeEvent::RpcMessage {
                 generation,
@@ -111,17 +199,51 @@ impl NextPromptObserver {
                     return true;
                 }
             }
+            RuntimeEvent::ExtensionUiRequest { request, .. }
+                if request.method == "setWidget"
+                    && request.widget_key.as_deref() == Some("pilo.next-prompt.ready.v1") =>
+            {
+                self.unavailable.store(
+                    matches!(request.widget_lines.as_deref(), Some([line]) if line == "unavailable"),
+                    Ordering::Release,
+                );
+            }
             RuntimeEvent::CompactionStart { .. }
+            | RuntimeEvent::PiReattached { active: true, .. }
+            | RuntimeEvent::PiReattached {
+                compacting: true, ..
+            } => {
+                self.started(
+                    path.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone(),
+                );
+            }
+            RuntimeEvent::PiReattached { .. }
             | RuntimeEvent::RuntimeError { .. }
             | RuntimeEvent::ProcessState {
                 state:
                     crate::events::PiProcessState::Stopped | crate::events::PiProcessState::Failed,
                 ..
-            } => self.enqueue(Work::Reset),
+            } => self.started(None),
             _ => {}
         }
         false
     }
+}
+
+async fn clear_saved(runtime: &Runtime, project_id: &str, path: String) -> Result<(), String> {
+    let paths = runtime.paths.clone();
+    let project = project_id.to_owned();
+    let removed = tokio::task::spawn_blocking(move || {
+        storage::clear_next_prompts_for_path(&storage::open_with_paths(&paths)?, &project, &path)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    for session_id in removed {
+        super::notify(runtime, project_id, session_id);
+    }
+    Ok(())
 }
 
 async fn apply(
@@ -130,29 +252,11 @@ async fn apply(
     session_key: &str,
     pending: &mut Option<Pending>,
     work: Work,
+    is_current: impl Fn() -> bool + Clone + Send + 'static,
 ) -> Result<(), String> {
-    let paths = runtime.paths.clone();
     match work {
-        Work::Start(session_path) => {
-            *pending = None;
-            if let Some(path) = session_path {
-                let project = project_id.to_owned();
-                let removed = tokio::task::spawn_blocking(move || {
-                    storage::clear_next_prompts_for_path(
-                        &storage::open_with_paths(&paths)?,
-                        &project,
-                        &path,
-                    )
-                })
-                .await
-                .map_err(|error| error.to_string())??;
-                for session_id in removed {
-                    super::notify(runtime, project_id, session_id);
-                }
-            }
-        }
-        Work::Reset => *pending = None,
-        Work::Settled(generation) => {
+        Work::Settled(generation, unavailable) => {
+            let paths = runtime.paths.clone();
             *pending = None;
             let project = project_id.to_owned();
             let settings = tokio::task::spawn_blocking(move || {
@@ -163,7 +267,7 @@ async fn apply(
             })
             .await
             .map_err(|error| error.to_string())??;
-            if let Some(settings) = settings.filter(|settings| settings.enabled) {
+            if let Some(settings) = settings.filter(|settings| settings.enabled && is_current()) {
                 let id = format!(
                     "{REQUEST_PREFIX}{}-{}",
                     storage::now_ms(),
@@ -184,13 +288,14 @@ async fn apply(
                         generation,
                         id,
                         settings,
+                        unavailable,
                     });
                 }
             }
         }
         Work::State(generation, message) => {
             let response_id = message["id"].as_str().unwrap_or_default();
-            let Some(Pending::State { id, settings, .. }) = pending.take_if(|p| {
+            let Some(Pending::State { id, settings, unavailable, .. }) = pending.take_if(|p| {
                 matches!(p, Pending::State { generation: expected, id, .. }
                     if *expected == generation && response_id.strip_suffix("-state") == Some(id.as_str()))
             }) else {
@@ -213,7 +318,7 @@ async fn apply(
                 return Ok(());
             };
             let Some(fingerprint) =
-                super::saved_session_fingerprint(runtime, project_id, session_path).await
+                super::saved_session_fingerprint(runtime, project_id, session_path, None).await?
             else {
                 return Ok(());
             };
@@ -225,6 +330,21 @@ async fn apply(
                 revision: settings.updated_at_ms,
                 cancel: false,
             };
+            if !is_current() {
+                return Ok(());
+            }
+            if unavailable {
+                return save_result(
+                    runtime,
+                    project_id,
+                    session_path.to_owned(),
+                    fingerprint,
+                    request,
+                    None,
+                    is_current,
+                )
+                .await;
+            }
             let send = super::send_command(runtime, project_id, request.clone(), settings.model);
             if matches!(
                 tokio::time::timeout(Duration::from_secs(3), send).await,
@@ -238,7 +358,7 @@ async fn apply(
             }
         }
         Work::Result(generation, result) => {
-            let Some(Pending::Result { session_path, fingerprint, .. }) = pending.take_if(|p| {
+            let Some(Pending::Result { session_path, fingerprint, request }) = pending.take_if(|p| {
                 matches!(p, Pending::Result { request, .. }
                     if request.generation == generation && request.request_id == result.request_id
                         && request.session_id == result.session_id && request.revision == result.revision)
@@ -250,40 +370,81 @@ async fn apply(
                 ("unavailable", None) => None,
                 _ => return Ok(()),
             };
-            // Serialize the file check and write with session removal. Newly saved
-            // sessions might not be indexed yet, so check the file, not the index.
-            let scan = session_api::lock_session_index(runtime, project_id).await;
-            if super::saved_session_fingerprint(runtime, project_id, &session_path).await
-                != Some(fingerprint)
-            {
-                return Ok(());
-            }
-            let project = project_id.to_owned();
-            let session_id = result.session_id.clone();
-            let stored = tokio::task::spawn_blocking(move || {
-                let _scan = scan;
-                storage::put_saved_next_prompt(
-                    &storage::open_with_paths(&paths)?,
-                    &project,
-                    &result.session_id,
-                    result.revision,
-                    &storage::SavedNextPromptRecord {
-                        session_path,
-                        fingerprint,
-                        suggestion: SavedNextPrompt {
-                            request_id: result.request_id,
-                            unavailable: text.is_none(),
-                            text,
-                        },
-                    },
-                )
-            })
-            .await
-            .map_err(|error| error.to_string())??;
-            if stored {
-                super::notify(runtime, project_id, session_id);
-            }
+            save_result(
+                runtime,
+                project_id,
+                session_path,
+                fingerprint,
+                request,
+                text,
+                is_current,
+            )
+            .await?;
         }
+    }
+    Ok(())
+}
+
+async fn save_result(
+    runtime: &Runtime,
+    project_id: &str,
+    session_path: String,
+    fingerprint: PredictionFingerprint,
+    request: NextPromptRequest,
+    text: Option<String>,
+    is_current: impl Fn() -> bool + Clone + Send + 'static,
+) -> Result<(), String> {
+    // Serialize the file check and write with removal; new files may not be indexed yet.
+    let scan = session_api::lock_session_index(runtime, project_id).await;
+    if !is_current() {
+        return Ok(());
+    }
+    let Some(fingerprint) =
+        super::saved_session_fingerprint(runtime, project_id, &session_path, Some(fingerprint))
+            .await?
+    else {
+        return Ok(());
+    };
+    let project = project_id.to_owned();
+    let paths = runtime.paths.clone();
+    let session_id = request.session_id.clone();
+    let can_store = is_current.clone();
+    let stored = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let _scan = scan;
+        let db = storage::open_with_paths(&paths)?;
+        if !can_store() {
+            return Ok(false);
+        }
+        let stored = storage::put_saved_next_prompt(
+            &db,
+            &project,
+            &request.session_id,
+            request.revision,
+            &storage::SavedNextPromptRecord {
+                session_path,
+                fingerprint,
+                suggestion: SavedNextPrompt {
+                    request_id: request.request_id.clone(),
+                    unavailable: text.is_none(),
+                    text,
+                },
+            },
+        )?;
+        if stored && !can_store() {
+            storage::dismiss_saved_next_prompt(
+                &db,
+                &project,
+                &request.session_id,
+                &request.request_id,
+            )?;
+            return Ok(false);
+        }
+        Ok(stored)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if stored && is_current() {
+        super::notify(runtime, project_id, session_id);
     }
     Ok(())
 }

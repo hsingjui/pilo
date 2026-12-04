@@ -2,11 +2,11 @@ use rusqlite::{Connection as SqliteConnection, OptionalExtension, params};
 
 use pilo_domain::{NextPromptModel, NextPromptSettings, SavedNextPrompt};
 
-use crate::session_history::SessionFileFingerprint;
+use crate::session_history::{PredictionFingerprint, SessionFileFingerprint};
 
 pub(crate) struct SavedNextPromptRecord {
     pub(crate) session_path: String,
-    pub(crate) fingerprint: SessionFileFingerprint,
+    pub(crate) fingerprint: PredictionFingerprint,
     pub(crate) suggestion: SavedNextPrompt,
 }
 
@@ -16,7 +16,7 @@ pub(crate) fn get_saved_next_prompt(
     session_id: &str,
 ) -> Result<Option<SavedNextPromptRecord>, String> {
     db.query_row(
-        "SELECT n.request_id,n.text,n.session_path,n.file_size,n.file_mtime_ns
+        "SELECT n.request_id,n.text,n.session_path,n.file_size,n.file_mtime_ns,n.prefix_sha256
          FROM session_next_prompts n
          JOIN projects p ON p.id=n.project_id
          JOIN connection_next_prompt_settings s ON s.connection_id=p.connection_id
@@ -28,9 +28,12 @@ pub(crate) fn get_saved_next_prompt(
             let text: Option<String> = row.get(1)?;
             Ok(SavedNextPromptRecord {
                 session_path: row.get(2)?,
-                fingerprint: SessionFileFingerprint {
-                    file_size: row.get(3)?,
-                    file_mtime_ns: row.get(4)?,
+                fingerprint: PredictionFingerprint {
+                    file: SessionFileFingerprint {
+                        file_size: row.get(3)?,
+                        file_mtime_ns: row.get(4)?,
+                    },
+                    prefix_sha256: row.get(5)?,
                 },
                 suggestion: SavedNextPrompt {
                     request_id: row.get(0)?,
@@ -53,14 +56,15 @@ pub(crate) fn put_saved_next_prompt(
 ) -> Result<bool, String> {
     db.execute(
         "INSERT INTO session_next_prompts(
-           project_id,session_id,session_path,request_id,revision,text,file_size,file_mtime_ns
+           project_id,session_id,session_path,request_id,revision,text,file_size,file_mtime_ns,prefix_sha256
          )
-         SELECT p.id,?2,?3,?4,?5,?6,?7,?8 FROM projects p
+         SELECT p.id,?2,?3,?4,?5,?6,?7,?8,?9 FROM projects p
          JOIN connection_next_prompt_settings s ON s.connection_id=p.connection_id
          WHERE p.id=?1 AND s.enabled=1 AND s.updated_at_ms=?5
          ON CONFLICT(project_id,session_id) DO UPDATE SET session_path=excluded.session_path,
            request_id=excluded.request_id,revision=excluded.revision,text=excluded.text,
-           file_size=excluded.file_size,file_mtime_ns=excluded.file_mtime_ns",
+           file_size=excluded.file_size,file_mtime_ns=excluded.file_mtime_ns,
+           prefix_sha256=excluded.prefix_sha256",
         params![
             project_id,
             session_id,
@@ -68,8 +72,9 @@ pub(crate) fn put_saved_next_prompt(
             record.suggestion.request_id,
             revision,
             record.suggestion.text,
-            record.fingerprint.file_size,
-            record.fingerprint.file_mtime_ns,
+            record.fingerprint.file.file_size,
+            record.fingerprint.file.file_mtime_ns,
+            record.fingerprint.prefix_sha256,
         ],
     )
     .map(|changed| changed > 0)

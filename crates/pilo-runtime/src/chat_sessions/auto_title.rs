@@ -180,11 +180,11 @@ pub(super) struct AutoTitleSink {
 
 impl RuntimeEventSink for AutoTitleSink {
     fn send(&self, event: RuntimeEvent) {
-        let prediction = self
+        if self
             .prediction
             .as_ref()
-            .filter(|_| !self.chat.closed.load(Ordering::Acquire));
-        if prediction.is_some_and(|prediction| prediction.observe(&event)) {
+            .is_some_and(|prediction| prediction.observe(&event, &self.chat.session_path))
+        {
             return;
         }
         let work = match &event {

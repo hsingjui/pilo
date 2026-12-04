@@ -54,19 +54,21 @@ impl ChatSessions {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        let prediction = (!process.no_session
-            && session
-                .builtin_extensions()
-                .contains(&pilo_protocol::BuiltinExtension::NextPrompt))
-        .then(|| servers.host_runtime().ok())
-        .flatten()
-        .map(|runtime| {
-            crate::next_prompt::NextPromptObserver::new(
-                &runtime,
-                project.id.clone(),
-                session_key.to_owned(),
-            )
-        });
+        // CLI-launched saved sessions also invalidate suggestions on a new turn.
+        let prediction = (!process.no_session)
+            .then(|| servers.host_runtime().ok())
+            .flatten()
+            .map(|runtime| {
+                crate::next_prompt::NextPromptObserver::new(
+                    &runtime,
+                    project.id.clone(),
+                    session_key.to_owned(),
+                    Arc::clone(&process.closed),
+                    session
+                        .builtin_extensions()
+                        .contains(&pilo_protocol::BuiltinExtension::NextPrompt),
+                )
+            });
         let turn = Arc::clone(&process.turn);
         let turn_events = events.clone();
         let prediction_at_start = prediction.clone();

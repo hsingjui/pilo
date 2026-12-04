@@ -134,6 +134,7 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
            text TEXT,
            file_size INTEGER,
            file_mtime_ns INTEGER,
+           prefix_sha256 TEXT,
            PRIMARY KEY(project_id, session_id)
          );
          CREATE INDEX IF NOT EXISTS idx_session_next_prompts_path ON session_next_prompts(project_id, session_path);
@@ -499,10 +500,14 @@ fn ensure_session_columns(db: &SqliteConnection) -> Result<(), String> {
 }
 
 fn ensure_next_prompt_columns(db: &SqliteConnection) -> Result<(), String> {
-    for column in ["file_size", "file_mtime_ns"] {
+    for (column, kind) in [
+        ("file_size", "INTEGER"),
+        ("file_mtime_ns", "INTEGER"),
+        ("prefix_sha256", "TEXT"),
+    ] {
         if !column_exists(db, "session_next_prompts", column)? {
             db.execute_batch(&format!(
-                "ALTER TABLE session_next_prompts ADD COLUMN {column} INTEGER;"
+                "ALTER TABLE session_next_prompts ADD COLUMN {column} {kind};"
             ))
             .map_err(|error| error.to_string())?;
         }
