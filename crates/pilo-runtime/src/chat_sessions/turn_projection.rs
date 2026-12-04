@@ -717,7 +717,10 @@ impl SessionTurn {
                         .map(TurnBase::Local)
                 }
             }
-            (None, _) => None,
+            (None, _) => self
+                .may_be_unwritten
+                .load(Ordering::Acquire)
+                .then_some(TurnBase::Unwritten),
         };
         events.with_publish_lock(|| {
             if self.closed.load(Ordering::Acquire) {

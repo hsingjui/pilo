@@ -1587,6 +1587,32 @@ for line in sys.stdin:
             assert_eq!(binding[0]["body"], expected);
             assert_eq!(state["sessionPath"], expected["sessionPath"]);
         }
+        let transcript = tokio::time::timeout(Duration::from_secs(3), async {
+            let mut since = 0;
+            let mut ops = Vec::new();
+            loop {
+                let result = call(
+                    "session.sync",
+                    json!({ "sessionKey": key, "since": since, "waitMs": 1000 }),
+                )
+                .await;
+                for patch in result["patches"].as_array().expect("transcript patches") {
+                    since = patch["version"].as_u64().unwrap();
+                    if patch["kind"] == "transcript" {
+                        ops.extend(patch["body"]["ops"].as_array().unwrap().iter().cloned());
+                    }
+                }
+                if ops
+                    .iter()
+                    .any(|op| op["fields"]["events"][0]["type"] == "user_message_start")
+                {
+                    break ops;
+                }
+            }
+        })
+        .await
+        .expect("first prompt did not reach the transcript");
+        assert_eq!(transcript[0]["op"], "append_turn", "{transcript:?}");
         let pi_state =
             crate::session_ops::call(&host.runtime, key, json!({"type": "get_state"}), false)
                 .await
