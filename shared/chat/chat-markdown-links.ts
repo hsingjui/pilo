@@ -1,5 +1,6 @@
 import { languageForPath } from "@shared/code-languages";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
+import { strip_verbatim } from "@shared/windows-path";
 
 function hasUnsafePathCharacters(value: string): boolean {
 	for (let index = 0; index < value.length; index += 1) {
@@ -94,9 +95,7 @@ export function resolveLiteralFileLink(
 	path: string,
 	projectPath?: string,
 ): ReturnType<typeof resolveMarkdownFileLink> {
-	const normalized = path
-		.replaceAll("\\", "/")
-		.replace(/^\/\/\?\/([a-z]:\/)/i, "$1");
+	const normalized = strip_verbatim(path).replaceAll("\\", "/");
 	if (
 		!normalized ||
 		normalized.length > 4096 ||
@@ -126,7 +125,7 @@ export function resolveChatFileLink(
 	if (/^file:/i.test(value)) {
 		return resolveMarkdownFileLink(value, projectPath);
 	}
-	const strippedVerbatim = value.replace(/^\\\\\?\\([a-z]:[\\/])/i, "$1");
+	const strippedVerbatim = strip_verbatim(value);
 	if (strippedVerbatim.startsWith("/") && !strippedVerbatim.startsWith("//")) {
 		return resolveMarkdownFileLink(`file://${strippedVerbatim}`);
 	}
@@ -188,9 +187,7 @@ function resolveRelativeProjectFileUrl(
 ): string | null {
 	const relativePath = relativeMarkdownFilePath(value);
 	if (!relativePath || !projectPath) return null;
-	const root = projectPath
-		.replace(/\\/g, "/")
-		.replace(/^\/\/\?\/([a-z]:\/)/i, "$1");
+	const root = strip_verbatim(projectPath).replaceAll("\\", "/");
 	if (
 		root.startsWith("//") ||
 		(!root.startsWith("/") && !/^[a-z]:\//i.test(root))
@@ -439,9 +436,7 @@ export function resolveInlineCodeFileLink(
 	const resolved = resolveChatFileLink(code, projectPath);
 	if (!resolved) return null;
 	if (/^file:/i.test(code)) return resolved;
-	const normalized = code
-		.replace(/^\\\\\?\\([a-z]:[\\/])/i, "$1")
-		.replaceAll("\\", "/");
+	const normalized = strip_verbatim(code).replaceAll("\\", "/");
 	const location = markdownFileLocation(normalized);
 	if (!location) return null;
 	return isKnownOpenableFilePath(
@@ -490,7 +485,7 @@ export type PlainTextFileLinkSegment =
 	| { type: "link"; text: string; link: ChatFileLink };
 
 const PLAIN_TEXT_TOKEN_PATTERN =
-	/(?:https?|mailto|wss?|ftp):\/\/[^\s<>()[\]{}"'\u3000-\u303F\uFF00-\uFFEF]+|mailto:[^\s<>()[\]{}"'\u3000-\u303F\uFF00-\uFFEF]+|file:\/\/[^\s<>()[\]{}"'`\u3000-\u303F\uFF00-\uFFEF]+|(?:\\\\\?\\)?[a-zA-Z]:[\\/][^\s<>()[\]{}"'`\u3000-\u303F\uFF00-\uFFEF]+|(?<![A-Za-z0-9_@:])(?:(?:\.{1,2}[\\/]|[\\/])?[A-Za-z0-9._+-]+(?:[\\/][A-Za-z0-9._+-]+)*(?:[\\/](?:[^\s<>()[\]{}"'`/\\:#,\u3000-\u303F\uFF00-\uFFEF]+\.[A-Za-z0-9]+|[A-Za-z0-9._+-]+))(?::L?\d+(?::\d+)?(?:-L?\d+(?::\d+)?)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?|(?:[A-Za-z0-9._+-]*\.[A-Za-z0-9._+-]+|dockerfile|makefile|justfile|license|readme)(?::L?\d+(?::\d+)?(?:-L?\d+(?::\d+)?)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?))/gi;
+	/(?:https?|mailto|wss?|ftp):\/\/[^\s<>()[\]{}"'\u3000-\u303F\uFF00-\uFFEF]+|mailto:[^\s<>()[\]{}"'\u3000-\u303F\uFF00-\uFFEF]+|file:\/\/[^\s<>()[\]{}"'`\u3000-\u303F\uFF00-\uFFEF]+|(?:[\\/]{2}\?[\\/])?[a-zA-Z]:[\\/][^\s<>()[\]{}"'`\u3000-\u303F\uFF00-\uFFEF]+|(?<![A-Za-z0-9_@:])(?:(?:\.{1,2}[\\/]|[\\/])?[A-Za-z0-9._+-]+(?:[\\/][A-Za-z0-9._+-]+)*(?:[\\/](?:[^\s<>()[\]{}"'`/\\:#,\u3000-\u303F\uFF00-\uFFEF]+\.[A-Za-z0-9]+|[A-Za-z0-9._+-]+))(?::L?\d+(?::\d+)?(?:-L?\d+(?::\d+)?)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?|(?:[A-Za-z0-9._+-]*\.[A-Za-z0-9._+-]+|dockerfile|makefile|justfile|license|readme)(?::L?\d+(?::\d+)?(?:-L?\d+(?::\d+)?)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?))/gi;
 
 const TRAILING_PUNCTUATION = /[.,;:!?）)】」》"'，。；：、]+$/;
 
@@ -520,9 +515,7 @@ export function splitPlainTextFileLinks(
 		let resolved = resolveChatFileLink(trimmed, projectPath);
 		if (!resolved) continue;
 		if (!isFileUrl) {
-			const normalized = trimmed
-				.replace(/^\\\\\?\\([a-z]:[\\/])/i, "$1")
-				.replaceAll("\\", "/");
+			const normalized = strip_verbatim(trimmed).replaceAll("\\", "/");
 			const location = markdownFileLocation(normalized);
 			if (!location) continue;
 			const hasSlash = location.path.includes("/");
