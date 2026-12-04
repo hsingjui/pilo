@@ -179,6 +179,8 @@ impl Runtime {
     }
 
     pub async fn shutdown(&self) {
+        // Queue work still running must not change queues once the Host stops.
+        self.chat_sessions.queues().shutdown();
         if let Some(server) = self.local_ipc.lock().await.take() {
             server.stop().await;
         }

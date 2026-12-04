@@ -11,14 +11,15 @@ pub(crate) struct QueueEntryRow {
     pub(crate) created_at_ms: u64,
 }
 
-/// Every session's queue rows in queue order, grouped by session key.
+/// Every session's queue rows in queue order, grouped by session key, with
+/// the id of the queue instance that wrote them.
 pub(crate) fn list_session_queues(
     db: &SqliteConnection,
-) -> Result<Vec<(String, String, QueueEntryRow)>, String> {
+) -> Result<Vec<(String, String, u64, QueueEntryRow)>, String> {
     let mut statement = db
         .prepare(
-            "SELECT project_id,session_key,entry_id,kind,submission_json,owner,state,created_at_ms
-             FROM session_queue ORDER BY project_id,session_key,position",
+            "SELECT project_id,session_key,entry_id,kind,submission_json,owner,state,created_at_ms,instance_id
+             FROM session_queue ORDER BY project_id,session_key,instance_id,position",
         )
         .map_err(|error| error.to_string())?;
     statement
@@ -26,6 +27,7 @@ pub(crate) fn list_session_queues(
             Ok((
                 row.get(0)?,
                 row.get(1)?,
+                row.get::<_, i64>(8)?.max(0) as u64,
                 QueueEntryRow {
                     entry_id: row.get(2)?,
                     kind: row.get(3)?,
@@ -41,21 +43,19 @@ pub(crate) fn list_session_queues(
         .map_err(|error| error.to_string())
 }
 
+/// Replaces the rows one queue instance stored; another instance's rows stay.
 pub(crate) fn replace_session_queue(
     tx: &Transaction<'_>,
     project_id: &str,
     session_key: &str,
+    instance_id: u64,
     entries: &[QueueEntryRow],
 ) -> Result<(), String> {
-    tx.execute(
-        "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2",
-        params![project_id, session_key],
-    )
-    .map_err(|error| error.to_string())?;
+    delete_session_queue_instance(tx, project_id, session_key, instance_id)?;
     let mut insert = tx
         .prepare(
-            "INSERT INTO session_queue(project_id,session_key,entry_id,position,kind,submission_json,owner,state,created_at_ms)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            "INSERT INTO session_queue(project_id,session_key,entry_id,position,kind,submission_json,owner,state,created_at_ms,instance_id)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         )
         .map_err(|error| error.to_string())?;
     for (position, entry) in entries.iter().enumerate() {
@@ -70,6 +70,7 @@ pub(crate) fn replace_session_queue(
                 entry.owner,
                 entry.state,
                 entry.created_at_ms as i64,
+                instance_id as i64,
             ])
             .map_err(|error| error.to_string())?;
     }
@@ -81,19 +82,18 @@ pub(crate) fn saved_session_key(project_id: &str, session_path: &str) -> String 
     serde_json::to_string(&[project_id, session_path]).unwrap_or_default()
 }
 
-/// Deletes the session's stored queues under every name that keys them.
-pub(crate) fn delete_session_queues(
+/// Deletes the rows one queue instance stored.
+pub(crate) fn delete_session_queue_instance(
     tx: &Transaction<'_>,
     project_id: &str,
-    names: &[&str],
+    session_key: &str,
+    instance_id: u64,
 ) -> Result<(), String> {
-    for name in names {
-        tx.execute(
-            "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2",
-            params![project_id, saved_session_key(project_id, name)],
-        )
-        .map_err(|error| error.to_string())?;
-    }
+    tx.execute(
+        "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2 AND instance_id=?3",
+        params![project_id, session_key, instance_id as i64],
+    )
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn queue_rows_round_trip_in_order_and_follow_session_deletion() {
+    fn queue_rows_round_trip_in_order_per_instance() {
         let mut db = SqliteConnection::open_in_memory().unwrap();
         db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         super::super::schema::initialize_schema(&db).unwrap();
@@ -127,17 +127,31 @@ mod tests {
         let key = saved_session_key("p", "/s.jsonl");
         assert_eq!(key, r#"["p","/s.jsonl"]"#);
         let tx = db.transaction().unwrap();
-        replace_session_queue(&tx, "p", &key, &[row("b"), row("a")]).unwrap();
+        replace_session_queue(&tx, "p", &key, 1, &[row("b"), row("a")]).unwrap();
+        replace_session_queue(&tx, "p", &key, 2, &[row("c")]).unwrap();
         tx.commit().unwrap();
         let ids: Vec<_> = list_session_queues(&db)
             .unwrap()
             .into_iter()
-            .map(|(_, _, row)| row.entry_id)
+            .map(|(_, _, instance, row)| (instance, row.entry_id))
             .collect();
-        assert_eq!(ids, ["b", "a"]);
+        assert_eq!(
+            ids,
+            [
+                (1, "b".to_owned()),
+                (1, "a".to_owned()),
+                (2, "c".to_owned())
+            ]
+        );
+        // An old instance's cleanup leaves the replacement instance's rows alone.
         let tx = db.transaction().unwrap();
-        delete_session_queues(&tx, "p", &["/s.jsonl"]).unwrap();
+        delete_session_queue_instance(&tx, "p", &key, 1).unwrap();
         tx.commit().unwrap();
-        assert!(list_session_queues(&db).unwrap().is_empty());
+        let left: Vec<_> = list_session_queues(&db)
+            .unwrap()
+            .into_iter()
+            .map(|(_, _, instance, _)| instance)
+            .collect();
+        assert_eq!(left, [2]);
     }
 }

@@ -5,7 +5,10 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
+    sync::{
+        Arc, Mutex as StdMutex, OnceLock, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +21,7 @@ use crate::{
 };
 
 pub(crate) const DELETED_SESSION: &str = "the session was deleted";
+pub(crate) const HOST_STOPPED: &str = "the Host is shutting down";
 
 /// Recent client request ids remembered per session for idempotent retries.
 const RECENT_REQUESTS: usize = 64;
@@ -356,25 +360,75 @@ impl SessionQueue {
     }
 }
 
+/// One session's queue for the life of one session instance. Deleting the
+/// session or stopping the Host closes it: work started for it, detached or
+/// waiting for the database, can no longer change it or its stored rows.
+pub(crate) struct SessionInstance {
+    id: u64,
+    key: String,
+    queue: StdMutex<InstanceQueue>,
+    stored: Arc<StdMutex<Stored>>,
+}
+
+#[derive(Default)]
+struct InstanceQueue {
+    queue: SessionQueue,
+    closed: bool,
+}
+
+/// What this instance last stored; `closed` once its rows were deleted.
+#[derive(Default)]
+struct Stored {
+    written: u64,
+    closed: bool,
+}
+
+impl SessionInstance {
+    fn new(id: u64, key: String, queue: SessionQueue) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            key,
+            queue: StdMutex::new(InstanceQueue {
+                queue,
+                closed: false,
+            }),
+            stored: Arc::default(),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, InstanceQueue> {
+        self.queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn read<T>(&self, read: impl FnOnce(&SessionQueue) -> T) -> T {
+        read(&self.lock().queue)
+    }
+
+    fn close(&self) {
+        self.lock().closed = true;
+    }
+}
+
 /// The Host's queues for every session, published as `Queue` patches and
 /// persisted so a Host restart keeps them.
 #[derive(Default)]
 pub(crate) struct ChatQueues {
-    sessions: StdMutex<HashMap<String, SessionQueue>>,
+    instances: StdMutex<HashMap<String, Arc<SessionInstance>>>,
     gates: StdMutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
-    /// Per session: the write epoch and the last queue version stored in it.
-    revisions: Arc<StdMutex<HashMap<String, (u64, u64)>>>,
     store: OnceLock<(Database, RuntimeEventBus)>,
     prompts: StdMutex<VecDeque<(String, Arc<PromptOutcome>)>>,
-    /// `(project id, session name)` of deleted sessions; their queues refuse
-    /// changes until a session with that key starts again. Locked after `sessions`.
+    /// `(project id, session name)` of deleted sessions; no instance is made
+    /// for them until a session with that key starts. Locked after `instances`.
     deleted: StdMutex<HashSet<(String, String)>>,
+    shut_down: AtomicBool,
+    next_instance: AtomicU64,
 }
 
 /// A published queue waiting to be stored.
 struct QueueWrite {
-    session_key: String,
-    epoch: u64,
+    instance: Arc<SessionInstance>,
     version: u64,
     rows: Vec<QueueEntryRow>,
 }
@@ -394,26 +448,41 @@ impl ChatQueues {
                 log::warn!(target: "chat-queue", "failed to restore session queues: {error}");
                 Vec::new()
             });
-        let mut restored: HashMap<String, Vec<QueueEntry>> = HashMap::new();
-        for (_, session_key, row) in rows {
-            if let Some(entry) = entry_from_row(row) {
-                restored.entry(session_key).or_default().push(entry);
+        // Only the newest instance of a key is live; older rows are leftovers.
+        let mut restored: HashMap<String, (u64, Vec<QueueEntry>)> = HashMap::new();
+        for (_, session_key, instance_id, row) in rows {
+            self.next_instance.fetch_max(instance_id, Ordering::AcqRel);
+            let held = restored
+                .entry(session_key)
+                .or_insert((instance_id, Vec::new()));
+            if instance_id > held.0 {
+                *held = (instance_id, Vec::new());
+            }
+            if instance_id == held.0
+                && let Some(entry) = entry_from_row(row)
+            {
+                held.1.push(entry);
             }
         }
-        let keys: Vec<_> = restored.keys().cloned().collect();
+        let instances: Vec<_> = restored
+            .into_iter()
+            .map(|(key, (id, entries))| {
+                SessionInstance::new(id, key, SessionQueue::restored(entries))
+            })
+            .collect();
         self.lock().extend(
-            restored
-                .into_iter()
-                .map(|(key, entries)| (key, SessionQueue::restored(entries))),
+            instances
+                .iter()
+                .map(|instance| (instance.key.clone(), Arc::clone(instance))),
         );
         let _ = self.store.set((database, events));
-        for key in keys {
-            self.publish(&key);
+        for instance in instances {
+            let _ = self.apply_to(&instance, |_| (true, ()));
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, SessionQueue>> {
-        self.sessions
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<SessionInstance>>> {
+        self.instances
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -433,15 +502,88 @@ impl ChatQueues {
         gate
     }
 
-    /// Like `try_update`, but a deleted session's change is discarded, as Pi
-    /// reports for it are.
+    /// The live instance of the session's queue; refused for a deleted session
+    /// or a stopping Host.
+    pub(crate) fn instance(&self, session_key: &str) -> Result<Arc<SessionInstance>, String> {
+        let mut instances = self.lock();
+        if self.shut_down.load(Ordering::Acquire) {
+            return Err(HOST_STOPPED.to_owned());
+        }
+        if let Some(instance) = instances.get(session_key) {
+            return Ok(Arc::clone(instance));
+        }
+        if self.is_deleted(session_key) {
+            return Err(DELETED_SESSION.to_owned());
+        }
+        let id = self.next_instance.fetch_add(1, Ordering::AcqRel) + 1;
+        let instance = SessionInstance::new(id, session_key.to_owned(), SessionQueue::default());
+        instances.insert(session_key.to_owned(), Arc::clone(&instance));
+        Ok(instance)
+    }
+
+    /// Like `try_update`, but a change for a deleted session or a stopping
+    /// Host is discarded, as Pi reports for them are.
     pub(crate) fn update<T>(
         &self,
         session_key: &str,
         change: impl FnOnce(&mut SessionQueue) -> (bool, T),
     ) -> T {
-        self.apply(session_key, change)
-            .unwrap_or_else(|change| change(&mut SessionQueue::default()).1)
+        let change = match self.instance(session_key) {
+            Ok(instance) => match self.apply_to(&instance, change) {
+                Ok(value) => return value,
+                Err(change) => change,
+            },
+            Err(_) => change,
+        };
+        change(&mut SessionQueue::default()).1
+    }
+
+    /// Runs `change` on the session's live queue and publishes the result when
+    /// it reports a change.
+    pub(crate) fn try_update<T>(
+        &self,
+        session_key: &str,
+        change: impl FnOnce(&mut SessionQueue) -> (bool, T),
+    ) -> Result<T, String> {
+        let instance = self.instance(session_key)?;
+        self.try_update_instance(&instance, change)
+    }
+
+    /// Runs `change` on `instance`; refused once that instance was closed, even
+    /// if a newer instance now serves the same key.
+    pub(crate) fn try_update_instance<T>(
+        &self,
+        instance: &Arc<SessionInstance>,
+        change: impl FnOnce(&mut SessionQueue) -> (bool, T),
+    ) -> Result<T, String> {
+        self.apply_to(instance, change).map_err(|_| {
+            if self.shut_down.load(Ordering::Acquire) {
+                HOST_STOPPED.to_owned()
+            } else {
+                DELETED_SESSION.to_owned()
+            }
+        })
+    }
+
+    /// Applies `change` unless the instance is closed, which hands it back.
+    fn apply_to<T, F>(&self, instance: &Arc<SessionInstance>, change: F) -> Result<T, F>
+    where
+        F: FnOnce(&mut SessionQueue) -> (bool, T),
+    {
+        let mut held = instance.lock();
+        if held.closed {
+            return Err(change);
+        }
+        let (changed, value) = change(&mut held.queue);
+        // Publish before the lock is released so readers never see an unpublished queue.
+        let written = changed
+            .then(|| self.publish_locked(instance, &held.queue))
+            .flatten();
+        drop(held);
+        if let Some(written) = written {
+            self.persist(written);
+        }
+        Ok(value)
     }
 
     fn is_deleted(&self, session_key: &str) -> bool {
@@ -454,10 +596,10 @@ impl ChatQueues {
             .contains(&(project, name))
     }
 
-    /// Lets a session key take queue changes again once a session with it starts.
+    /// Lets a session key queue again once a session with it has started.
     pub(crate) fn revive(&self, session_key: &str) {
         if let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) {
-            let _sessions = self.lock();
+            let _instances = self.lock();
             self.deleted
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -465,42 +607,10 @@ impl ChatQueues {
         }
     }
 
-    /// Runs `change` on the session's queue and publishes the result when it
-    /// reports a change; a deleted session refuses it.
-    pub(crate) fn try_update<T>(
-        &self,
-        session_key: &str,
-        change: impl FnOnce(&mut SessionQueue) -> (bool, T),
-    ) -> Result<T, String> {
-        self.apply(session_key, change)
-            .map_err(|_| DELETED_SESSION.to_owned())
-    }
-
-    /// Applies `change` unless the session was deleted, which hands it back.
-    fn apply<T, F>(&self, session_key: &str, change: F) -> Result<T, F>
-    where
-        F: FnOnce(&mut SessionQueue) -> (bool, T),
-    {
-        let mut sessions = self.lock();
-        if self.is_deleted(session_key) {
-            return Err(change);
-        }
-        let (changed, value) = change(sessions.entry(session_key.to_owned()).or_default());
-        // Publish before the lock is released so readers never see an unpublished queue.
-        let written = changed
-            .then(|| self.publish_locked(&sessions, session_key))
-            .flatten();
-        drop(sessions);
-        if let Some(written) = written {
-            self.persist(written);
-        }
-        Ok(value)
-    }
-
     pub(crate) fn read<T>(&self, session_key: &str, read: impl FnOnce(&SessionQueue) -> T) -> T {
-        let sessions = self.lock();
-        match sessions.get(session_key) {
-            Some(queue) => read(queue),
+        let instance = self.lock().get(session_key).cloned();
+        match instance {
+            Some(instance) => instance.read(read),
             None => read(&SessionQueue::default()),
         }
     }
@@ -567,51 +677,94 @@ impl ChatQueues {
     }
 
     /// Drops a deleted session's queues and channels, whichever of `names` (its
-    /// file path, Pi session id or CLI request ids) keys them; queued writes are skipped.
+    /// file path, Pi session id or CLI request ids) keys them. Their instances
+    /// close, so work still running for them changes nothing, and their stored
+    /// rows go; a later instance of the same key keeps its own rows.
     pub(crate) fn forget_session(&self, project_id: &str, names: &[&str]) {
         let deleted = |key: &str| {
             serde_json::from_str::<[String; 2]>(key).is_ok_and(|[project, session]| {
                 project == project_id && names.contains(&session.as_str())
             })
         };
-        let mut sessions = self.lock();
-        self.deleted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(
-                names
-                    .iter()
-                    .map(|name| (project_id.to_owned(), (*name).to_owned())),
-            );
-        sessions.retain(|key, _| !deleted(key));
-        self.revisions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|key, _| !deleted(key));
-        drop(sessions);
+        let mut removed = Vec::new();
+        {
+            let mut instances = self.lock();
+            self.deleted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(
+                    names
+                        .iter()
+                        .map(|name| (project_id.to_owned(), (*name).to_owned())),
+                );
+            instances.retain(|key, instance| {
+                let keep = !deleted(key);
+                if !keep {
+                    removed.push(Arc::clone(instance));
+                }
+                keep
+            });
+        }
+        for instance in &removed {
+            instance.close();
+        }
         let Some((database, events)) = self.store.get() else {
             return;
         };
         events.sessions().remove_matching(deleted);
-        // Writes queued before the tombstone may land after the caller's own
-        // cleanup; this delete runs after them, and later ones are skipped.
-        let (database, project_id) = (database.clone(), project_id.to_owned());
-        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                let result = database
-                    .write(move |db| {
-                        let tx = db.transaction().map_err(|error| error.to_string())?;
-                        let names: Vec<_> = names.iter().map(String::as_str).collect();
-                        storage::delete_session_queues(&tx, &project_id, &names)?;
-                        tx.commit().map_err(|error| error.to_string())
-                    })
-                    .await;
-                if let Err(error) = result {
-                    log::warn!(target: "chat-queue", "failed to delete queues of a deleted session: {error}");
-                }
-            });
+        self.delete_stored(database, project_id, removed);
+    }
+
+    /// Stops every queue for Host shutdown; later queue work is refused.
+    pub(crate) fn shutdown(&self) {
+        let instances = self.lock();
+        self.shut_down.store(true, Ordering::Release);
+        for instance in instances.values() {
+            instance.close();
         }
+    }
+
+    fn delete_stored(
+        &self,
+        database: &Database,
+        project_id: &str,
+        removed: Vec<Arc<SessionInstance>>,
+    ) {
+        if removed.is_empty() {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (database, project_id) = (database.clone(), project_id.to_owned());
+        handle.spawn(async move {
+            let result = database
+                .write(move |db| {
+                    let tx = db.transaction().map_err(|error| error.to_string())?;
+                    // Holding each instance's store lock orders this delete against its
+                    // writes: earlier ones are deleted here, later ones see it closed.
+                    let mut held = Vec::with_capacity(removed.len());
+                    for instance in &removed {
+                        let mut stored = instance
+                            .stored
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        stored.closed = true;
+                        storage::delete_session_queue_instance(
+                            &tx,
+                            &project_id,
+                            &instance.key,
+                            instance.id,
+                        )?;
+                        held.push(stored);
+                    }
+                    tx.commit().map_err(|error| error.to_string())
+                })
+                .await;
+            if let Err(error) = result {
+                log::warn!(target: "chat-queue", "failed to delete queues of a deleted session: {error}");
+            }
+        });
     }
 
     pub(crate) fn version(&self, session_key: &str) -> u64 {
@@ -633,94 +786,72 @@ impl ChatQueues {
         self.update(session_key, |queue| (queue.pi_stopped(), ()));
     }
 
-    fn publish(&self, session_key: &str) {
-        let sessions = self.lock();
-        let written = self.publish_locked(&sessions, session_key);
-        drop(sessions);
-        if let Some(written) = written {
-            self.persist(written);
-        }
-    }
-
-    /// Publishes the session's queue; the caller holds the sessions lock, so
+    /// Publishes the instance's queue; the caller holds the instance lock, so
     /// patches leave in the order the queue changed.
     fn publish_locked(
         &self,
-        sessions: &HashMap<String, SessionQueue>,
-        session_key: &str,
+        instance: &Arc<SessionInstance>,
+        queue: &SessionQueue,
     ) -> Option<QueueWrite> {
         let (_, events) = self.store.get()?;
-        let entries = sessions
-            .get(session_key)
-            .map(SessionQueue::entries)
-            .unwrap_or_default();
+        let entries = queue.entries();
         let body = json!({ "entries": entries });
         let rows: Vec<_> = entries.iter().map(entry_row).collect();
         let version = events
             .sessions()
-            .publish(session_key, PatchKind::Queue, body)
+            .publish(&instance.key, PatchKind::Queue, body)
             .version;
         Some(QueueWrite {
-            session_key: session_key.to_owned(),
-            epoch: self.epoch(session_key),
+            instance: Arc::clone(instance),
             version,
             rows,
         })
     }
 
-    /// The write epoch of the session's stored queue; forgetting a session starts a new one.
-    fn epoch(&self, session_key: &str) -> u64 {
-        static EPOCHS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.revisions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(session_key.to_owned())
-            .or_insert_with(|| (EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 0))
-            .0
-    }
-
     fn persist(&self, write: QueueWrite) {
         let QueueWrite {
-            session_key,
-            epoch,
+            instance,
             version,
             rows,
         } = write;
         let Some((database, _)) = self.store.get() else {
             return;
         };
-        let Some(project_id) = project_of(&session_key) else {
+        let Some(project_id) = project_of(&instance.key) else {
             return;
         };
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let database = database.clone();
-        let revisions = Arc::clone(&self.revisions);
         handle.spawn(async move {
-            let key = session_key.clone();
+            let key = instance.key.clone();
             let result = database
                 .write(move |db| {
-                    let mut revisions = revisions
+                    let mut stored = instance
+                        .stored
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // Writes may finish out of order or after the session was deleted;
+                    // Writes may finish out of order or after the instance was deleted;
                     // never replace a newer queue or bring a deleted one back.
-                    let Some((current, written)) = revisions.get_mut(&key) else {
-                        return Ok(());
-                    };
-                    if *current != epoch || *written >= version {
+                    if stored.closed || stored.written >= version {
                         return Ok(());
                     }
                     let tx = db.transaction().map_err(|error| error.to_string())?;
-                    storage::replace_session_queue(&tx, &project_id, &key, &rows)?;
+                    storage::replace_session_queue(
+                        &tx,
+                        &project_id,
+                        &instance.key,
+                        instance.id,
+                        &rows,
+                    )?;
                     tx.commit().map_err(|error| error.to_string())?;
-                    *written = version;
+                    stored.written = version;
                     Ok(())
                 })
                 .await;
             if let Err(error) = result {
-                log::warn!(target: "chat-queue", "failed to persist queue for {session_key}: {error}");
+                log::warn!(target: "chat-queue", "failed to persist queue for {key}: {error}");
             }
         });
     }
@@ -1058,7 +1189,7 @@ mod tests {
                 .map_err(|error| error.to_string())?;
                 let tx = db.transaction().map_err(|error| error.to_string())?;
                 let row = entry_row(&entry("a", QueueKind::FollowUp, "a", QueueEntryState::ObservedByPi));
-                storage::replace_session_queue(&tx, "p", r#"["p","/s.jsonl"]"#, &[row])?;
+                storage::replace_session_queue(&tx, "p", r#"["p","/s.jsonl"]"#, 1, &[row])?;
                 tx.commit().map_err(|error| error.to_string())
             })
             .await
@@ -1089,9 +1220,10 @@ mod tests {
         queues.observe_pi(key, &[], &texts(&["previous"]));
         // A change that has not been published yet must not show up in `get`.
         queues
-            .lock()
-            .get_mut(key)
+            .instance(key)
             .unwrap()
+            .lock()
+            .queue
             .observe_pi(&[], &texts(&["next"]));
         let (entries, version) = queues.snapshot(key);
         let channel = events.sessions().get(key).unwrap();

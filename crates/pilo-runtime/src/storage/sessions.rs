@@ -243,10 +243,8 @@ fn delete_session_rows(
     session_path: &str,
     pi_session_id: &str,
 ) -> Result<usize, String> {
+    // The Host queue removes its own rows when the session is forgotten.
     super::clear_next_prompts_for_path(tx, project_id, session_path)?;
-    let names = session_names(tx, project_id, session_path, pi_session_id)?;
-    let names: Vec<_> = names.iter().map(String::as_str).collect();
-    super::session_queue::delete_session_queues(tx, project_id, &names)?;
     tx.execute(
         "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
         params![project_id, session_path],
