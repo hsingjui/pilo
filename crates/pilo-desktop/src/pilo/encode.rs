@@ -178,7 +178,14 @@ mod session_patch_tests {
             bytes <= SESSION_PATCH_BATCH_BYTES,
             "one patch-only desktop batch serialized {bytes} bytes"
         );
-        assert_eq!(batch["sessionResync"], true);
+        // Patches too large for the feed arrive as notices to sync that session.
+        let notices = batch["sessionPatches"].as_array().unwrap();
+        assert_eq!(notices.len(), 5);
+        assert!(
+            notices
+                .iter()
+                .all(|notice| notice["truncated"] == true && notice["body"].is_null())
+        );
     }
 
     #[test]

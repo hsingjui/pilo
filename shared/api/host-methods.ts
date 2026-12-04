@@ -42,6 +42,8 @@ export type SessionPatch = {
 	version: number;
 	kind: SessionPatchKind;
 	body: unknown;
+	/** A notice without its body: fetch the session's state with `session.sync`. */
+	truncated?: boolean;
 };
 
 export type SessionSyncResult =

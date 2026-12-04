@@ -608,6 +608,7 @@ impl ChatQueues {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn read<T>(&self, session_key: &str, read: impl FnOnce(&SessionQueue) -> T) -> T {
         let instance = self.lock().get(session_key).cloned();
         match instance {

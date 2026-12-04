@@ -78,6 +78,7 @@ pub(crate) fn replace_session_queue(
 }
 
 /// The chat session key the UI uses for a saved session.
+#[cfg(test)]
 pub(crate) fn saved_session_key(project_id: &str, session_path: &str) -> String {
     serde_json::to_string(&[project_id, session_path]).unwrap_or_default()
 }
