@@ -668,6 +668,14 @@ pub const SESSION_MARK_READ: Method = Method {
     ],
 };
 
+pub const SESSION_DRAFT_CREATE: Method = Method {
+    name: "session.draft.create",
+    params: &[
+        Param { name: "projectId", ty: "String", optional: false },
+        Param { name: "temporary", ty: "bool", optional: false },
+    ],
+};
+
 pub const CHAT_START: Method = Method {
     name: "chat.start",
     params: &[

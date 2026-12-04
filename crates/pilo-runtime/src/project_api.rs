@@ -216,6 +216,9 @@ pub async fn project_remove(runtime: &Runtime, id: String) -> Result<Vec<Project
         .terminals
         .remove_project_and_close(&id, || project::remove(runtime, &id))
         .await?;
+    runtime.events.sessions().remove_matching(|key| {
+        serde_json::from_str::<[String; 2]>(key).is_ok_and(|[project, _]| project == id)
+    });
     crate::session_watcher::SessionWatcherManager::stop(&runtime.session_watchers, &id).await;
     runtime.events.send(RuntimeEventEnvelope::global(
         RuntimeEvent::ConfigurationChanged,

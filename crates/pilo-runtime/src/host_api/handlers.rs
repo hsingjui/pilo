@@ -4,12 +4,13 @@ use pilo_domain::{
     RemoteAccessAddress, SessionUiStateUpdate, ThemeSettingsUpdate,
 };
 use pilo_protocol::{BuiltinExtension, MAX_CHAT_FILE_BYTES};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
     Runtime, TranscriptWindow, appearance, bootstrap, cache_keep_alive, chat_queue,
     chat_service::{self, ChatSessionRequest},
+    chat_sessions::{ChatSessionState, draft},
     connections::{self, ssh, wsl},
     handle, navigation, next_prompt, pi_workspace, preferences, project, project_api,
     prompt_enhancement, remote, remote_fs, runtime_api, session_api, session_naming, session_ops,
@@ -27,6 +28,14 @@ fn queue_owner(who: &Principal) -> String {
         Principal::Local => "local".to_owned(),
         Principal::Device { id } => id.clone(),
     }
+}
+
+#[derive(Serialize)]
+struct ChatStateReply {
+    #[serde(flatten)]
+    state: ChatSessionState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    binding: Option<draft::SessionBinding>,
 }
 
 macro_rules! register {
@@ -412,14 +421,24 @@ register! {
     "session.markRead": Chat Json |rt, _who| (project_id: String, session_path: String, revision: u64) {
         json(handle::session_mark_read(rt, project_id, session_path, revision).await.map_err(HostApiError::invalid)?)
     }
+    "session.draft.create": Chat Json |rt, _who| (project_id: String, temporary: bool) {
+        project::get_async(rt, &project_id).await.map_err(HostApiError::not_found)?;
+        json(serde_json::json!({ "sessionKey": draft::new_key(&project_id, temporary) }))
+    }
 
     "chat.start": Chat Json |rt, who| (
         project_id: String, session_key: String, session_path: Option<String>,
         no_session: Option<bool>, builtin_extensions: Option<Vec<BuiltinExtension>>,
     ) {
+        let no_session = match draft::persistence_mode(&session_key, &project_id).map_err(HostApiError::invalid)? {
+            Some(temporary) if no_session.is_some_and(|requested| requested != temporary) => {
+                return Err(HostApiError::invalid("chat launch does not match the draft persistence mode"));
+            }
+            mode => mode.or(no_session).unwrap_or(false),
+        };
         let request = ChatSessionRequest {
             project_id, session_key, session_path,
-            no_session: no_session.unwrap_or(false),
+            no_session,
             extensions: Vec::new(),
             builtin_extensions: builtin_extensions.unwrap_or_default(),
         };
@@ -462,7 +481,11 @@ register! {
         json(chat_queue::sync(rt, &session_key, since, wait_ms).await)
     }
     "chat.state": Chat Json |rt, _who| (session_key: String) {
-        json(runtime_api::chat_session_state(rt, session_key).await.map_err(HostApiError::internal)?)
+        let state = runtime_api::chat_session_state(rt, session_key).await.map_err(HostApiError::internal)?;
+        json(state.map(|state| ChatStateReply {
+            binding: draft::get(&rt.events, &state.session_key),
+            state,
+        }))
     }
     "chat.transcript": Chat Json |rt, _who| (session_key: String, window: Option<TranscriptWindow>) {
         json(rt.chat_transcript_snapshot(&session_key, window.unwrap_or_default()).await.map_err(HostApiError::invalid)?)

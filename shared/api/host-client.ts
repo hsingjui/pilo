@@ -1,4 +1,3 @@
-import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type {
 	ConnectionHealth,
 	ConnectionTestResult,
@@ -156,6 +155,9 @@ export class HostClient implements PiloClient {
 			chatSessions: snapshot.chatSessions,
 			...(snapshot.startedDrafts
 				? { startedDrafts: snapshot.startedDrafts }
+				: {}),
+			...(snapshot.sessionBindings
+				? { sessionBindings: snapshot.sessionBindings }
 				: {}),
 			latestSequence: snapshot.latestSequence ?? snapshot.eventSequence,
 			preferences: snapshot.preferences,
@@ -602,6 +604,10 @@ export class HostClient implements PiloClient {
 		return this.call("theme.set", { update });
 	}
 
+	createDraft(projectId: string, temporary: boolean) {
+		return this.call("session.draft.create", { projectId, temporary });
+	}
+
 	async startChat(input: PiloClientStartChatInput): Promise<PiSessionSnapshot> {
 		const start = this.call("chat.start", input);
 		if (!input.noSession) return await start;
@@ -642,7 +648,7 @@ export class HostClient implements PiloClient {
 		return this.call("chat.interrupt", { sessionKey, queueOwner });
 	}
 
-	chatState(sessionKey: string): Promise<ChatSessionRuntimeState | null> {
+	chatState(sessionKey: string) {
 		return this.call("chat.state", { sessionKey });
 	}
 

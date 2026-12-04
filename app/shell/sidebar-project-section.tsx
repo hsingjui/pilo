@@ -99,7 +99,12 @@ export function ProjectSection(props: {
 		if (background) return false;
 		const open = store.openSession();
 		if (open === null) return activeProject(store.state())?.id === id();
-		if (open.projectId !== id() || open.sessionId === undefined) return false;
+		if (
+			open.projectId !== id() ||
+			open.sessionPath ||
+			open.sessionId === undefined
+		)
+			return false;
 		// Once the draft has its own sidebar row, only that row is selected.
 		const key = chatSessionKey(open.projectId, open.sessionId);
 		const { pendingDrafts, sentDrafts, sendIssues } = store.state();
@@ -552,6 +557,7 @@ function ProjectSessions(props: {
 		},
 	);
 	const sendIssues = computed(() => store.state().sendIssues);
+	const sessionBindings = computed(() => store.state().sessionBindings);
 	const listed = computed(() => {
 		index();
 		externalActivity();
@@ -561,6 +567,7 @@ function ProjectSessions(props: {
 		projectRunningSince();
 		projectReadStates();
 		sendIssues();
+		sessionBindings();
 		return sidebarSessions(
 			untracked(store.state),
 			props.projectId(),
@@ -573,7 +580,9 @@ function ProjectSessions(props: {
 		if (!open.sessionPath) return open.sessionId ?? null;
 		return (
 			listed().find((session) => session.sessionPath === open.sessionPath)
-				?.id ?? null
+				?.id ??
+			open.sessionId ??
+			null
 		);
 	});
 	const sessions = computed(

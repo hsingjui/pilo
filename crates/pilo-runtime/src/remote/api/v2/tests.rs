@@ -1458,3 +1458,136 @@ async fn queue_patches_reach_session_subscribers_and_retries_are_idempotent() {
     drop(web);
     host.cleanup().await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn first_prompt_binds_a_host_draft_once_under_its_original_key() {
+    let host = TestHost::start_with_local_projects("draft-binding").await;
+    let dir = host.root.join("project");
+    std::fs::create_dir(&dir).unwrap();
+    let pi = host.root.join("pi");
+    std::fs::write(&pi, r#"#!/usr/bin/env python3
+import json, os, sys
+if "--version" in sys.argv:
+    print("1.8.0")
+    sys.exit()
+path = None if "--no-session" in sys.argv else os.path.join(os.getcwd(), "saved.jsonl")
+count = 0
+def emit(value):
+    print(json.dumps(value), flush=True)
+for line in sys.stdin:
+    rpc = json.loads(line)
+    command = rpc["type"]
+    data = {}
+    if command == "get_state":
+        data = {"sessionFile": path, "sessionId": "pi-id", "promptCount": count}
+    if command == "prompt" and not rpc["message"].startswith("/pilo-"):
+        count += 1
+        if path:
+            with open(path, "a") as session:
+                session.write(json.dumps({"type":"session", "id":"pi-id", "cwd":os.getcwd()}) + "\n")
+        emit({"type":"agent_start"})
+        emit({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":rpc["message"]}]}})
+        data = {"disposition": "started"}
+    emit({"type":"response", "command":command, "id":rpc.get("id"), "success":True, "data":data})
+"#).unwrap();
+
+    let (token, _) = host.pair("Workspace").await;
+    let call = |method: &'static str, params: Value| {
+        let token = token.clone();
+        async move {
+            let (status, body) = http_json(
+                host.port,
+                "POST",
+                &format!("/api/v2/call/{method}"),
+                Some(&token),
+                None,
+                &params,
+            )
+            .await;
+            assert_eq!(status, 200, "{method} failed: {body}");
+            body["result"].clone()
+        }
+    };
+    let project = call(
+        "project.add",
+        json!({ "connectionId": "local", "path": dir }),
+    )
+    .await;
+    let project_id = &project["id"];
+    let mut keys = Vec::new();
+    for temporary in [false, true] {
+        let created = call(
+            "session.draft.create",
+            json!({ "projectId": project_id, "temporary": temporary }),
+        )
+        .await;
+        let key = created["sessionKey"].as_str().unwrap();
+        let [key_project, id]: [String; 2] = serde_json::from_str(key).unwrap();
+        assert_eq!(Some(key_project.as_str()), project_id.as_str());
+        let suffix = id
+            .strip_prefix(if temporary {
+                "temporary-session-"
+            } else {
+                "draft-session-"
+            })
+            .unwrap();
+        let (timestamp, sequence) = suffix.split_once('-').unwrap();
+        assert!(timestamp.parse::<u64>().is_ok() && sequence.parse::<u64>().is_ok());
+        keys.push(key.to_owned());
+        call(
+            "chat.start",
+            json!({ "projectId": project_id, "sessionKey": key, "noSession": temporary }),
+        )
+        .await;
+        let state = call("chat.state", json!({ "sessionKey": key })).await;
+        assert!(
+            state["sessionPath"].is_null(),
+            "startup must not bind: {state}"
+        );
+
+        let prompt = json!({ "sessionKey": key, "clientRequestId": "first", "command": { "type": "prompt", "message": "first message" } });
+        let (first, retry) =
+            tokio::join!(call("chat.rpc", prompt.clone()), call("chat.rpc", prompt));
+        assert_eq!(first, retry);
+        let expected = json!({ "sessionKey": key, "sessionPath": dir.join("saved.jsonl"), "piSessionId": "pi-id" });
+        let synced = call(
+            "session.sync",
+            json!({
+                "sessionKey": key, "since": 0, "waitMs": 2000,
+            }),
+        )
+        .await;
+        let binding = synced["patches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|patch| patch["kind"] == "binding")
+            .collect::<Vec<_>>();
+        let state = call("chat.state", json!({ "sessionKey": key })).await;
+        assert_eq!(state["sessionKey"], key);
+        if temporary {
+            assert!(binding.is_empty());
+            assert!(state["sessionPath"].is_null());
+        } else {
+            assert_eq!(binding.len(), 1, "{synced}");
+            assert_eq!(binding[0]["sessionKey"], key);
+            assert_eq!(binding[0]["body"], expected);
+            assert_eq!(state["sessionPath"], expected["sessionPath"]);
+        }
+        let pi_state =
+            crate::session_ops::call(&host.runtime, key, json!({"type": "get_state"}), false)
+                .await
+                .unwrap();
+        assert_eq!(pi_state["promptCount"], 1);
+    }
+    assert_ne!(keys[0], keys[1]);
+    let restarted =
+        Runtime::new(HostPaths::new(host.root.clone(), host.root.join("resources")).unwrap())
+            .unwrap();
+    let binding = crate::chat_sessions::draft::get(&restarted.events, &keys[0]).unwrap();
+    assert_eq!(binding.session_key, keys[0]);
+    assert_eq!(binding.pi_session_id, "pi-id");
+    assert!(crate::chat_sessions::draft::get(&restarted.events, &keys[1]).is_none());
+    host.cleanup().await;
+}

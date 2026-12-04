@@ -17,6 +17,7 @@ import type {
 	PromptEnhancementSettings,
 } from "@shared/prompt-enhancement-types";
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
+import type { SessionPatch } from "@shared/api/host-methods";
 import type {
 	PiModel,
 	PiSessionSnapshot,
@@ -67,7 +68,12 @@ export type PiloQueueUpdate = Extract<
 
 export type PiloClientEventMessage =
 	| { type: "hello"; latestSequence: number; deviceId?: string }
-	| { type: "events"; events: PiloClientEvent[] }
+	| {
+			type: "events";
+			events: PiloClientEvent[];
+			sessionPatches?: SessionPatch[];
+			sessionResync?: boolean;
+	  }
 	| {
 			type: "resyncRequired";
 			latestSequence: number;

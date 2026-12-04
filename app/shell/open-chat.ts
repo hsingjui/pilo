@@ -9,6 +9,7 @@ import {
 } from "@shared/pi-model-selection";
 import {
 	type AppState,
+	draftBindingForPath,
 	isExternalTurnOpen,
 	isTemporarySessionId,
 } from "../state/app-state";
@@ -52,12 +53,20 @@ export function openChatTarget(state: AppState): ChatTranscriptTarget | null {
 	const open = state.navigation.session;
 	if (!open) return null;
 	const { projectId, sessionPath } = open;
-	if (!sessionPath) {
-		// A path returned during Pi startup is not yet a saved session.
-		return open.sessionId
-			? { sessionKey: chatSessionKey(projectId, open.sessionId), projectId }
-			: null;
-	}
+	if (open.sessionId)
+		return {
+			sessionKey: chatSessionKey(projectId, open.sessionId),
+			projectId,
+			...(sessionPath ? { sessionPath } : {}),
+		};
+	if (!sessionPath) return null;
+	const binding = draftBindingForPath(state, projectId, sessionPath);
+	if (binding)
+		return {
+			sessionKey: binding.sessionKey,
+			projectId,
+			sessionPath: binding.sessionPath,
+		};
 	const pathKey = runtimeSessionPathKey(sessionPath);
 	const held = state.chatSessions.find(
 		(chat) =>

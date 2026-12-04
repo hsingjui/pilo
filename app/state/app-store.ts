@@ -1,6 +1,9 @@
 import { type Accessor, computed, lifecycle, signal } from "@pilo-reactive";
 
-import { chatSessionKey } from "@shared/api/chat-session-key";
+import {
+	chatSessionKey,
+	parseChatSessionKey,
+} from "@shared/api/chat-session-key";
 import {
 	runtimeSessionIdFromKey,
 	runtimeSessionPathKey,
@@ -22,8 +25,7 @@ import {
 	changesSessionIndex,
 	chatSendIssueKey,
 	createAppState,
-	createDraftSessionId,
-	createTemporarySessionId,
+	draftBindingForPath,
 	isDraftSessionId,
 	isSessionUnread,
 	isStaleEvent,
@@ -45,6 +47,7 @@ export type AppStoreClient = Partial<
 	Pick<
 		HostClient,
 		| "chatState"
+		| "createDraft"
 		| "listProjects"
 		| "addProject"
 		| "listSessions"
@@ -71,6 +74,8 @@ export type AppStoreClient = Partial<
  * flight wait for it, so they are applied to the snapshot they follow.
  */
 export class AppStore {
+	private selectionRequest = 0;
+	private allocatingDraft: number | undefined;
 	private readonly current = signal(createAppState());
 	readonly state: Accessor<AppState> = this.current;
 	/** The active navigation session slice, isolated from unrelated AppState changes. */
@@ -301,7 +306,8 @@ export class AppStore {
 		}
 		if (!known()) throw new Error(`project ${projectId} is not in this window`);
 		if (sessionPath === undefined) {
-			this.selectProject(projectId);
+			await this.selectProject(projectId);
+			await stillWanted();
 			if (this.current().navigation.projectId !== projectId)
 				throw new Error(`the window did not open project ${projectId}`);
 			return;
@@ -321,7 +327,7 @@ export class AppStore {
 
 	/** Opens a new chat in the project, or keeps its already open draft. */
 	selectProject(projectId: string, { focusComposer = true } = {}) {
-		this.selectNewChat(projectId, { temporary: false, focusComposer });
+		return this.selectNewChat(projectId, { temporary: false, focusComposer });
 	}
 
 	/**
@@ -329,20 +335,26 @@ export class AppStore {
 	 * the empty one already open there.
 	 */
 	selectTemporary(projectId: string) {
-		this.selectNewChat(projectId, { temporary: true, focusComposer: true });
+		return this.selectNewChat(projectId, {
+			temporary: true,
+			focusComposer: true,
+		});
 	}
 
 	clearNewChatFocus() {
 		this.pendingNewChatFocus.set(null);
 	}
 
-	private selectNewChat(
+	private async selectNewChat(
 		projectId: string,
 		{
 			temporary,
 			focusComposer,
 		}: { temporary: boolean; focusComposer: boolean },
 	) {
+		if (!focusComposer && this.allocatingDraft === this.selectionRequest)
+			return;
+		const request = ++this.selectionRequest;
 		const state = this.current();
 		const openId = this.keepsOpenDraft(projectId, temporary)
 			? state.navigation.session?.sessionId
@@ -361,13 +373,28 @@ export class AppStore {
 		const restoredId =
 			recover && runtimeSessionIdFromKey(recover[0], projectId);
 		if (!openId || restoredId) {
-			this.apply({
-				type: "project_selected",
-				projectId,
-				sessionId:
-					restoredId ||
-					(temporary ? createTemporarySessionId() : createDraftSessionId()),
-			});
+			let sessionId = restoredId || undefined;
+			if (!sessionId) {
+				this.allocatingDraft = request;
+				try {
+					const { sessionKey } = await this.client.createDraft(
+						projectId,
+						temporary,
+					);
+					if (request !== this.selectionRequest) return;
+					const parsed = parseChatSessionKey(sessionKey);
+					if (parsed?.[0] !== projectId)
+						throw new Error("invalid draft session key");
+					sessionId = parsed[1];
+				} catch (error) {
+					console.error("Creating a draft session failed", error);
+					return;
+				} finally {
+					if (this.allocatingDraft === request)
+						this.allocatingDraft = undefined;
+				}
+			}
+			this.apply({ type: "project_selected", projectId, sessionId });
 		}
 		const open = this.current().navigation.session;
 		if (focusComposer && open?.projectId === projectId) {
@@ -381,6 +408,7 @@ export class AppStore {
 		const open = state.navigation.session;
 		if (
 			open?.projectId !== projectId ||
+			open.sessionPath !== undefined ||
 			open.sessionId === undefined ||
 			isTemporarySessionId(open.sessionId) !== temporary
 		)
@@ -463,10 +491,11 @@ export class AppStore {
 	) {
 		const sessionId = runtimeSessionIdFromKey(sessionKey, projectId);
 		if (!sessionId || !isDraftSessionId(sessionId)) return;
-		const title = sessionPath
-			? null
-			: (text?.replace(/\s+/g, " ").trim() ?? null);
 		this.current.update((state) => {
+			const title =
+				sessionPath || state.sessionBindings?.has(sessionKey)
+					? null
+					: (text?.replace(/\s+/g, " ").trim() ?? null);
 			const previous = state.unsentDrafts?.get(sessionKey);
 			if ((previous?.title ?? null) === title) return state;
 			const unsentDrafts = new Map(state.unsentDrafts);
@@ -484,6 +513,7 @@ export class AppStore {
 
 	/** Opens again a new chat Pi has not saved yet, by its draft session id. */
 	selectDraft(projectId: string, sessionId: string) {
+		this.selectionRequest++;
 		this.apply({ type: "project_selected", projectId, sessionId });
 	}
 
@@ -492,6 +522,7 @@ export class AppStore {
 	 * completed turns.
 	 */
 	selectSession(projectId: string, sessionPath: string) {
+		this.selectionRequest++;
 		const sessions = this.current().sessionIndexes[projectId]?.sessions;
 		const pathKey = runtimeSessionPathKey(sessionPath);
 		// Pi can report a different Windows spelling than the session index.
@@ -548,14 +579,20 @@ export class AppStore {
 		sessionPath: string,
 	): Promise<SessionDeleteResult> {
 		const pathKey = runtimeSessionPathKey(sessionPath);
-		const chat = this.current().chatSessions.find(
+		const state = this.current();
+		const chat = state.chatSessions.find(
 			(entry) =>
 				entry.projectId === projectId &&
 				entry.sessionPath &&
 				runtimeSessionPathKey(entry.sessionPath) === pathKey,
 		);
 		const result = await this.client.deleteSession(projectId, sessionPath);
-		this.chat?.forgetSavedLocal(projectId, sessionPath, chat?.sessionKey);
+		this.chat?.forgetSavedLocal(
+			projectId,
+			sessionPath,
+			draftBindingForPath(state, projectId, sessionPath)?.sessionKey ??
+				chat?.sessionKey,
+		);
 		this.apply({ type: "session_deleted", projectId, sessionPath });
 		return result;
 	}
@@ -679,6 +716,30 @@ export class AppStore {
 			if (!message.replayPending) this.temporaryGap = {};
 			void this.sync();
 		} else if (message.type === "events") {
+			for (const patch of message.sessionPatches ?? []) {
+				if (patch.kind !== "binding" || patch.truncated) continue;
+				const body = patch.body;
+				if (
+					body &&
+					typeof body === "object" &&
+					"sessionKey" in body &&
+					body.sessionKey === patch.sessionKey &&
+					"sessionPath" in body &&
+					typeof body.sessionPath === "string" &&
+					"piSessionId" in body &&
+					typeof body.piSessionId === "string"
+				) {
+					this.apply({
+						type: "session_bound",
+						binding: {
+							sessionKey: patch.sessionKey,
+							sessionPath: body.sessionPath,
+							piSessionId: body.piSessionId,
+						},
+					});
+				}
+			}
+			if (message.sessionResync) void this.sync();
 			this.resumed = false;
 			// A chat's events are ordered by its own transcript snapshot, not
 			// by the bootstrap, so they do not wait for a sync in flight.
@@ -796,6 +857,8 @@ export class AppStore {
 				// Do not overwrite a newer bootstrap or chat event with this read.
 				if (this.bootstraps === bootstraps && !read.again) {
 					this.apply({ type: "chat_session_loaded", sessionKey, chat });
+					if (chat?.binding)
+						this.apply({ type: "session_bound", binding: chat.binding });
 				}
 			} catch {
 				// The state shown stays until the chat's next event or the next
@@ -899,7 +962,7 @@ export class AppStore {
 				if (temporaryGap && temporaryGap === this.temporaryGap) {
 					this.temporaryGap = undefined;
 					this.chat?.reconcileTemporaryTurns(snapshot);
-					this.chat?.reconcileParkedLocalTurns(
+					this.chat?.reconcileBackgroundLocalTurns(
 						snapshot.chatSessions,
 						requestedAt,
 					);
