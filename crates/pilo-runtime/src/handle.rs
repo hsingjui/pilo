@@ -81,6 +81,13 @@ impl Drop for RuntimeState {
 }
 
 impl Runtime {
+    /// Every session's patches, delivered beside the event stream without its sequence numbers.
+    pub fn subscribe_session_patches(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<std::sync::Arc<super::events::SessionPatch>> {
+        self.events.sessions().subscribe_all()
+    }
+
     pub fn subscribe_events(
         &self,
         limits: super::events::EventQueueLimits,
@@ -117,6 +124,10 @@ impl Runtime {
     fn from_database(paths: HostPaths, db: super::storage::Database) -> Self {
         let events = RuntimeEventBus::for_host();
         events.initialize_session_reads(db.clone());
+        let core = super::PiloRuntime::default();
+        core.chat_sessions
+            .queues()
+            .initialize(db.clone(), events.clone());
         let runtime = Self(Arc::new(RuntimeState {
             lifetime: tokio::sync::watch::channel(()).0,
             db,
@@ -125,7 +136,7 @@ impl Runtime {
             terminal_events: super::terminal::TerminalEventBus::default(),
             shell: OnceLock::new(),
             web_assets: OnceLock::new(),
-            core: super::PiloRuntime::default(),
+            core,
             remote: super::RemoteServerManager::default(),
             local_ipc: tokio::sync::Mutex::default(),
             navigator: Arc::default(),
@@ -168,6 +179,8 @@ impl Runtime {
     }
 
     pub async fn shutdown(&self) {
+        // Queue work still running must not change queues once the Host stops.
+        self.chat_sessions.queues().shutdown();
         if let Some(server) = self.local_ipc.lock().await.take() {
             server.stop().await;
         }

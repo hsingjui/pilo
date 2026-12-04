@@ -1,4 +1,7 @@
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use axum::{
     extract::{
@@ -9,11 +12,14 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::{
+    sync::{broadcast, mpsc},
+    task::AbortHandle,
+};
 
 use crate::{
     TERMINAL_QUEUE_MAX_BYTES, TerminalEvent,
-    events::RuntimeEventBus,
+    events::{ChannelLease, RuntimeEventBus, SessionChannels, SessionPatch, SyncResult},
     host_api::{ErrorCode, HostApiError},
     storage,
     terminal::{TerminalAccessError, TerminalManager, TerminalOwner},
@@ -95,6 +101,124 @@ pub(in crate::remote::api) async fn events(
         .on_upgrade(move |socket| event_socket_v2(socket, state, auth_session, query.after))
 }
 
+const SESSION_MESSAGE_CAPACITY: usize = 64;
+
+/// Sessions one event socket may follow at once.
+const MAX_SESSION_SUBSCRIPTIONS: usize = 64;
+
+/// One forwarding task per subscribed session; dropping the set stops them.
+#[derive(Default)]
+struct SessionSubscriptions(HashMap<String, AbortHandle>);
+
+impl SessionSubscriptions {
+    /// Follows `session_key`; refuses keys that are not chat session keys and
+    /// subscriptions past the per-socket limit.
+    fn subscribe(
+        &mut self,
+        channels: &SessionChannels,
+        session_key: &str,
+        since: u64,
+        sender: mpsc::Sender<Value>,
+    ) -> Result<(), &'static str> {
+        if serde_json::from_str::<[String; 2]>(session_key).is_err() {
+            return Err("sessionKey is not a chat session key");
+        }
+        // A deleted session's forwarder ends on its own; it no longer holds a slot.
+        self.0.retain(|_, task| !task.is_finished());
+        if !self.0.contains_key(session_key) && self.0.len() >= MAX_SESSION_SUBSCRIPTIONS {
+            return Err("too many session subscriptions on this connection");
+        }
+        let task = tokio::spawn(forward_session(channels.lease(session_key), since, sender));
+        if let Some(previous) = self.0.insert(session_key.to_owned(), task.abort_handle()) {
+            previous.abort();
+        }
+        Ok(())
+    }
+
+    fn unsubscribe(&mut self, session_key: &str) {
+        if let Some(task) = self.0.remove(session_key) {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for SessionSubscriptions {
+    fn drop(&mut self) {
+        for task in self.0.values() {
+            task.abort();
+        }
+    }
+}
+
+fn patch_message(patch: &SessionPatch) -> Value {
+    let mut message = json!(patch);
+    message["type"] = json!("session.patch");
+    message
+}
+
+/// Sends the session's catch-up result, then its live patches in version
+/// order; a reader that falls behind the live channel resyncs from the ring.
+async fn forward_session(channel: ChannelLease, since: u64, sender: mpsc::Sender<Value>) {
+    let (initial, mut live) = channel.subscribe(since);
+    let mut applied = since;
+    let mut pending = Some(initial);
+    loop {
+        if let Some(result) = pending.take() {
+            let messages = match result {
+                SyncResult::Patches(patches) => {
+                    let fresh: Vec<_> = patches
+                        .iter()
+                        .filter(|patch| patch.version > applied)
+                        .map(|patch| patch_message(patch))
+                        .collect();
+                    applied = patches
+                        .last()
+                        .map_or(applied, |patch| patch.version.max(applied));
+                    fresh
+                }
+                SyncResult::Snapshot(snapshot) => {
+                    applied = snapshot.version;
+                    let mut message = json!(snapshot);
+                    message["type"] = json!("session.snapshot");
+                    vec![message]
+                }
+            };
+            for message in messages {
+                if sender.send(message).await.is_err() {
+                    return;
+                }
+            }
+        }
+        let received = tokio::select! {
+            received = live.recv() => received,
+            () = channel.closed() => {
+                // The session was deleted; its reader starts over from an empty state.
+                let reset = json!({
+                    "type": "session.snapshot",
+                    "sessionKey": channel.snapshot().session_key,
+                    "version": 0,
+                    "state": {},
+                });
+                let _ = sender.send(reset).await;
+                return;
+            }
+        };
+        match received {
+            Ok(patch) if patch.version <= applied => {}
+            Ok(patch) if patch.version == applied + 1 => {
+                applied = patch.version;
+                if sender.send(patch_message(&patch)).await.is_err() {
+                    return;
+                }
+            }
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                pending = Some(channel.sync(applied));
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
 async fn event_socket_v2(
     mut socket: WebSocket,
     state: RemoteHttpState,
@@ -113,6 +237,8 @@ async fn event_socket_v2(
     drop(state);
 
     let mut ws_guard = DeviceWsGuard::new(terminals.clone(), auth_session.device.id.clone());
+    let (session_sender, mut session_messages) = mpsc::channel(SESSION_MESSAGE_CAPACITY);
+    let mut session_subscriptions = SessionSubscriptions::default();
     let host_id = {
         match database
             .write(|db| storage::get_or_create_host_id(db))
@@ -262,6 +388,32 @@ async fn event_socket_v2(
                                     }
                                 }
                             }
+                            Some("session.subscribe") => {
+                                if let Some(session_key) = message.get("sessionKey").and_then(Value::as_str) {
+                                    let since = message.get("since").and_then(Value::as_u64).unwrap_or(0);
+                                    let subscribed = session_subscriptions.subscribe(
+                                        events.sessions(),
+                                        session_key,
+                                        since,
+                                        session_sender.clone(),
+                                    );
+                                    if let Err(error) = subscribed {
+                                        let refused = json!({
+                                            "type": "session.error",
+                                            "sessionKey": session_key,
+                                            "error": HostApiError::invalid(error),
+                                        });
+                                        if send_ws_json(&mut socket, &refused).await.is_err() {
+                                            break "session subscription refusal failed";
+                                        }
+                                    }
+                                }
+                            }
+                            Some("session.unsubscribe") => {
+                                if let Some(session_key) = message.get("sessionKey").and_then(Value::as_str) {
+                                    session_subscriptions.unsubscribe(session_key);
+                                }
+                            }
                             Some("terminal.unsubscribe") => {
                                 if let Some(terminal_id) = message.get("terminalId").and_then(Value::as_str) {
                                     ws_guard.unsubscribe(terminal_id);
@@ -271,6 +423,11 @@ async fn event_socket_v2(
                         }
                     }
                     _ => {}
+                }
+            }
+            Some(message) = session_messages.recv() => {
+                if send_ws_json(&mut socket, &message).await.is_err() {
+                    break "session patch send failed";
                 }
             }
             term_batch = terminal_events.next_batch(WS_TERMINAL_BATCH_MAX_EVENTS) => {
@@ -382,4 +539,175 @@ async fn send_resync_with_queues(
         &json!({ "type": "resyncRequired", "latestSequence": sequence, "queueSnapshot": queues }),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::PatchKind;
+
+    async fn next(messages: &mut mpsc::Receiver<Value>) -> Value {
+        tokio::time::timeout(Duration::from_secs(1), messages.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn subscriber_gets_missed_then_live_patches_in_order() {
+        let channels = SessionChannels::default();
+        let channel = channels.channel(r#"["p","s"]"#);
+        channel.publish(PatchKind::Queue, json!({"entries": [1]}));
+        channel.publish(PatchKind::Queue, json!({"entries": [1, 2]}));
+        let (sender, mut messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        subscriptions
+            .subscribe(&channels, r#"["p","s"]"#, 1, sender)
+            .unwrap();
+
+        let missed = next(&mut messages).await;
+        assert_eq!(missed["type"], "session.patch");
+        assert_eq!(missed["version"], 2);
+        tokio::task::yield_now().await;
+        channel.publish(PatchKind::Queue, json!({"entries": []}));
+        let live = next(&mut messages).await;
+        assert_eq!(
+            (live["version"].clone(), live["body"].clone()),
+            (json!(3), json!({"entries": []}))
+        );
+
+        subscriptions.unsubscribe(r#"["p","s"]"#);
+        channel.publish(PatchKind::Queue, json!({"entries": [4]}));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), messages.recv())
+                .await
+                .map_or(true, |message| message.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lagging_subscriber_resyncs_from_a_snapshot() {
+        let channels = SessionChannels::default();
+        let channel = channels.channel(r#"["p","s"]"#);
+        let (sender, mut messages) = mpsc::channel(1);
+        let _subscriptions = {
+            let mut subscriptions = SessionSubscriptions::default();
+            subscriptions
+                .subscribe(&channels, r#"["p","s"]"#, 0, sender)
+                .unwrap();
+            subscriptions
+        };
+        tokio::task::yield_now().await;
+        // Far more patches than the live channel and replay ring hold.
+        let total = 10_000_u64;
+        for value in 1..=total {
+            channel.publish(PatchKind::Queue, json!({"entries": [value]}));
+        }
+        let mut last = json!(null);
+        while last["version"] != json!(total) {
+            last = next(&mut messages).await;
+        }
+        let latest = if last["type"] == "session.snapshot" {
+            &last["state"]["queue"]
+        } else {
+            &last["body"]
+        };
+        assert_eq!(latest, &json!({"entries": [total]}));
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    use crate::events::PatchKind;
+
+    const KEY: &str = r#"["p","/s.jsonl"]"#;
+
+    async fn settle() {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn unsubscribing_drops_a_channel_nothing_was_published_on() {
+        let channels = SessionChannels::default();
+        let (sender, _messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        subscriptions.subscribe(&channels, KEY, 0, sender).unwrap();
+        settle().await;
+        assert!(channels.get(KEY).is_some());
+        subscriptions.unsubscribe(KEY);
+        settle().await;
+        assert!(channels.get(KEY).is_none());
+    }
+
+    #[tokio::test]
+    async fn subscriptions_need_session_keys_and_stay_under_the_limit() {
+        let channels = SessionChannels::default();
+        let (sender, _messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        assert!(
+            subscriptions
+                .subscribe(&channels, "anything", 0, sender.clone())
+                .is_err()
+        );
+        for index in 0..MAX_SESSION_SUBSCRIPTIONS {
+            let key = json!(["p", index.to_string()]).to_string();
+            subscriptions
+                .subscribe(&channels, &key, 0, sender.clone())
+                .unwrap();
+        }
+        let over = json!(["p", "one-more"]).to_string();
+        assert!(
+            subscriptions
+                .subscribe(&channels, &over, 0, sender)
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_session_resets_its_subscribers() {
+        let channels = SessionChannels::default();
+        channels
+            .channel(KEY)
+            .publish(PatchKind::Queue, json!({"entries": [1]}));
+        let (sender, mut messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        subscriptions.subscribe(&channels, KEY, 1, sender).unwrap();
+        settle().await;
+        channels.remove_matching(|key| key == KEY);
+        let reset = tokio::time::timeout(Duration::from_secs(1), messages.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (reset["type"].clone(), reset["version"].clone()),
+            (json!("session.snapshot"), json!(0))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_subscription_frees_its_slot() {
+        let channels = SessionChannels::default();
+        let (sender, mut messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        for index in 0..MAX_SESSION_SUBSCRIPTIONS {
+            let key = json!(["p", index.to_string()]).to_string();
+            subscriptions
+                .subscribe(&channels, &key, 0, sender.clone())
+                .unwrap();
+        }
+        channels.remove_matching(|key| key == r#"["p","0"]"#);
+        let reset = tokio::time::timeout(Duration::from_secs(1), messages.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reset["version"], 0);
+        settle().await;
+        assert!(
+            subscriptions.subscribe(&channels, KEY, 0, sender).is_ok(),
+            "a finished subscription still counts against the connection limit"
+        );
+    }
 }

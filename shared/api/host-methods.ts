@@ -1,7 +1,61 @@
 export type ChatInterruptResult = {
 	queues: Pick<PiloQueueUpdate, "steering" | "followUp">[];
 	error?: string | null;
+	/** Host-queued submissions Stop took back, when no `queueOwner` was given. */
+	restored?: ChatQueueSubmission[];
 };
+
+export type ChatQueueKind = "steer" | "follow_up";
+
+export type ChatQueueSubmission = {
+	text: string;
+	images?: unknown[];
+	message?: string;
+};
+
+export type ChatQueueEntryState =
+	| { type: "pending" }
+	| { type: "sent_to_pi" }
+	| { type: "unconfirmed" }
+	| { type: "observed_by_pi" }
+	| { type: "failed"; error: string };
+
+export type ChatQueueEntry = {
+	id: string;
+	kind: ChatQueueKind;
+	submission: ChatQueueSubmission;
+	owner: string;
+	state: ChatQueueEntryState;
+	createdAtMs: number;
+};
+
+export type ChatQueueReceipt = { entryId?: string; version: number };
+
+export type SessionPatchKind =
+	| "queue"
+	| "binding"
+	| "run_config"
+	| "transcript";
+
+export type SessionPatch = {
+	sessionKey: string;
+	version: number;
+	kind: SessionPatchKind;
+	body: unknown;
+	/** A notice without its body: fetch the session's state with `session.sync`. */
+	truncated?: boolean;
+};
+
+export type SessionSyncResult =
+	| { type: "session.patch"; patches: SessionPatch[] }
+	| {
+			type: "session.snapshot";
+			snapshot: {
+				sessionKey: string;
+				version: number;
+				state: Partial<Record<SessionPatchKind, unknown>>;
+			};
+	  };
 
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type {
@@ -493,7 +547,13 @@ export type HostApiMethods = {
 		result: unknown;
 	};
 	"session.send": {
-		params: { projectId: string; sessionId: string; message: string };
+		params: {
+			projectId: string;
+			sessionId: string;
+			message: string;
+			/** Retries with the same id get the first reply instead of a second prompt. */
+			clientRequestId?: string;
+		};
 		result: unknown;
 	};
 	"session.abort": {
@@ -564,8 +624,50 @@ export type HostApiMethods = {
 		result: ChatTranscriptSnapshot;
 	};
 	"chat.rpc": {
-		params: { sessionKey: string; command: Record<string, unknown> };
-		result: void;
+		params: {
+			sessionKey: string;
+			command: Record<string, unknown>;
+			/** On a `prompt`, waits for Pi's reply; retries with the same id are not resent. */
+			clientRequestId?: string;
+		};
+		result: { response: unknown } | null;
+	};
+	"chat.queue.enqueue": {
+		params: {
+			sessionKey: string;
+			kind: ChatQueueKind;
+			submission: ChatQueueSubmission;
+			clientRequestId: string;
+		};
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.update": {
+		params: {
+			sessionKey: string;
+			entryId: string;
+			submission: ChatQueueSubmission;
+		};
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.remove": {
+		params: { sessionKey: string; entryId: string };
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.clear": {
+		params: { sessionKey: string };
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.resend": {
+		params: { sessionKey: string; entryId: string };
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.get": {
+		params: { sessionKey: string };
+		result: { entries: ChatQueueEntry[]; version: number };
+	};
+	"session.sync": {
+		params: { sessionKey: string; since: number; waitMs?: number };
+		result: SessionSyncResult;
 	};
 	"files.search": {
 		params: { projectId: string; query: string };
@@ -691,6 +793,13 @@ export const HOST_API_METHOD_META: Record<
 	"chat.state": { scope: "chat", kind: "json" },
 	"chat.transcript": { scope: "chat", kind: "json" },
 	"chat.rpc": { scope: "chat", kind: "json" },
+	"chat.queue.enqueue": { scope: "chat", kind: "json" },
+	"chat.queue.update": { scope: "chat", kind: "json" },
+	"chat.queue.remove": { scope: "chat", kind: "json" },
+	"chat.queue.clear": { scope: "chat", kind: "json" },
+	"chat.queue.resend": { scope: "chat", kind: "json" },
+	"chat.queue.get": { scope: "chat", kind: "json" },
+	"session.sync": { scope: "chat", kind: "json" },
 	"files.search": { scope: "chat", kind: "json" },
 	"files.image": { scope: "chat", kind: "binary_out" },
 	"chat.files.upload": { scope: "chat", kind: "binary_in" },

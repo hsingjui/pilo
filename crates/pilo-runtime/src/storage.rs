@@ -15,6 +15,8 @@ pub(crate) use next_prompt::*;
 pub(crate) use prompt_enhancement::*;
 mod remote;
 mod schema;
+mod session_queue;
+pub(crate) use session_queue::*;
 mod session_reads;
 mod sessions;
 

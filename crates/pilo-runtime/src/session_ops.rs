@@ -452,6 +452,7 @@ pub(crate) async fn send(
     project: &str,
     id: &str,
     message: String,
+    client_request_id: Option<String>,
 ) -> Result<Value, HostApiError> {
     validate_message(&message)?;
     let target = resolve(runtime, project, id).await?;
@@ -477,9 +478,24 @@ pub(crate) async fn send(
         .await
         .map_err(HostApiError::invalid)?;
     }
-    let disposition = send_prompt(runtime, &target.key, message, target.temporary)
-        .await
-        .map_err(command_error)?;
+    let disposition = match client_request_id {
+        // A retry with the same request id gets the first reply; Pi sees the prompt once.
+        Some(client_request_id) => {
+            let request = crate::chat_queue::request_key(&target.key, &client_request_id)
+                .map_err(HostApiError::invalid)?;
+            let (runtime_task, key, temporary) =
+                (runtime.clone(), target.key.clone(), target.temporary);
+            runtime
+                .chat_sessions
+                .queues()
+                .confirmed(&request, async move {
+                    send_prompt(&runtime_task, &key, message, temporary).await
+                })
+                .await
+        }
+        None => send_prompt(runtime, &target.key, message, target.temporary).await,
+    }
+    .map_err(command_error)?;
     Ok(json!({"sessionKey": target.key, "accepted": true, "disposition": disposition}))
 }
 
@@ -866,11 +882,31 @@ async fn send_prompt(
 }
 
 /// Sends one Pi RPC command and waits for its correlated response.
-async fn call(
+pub(crate) async fn call(
+    runtime: &Runtime,
+    key: &str,
+    command: Value,
+    require_idle: bool,
+) -> Result<Value, PiCommandError> {
+    call_inner(runtime, key, command, require_idle, None).await
+}
+
+/// Like `call`, but the command reaches Pi only while `alive` holds.
+pub(crate) async fn call_while(
+    runtime: &Runtime,
+    key: &str,
+    command: Value,
+    alive: &(dyn Fn() -> bool + Sync),
+) -> Result<Value, PiCommandError> {
+    call_inner(runtime, key, command, false, Some(alive)).await
+}
+
+async fn call_inner(
     runtime: &Runtime,
     key: &str,
     mut command: Value,
     require_idle: bool,
+    alive: crate::chat_sessions::Alive<'_>,
 ) -> Result<Value, PiCommandError> {
     let id = format!("pilo-cli-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed));
     command["id"] = json!(id);
@@ -883,12 +919,16 @@ async fn call(
             .chat_sessions
             .send_when_idle(&runtime.db, key, command)
             .await
+    } else if let Some(alive) = alive {
+        runtime
+            .chat_sessions
+            .send_command_while(&runtime.db, key, command, alive)
+            .await
     } else {
         runtime
             .chat_sessions
-            .send(&runtime.db, key, command)
+            .send_command(&runtime.db, key, command)
             .await
-            .map_err(PiCommandError::OutcomeUnknown)
     };
     write.map_err(|error| match error {
         PiCommandError::OutcomeUnknown(message) => unknown_outcome(&message),

@@ -23,6 +23,7 @@ use super::{
 
 impl ChatSessions {
     async fn spawn_if_needed(
+        &self,
         process: &Arc<ChatProcess>,
         session: &mut ServerPiSession,
         servers: Arc<ServerManager>,
@@ -113,6 +114,7 @@ impl ChatSessions {
                 compacting: Arc::clone(&process.compacting),
                 pending_prompt_id: Arc::clone(&process.pending_prompt_id),
                 closed: Arc::clone(&process.closed),
+                queues: Arc::clone(&self.queues),
             },
         };
         let options = PiLaunchOptions {
@@ -125,6 +127,12 @@ impl ChatSessions {
             disable_context_files: process.disable_context_files,
             ..PiLaunchOptions::default()
         };
+        // Read before the start, so a deletion during it keeps the key sealed.
+        let (queues, key) = (Arc::clone(&self.queues), session_key.to_owned());
+        let seal = tokio::task::spawn_blocking(move || queues.seal(&key))
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|seal| seal);
         let reader = session.snapshot_reader();
         let result = tokio::select! {
             biased;
@@ -132,16 +140,31 @@ impl ChatSessions {
             result = session.spawn(servers, sink, project, options) => result,
         };
         match &result {
-            Ok(snapshot) => runtime_trace(
-                "chat.spawn.end",
-                Some(session_key),
-                session.stream_id(),
-                json!({
-                    "ok": true,
-                    "generation": snapshot.generation,
-                    "state": snapshot.state,
-                }),
-            ),
+            Ok(snapshot) => {
+                // A session that started under this key may queue again, even if an
+                // earlier one was deleted; a failed start leaves the key sealed.
+                let (queues, key) = (Arc::clone(&self.queues), session_key.to_owned());
+                let revived = match seal {
+                    Ok(before) => tokio::task::spawn_blocking(move || queues.revive(&key, before))
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|revived| revived),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = revived {
+                    log::warn!(target: "chat-queue", "kept {session_key} sealed: {error}");
+                }
+                runtime_trace(
+                    "chat.spawn.end",
+                    Some(session_key),
+                    session.stream_id(),
+                    json!({
+                        "ok": true,
+                        "generation": snapshot.generation,
+                        "state": snapshot.state,
+                    }),
+                );
+            }
             Err(error) => runtime_trace(
                 "chat.spawn.end",
                 Some(session_key),
@@ -267,15 +290,16 @@ impl ChatSessions {
         if process.closed.load(Ordering::Acquire) {
             return Err("project is closing".to_owned());
         }
-        let snapshot = Self::spawn_if_needed(
-            &process,
-            &mut session,
-            servers,
-            events,
-            &project,
-            &session_key,
-        )
-        .await?;
+        let snapshot = self
+            .spawn_if_needed(
+                &process,
+                &mut session,
+                servers,
+                events,
+                &project,
+                &session_key,
+            )
+            .await?;
         if process.prepared.load(Ordering::Acquire) {
             runtime_trace(
                 "chat.prepare.end",
@@ -372,15 +396,16 @@ impl ChatSessions {
         if process.closed.load(Ordering::Acquire) {
             return Err("project is closing".to_owned());
         }
-        let snapshot = Self::spawn_if_needed(
-            &process,
-            &mut session,
-            servers,
-            events,
-            &project,
-            &session_key,
-        )
-        .await?;
+        let snapshot = self
+            .spawn_if_needed(
+                &process,
+                &mut session,
+                servers,
+                events,
+                &project,
+                &session_key,
+            )
+            .await?;
         if process.initialized.load(Ordering::Acquire) {
             runtime_trace(
                 "chat.ensure.end",

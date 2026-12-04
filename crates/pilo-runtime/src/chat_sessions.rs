@@ -2,12 +2,13 @@ mod auto_title;
 mod event_sink;
 mod idle_cache;
 mod project_lifecycle;
+pub(crate) mod queue;
 mod session_control;
 mod session_start;
 mod transcript;
 mod turn_projection;
 
-pub(crate) use session_control::{PiCommandError, same_session_file};
+pub(crate) use session_control::{Alive, PiCommandError, same_session_file};
 pub(crate) use turn_projection::StartedDraft;
 
 use std::{
@@ -119,11 +120,16 @@ enum ProjectAvailability {
 #[derive(Clone, Default)]
 pub struct ChatSessions {
     registry: Arc<Mutex<ChatRegistry>>,
+    queues: Arc<queue::ChatQueues>,
 }
 
 type InitializationReply = oneshot::Sender<Result<(), String>>;
 
 impl ChatSessions {
+    pub(crate) fn queues(&self) -> &queue::ChatQueues {
+        &self.queues
+    }
+
     pub async fn state(&self, session_key: &str) -> Option<ChatSessionState> {
         self.state_inner(session_key, false).await
     }
@@ -306,6 +312,15 @@ impl ChatSessions {
             *entry = Arc::downgrade(&start);
             start
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn with_pending_starts(
+        &self,
+        run: impl AsyncFnOnce(&mut HashMap<String, Weak<watch::Sender<bool>>>),
+    ) {
+        let mut registry = self.registry.lock().await;
+        run(&mut registry.pending_starts).await;
     }
 
     async fn process(

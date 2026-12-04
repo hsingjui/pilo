@@ -647,11 +647,11 @@ export class HostClient implements PiloClient {
 		return this.call("chat.transcript", { sessionKey, window });
 	}
 
-	sendChatCommand(
+	async sendChatCommand(
 		sessionKey: string,
 		command: Record<string, unknown>,
 	): Promise<void> {
-		return this.call("chat.rpc", { sessionKey, command });
+		await this.call("chat.rpc", { sessionKey, command });
 	}
 
 	remoteHostState(): Promise<RemoteHostState> {
