@@ -190,6 +190,14 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
     )
     .map_err(|error| format!("failed to initialize Pilo SQLite schema: {error}"))?;
     ensure_session_project_keys(db)?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_queue_tombstones (
+           project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+           session_key TEXT NOT NULL,
+           PRIMARY KEY(project_id, session_key)
+         );",
+    )
+    .map_err(|error| error.to_string())?;
     if !column_exists(db, "session_queue", "instance_id")? {
         db.execute_batch(
             "ALTER TABLE session_queue ADD COLUMN instance_id INTEGER NOT NULL DEFAULT 0;",

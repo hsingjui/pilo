@@ -1,4 +1,4 @@
-use rusqlite::{Connection as SqliteConnection, Transaction, params};
+use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
 
 /// One persisted queue entry; `submission_json` is the composer submission.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,7 +19,12 @@ pub(crate) fn list_session_queues(
     let mut statement = db
         .prepare(
             "SELECT project_id,session_key,entry_id,kind,submission_json,owner,state,created_at_ms,instance_id
-             FROM session_queue ORDER BY project_id,session_key,instance_id,position",
+             FROM session_queue q
+             WHERE NOT EXISTS (
+               SELECT 1 FROM session_queue_tombstones t
+               WHERE t.project_id=q.project_id AND t.session_key=q.session_key
+             )
+             ORDER BY project_id,session_key,instance_id,position",
         )
         .map_err(|error| error.to_string())?;
     statement
@@ -51,6 +56,19 @@ pub(crate) fn replace_session_queue(
     instance_id: u64,
     entries: &[QueueEntryRow],
 ) -> Result<(), String> {
+    // A deleted session's queue stays deleted until a new session revives the key.
+    let deleted = tx
+        .query_row(
+            "SELECT 1 FROM session_queue_tombstones WHERE project_id=?1 AND session_key=?2",
+            params![project_id, session_key],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .is_some();
+    if deleted {
+        return Ok(());
+    }
     delete_session_queue_instance(tx, project_id, session_key, instance_id)?;
     let mut insert = tx
         .prepare(
@@ -84,12 +102,32 @@ pub(crate) fn delete_session_queues(
     names: &[String],
 ) -> Result<(), String> {
     for name in names {
+        let key = saved_session_key(project_id, name);
         tx.execute(
             "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2",
-            params![project_id, saved_session_key(project_id, name)],
+            params![project_id, key],
+        )
+        .map_err(|error| error.to_string())?;
+        tx.execute(
+            "INSERT OR IGNORE INTO session_queue_tombstones(project_id,session_key) VALUES(?1,?2)",
+            params![project_id, key],
         )
         .map_err(|error| error.to_string())?;
     }
+    Ok(())
+}
+
+/// Lets a deleted session's key store a queue again.
+pub(crate) fn revive_session_queue(
+    tx: &Transaction<'_>,
+    project_id: &str,
+    session_key: &str,
+) -> Result<(), String> {
+    tx.execute(
+        "DELETE FROM session_queue_tombstones WHERE project_id=?1 AND session_key=?2",
+        params![project_id, session_key],
+    )
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 
