@@ -207,8 +207,7 @@ export function endLeftTemporaryChats(
 		graceMs?: number;
 		/**
 		 * Notify the UI that a temporary chat is pending cleanup.
-		 * Return a dismiss callback when the toast's countdown and `onDismiss`
-		 * drive cleanup, so the displayed time and cleanup stay in sync.
+		 * Return a callback to close the notice when cleanup runs or is canceled.
 		 */
 		onLeaving?: (info: {
 			projectId: string;
@@ -287,12 +286,15 @@ export function endLeftTemporaryChats(
 				dismissToast?: () => void;
 			} = {};
 			pendingStops.set(left.sessionKey, entry);
-			const commitStop = () => {
+			const commitStop = (dismissToast: boolean) => {
 				if (pendingStops.get(left.sessionKey) !== entry) return;
 				pendingStops.delete(left.sessionKey);
 				if (entry.timer !== undefined) clearTimeout(entry.timer);
 				stopChatNow();
+				if (dismissToast) entry.dismissToast?.();
 			};
+			// Cleanup cannot depend on the notice (or its lazy-loaded UI) mounting.
+			entry.timer = setTimeout(() => commitStop(true), graceMs);
 			const dismissToast = options.onLeaving({
 				...left,
 				graceMs,
@@ -301,13 +303,9 @@ export function endLeftTemporaryChats(
 					cancelPending(left.sessionKey);
 					store.selectDraft(left.projectId, left.sessionId);
 				},
-				onDismiss: commitStop,
+				onDismiss: () => commitStop(false),
 			});
-			if (typeof dismissToast === "function") {
-				entry.dismissToast = dismissToast;
-			} else if (pendingStops.get(left.sessionKey) === entry) {
-				entry.timer = setTimeout(commitStop, graceMs);
-			}
+			if (typeof dismissToast === "function") entry.dismissToast = dismissToast;
 		});
 	});
 }
