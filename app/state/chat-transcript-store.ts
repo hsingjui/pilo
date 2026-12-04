@@ -22,7 +22,10 @@ import type {
 	SessionHistoryResult,
 } from "@shared/api/sessions-types";
 import type { AssistantPendingStatus } from "@shared/chat/chat-activity-state";
-import { chatRuntimeBusy } from "@shared/chat/chat-session-runtime-model";
+import {
+	chatRuntimeBusy,
+	runtimeSessionPathKey,
+} from "@shared/chat/chat-session-runtime-model";
 import { createConversationState } from "@shared/chat/conversation-reducer";
 import {
 	markExternalTurnLive,
@@ -502,54 +505,78 @@ export class ChatTranscriptStore {
 
 	/** Whether the open chat has a live turn in flight (local submission or live stream). */
 	hasLiveTurn(sessionKey: string): boolean {
-		const visible = this.visibleTemporary() ?? this;
+		const temporary = this.temporary.get(sessionKey);
+		if (temporary) return temporary.hasLiveTurn(sessionKey);
 		return (
-			visible.current().sessionKey === sessionKey &&
-			visible.idleThrough() === null &&
-			visible.liveTurnSignal()
+			this.parkedLocalTurns.has(sessionKey) ||
+			(this.current().sessionKey === sessionKey &&
+				this.idleThrough() === null &&
+				this.liveTurnSignal())
 		);
 	}
 
 	/**
-	 * Shows a prompt the user sent as the open chat's next turn, with a
-	 * pending reply, as the WebUI does before Pi has started or echoed
-	 * it; Pi's echo then takes its place. Gives the turn's id, or `null` when
-	 * the chat is not open, not shown yet, or already has such a turn.
+	 * Shows the next prompt and a pending reply until Pi echoes it. A saved
+	 * chat may have switched away while the composer was checking the command.
 	 */
 	submitLocal(
 		sessionKey: string,
 		text: string,
 		images: ChatConversationImage[],
+		submittedTarget?: ChatTranscriptTarget,
 	): string | null {
 		const temporary = this.visibleTemporary();
-		if (temporary) return temporary.submitLocal(sessionKey, text, images);
-		const { conversation, historyPrefix } = this.current();
-		if (this.target?.sessionKey !== sessionKey || !conversation || this.local) {
+		if (temporary?.target?.sessionKey === sessionKey)
+			return temporary.submitLocal(sessionKey, text, images);
+		const open =
+			this.target?.sessionKey === sessionKey ? this.target : undefined;
+		const target = open ?? submittedTarget;
+		if (
+			target?.sessionKey !== sessionKey ||
+			(open
+				? this.local
+				: isTemporarySessionKey(sessionKey) ||
+					this.parkedLocalTurns.has(sessionKey))
+		)
 			return null;
-		}
-		if (this.idleThrough() !== null) this.finishTemporaryRecovery();
+		if (open && this.idleThrough() !== null) this.finishTemporaryRecovery();
 		const timestampMs = this.context.now();
 		const clientMessageId = this.context.createMessageId("user");
-		const priorUserMessages =
-			historyPrefix.filter((message) => message.role === "user").length +
-			conversation.messages.filter((message) => message.role === "user").length;
-		this.local = {
+		const { conversation, historyPrefix } = this.current();
+		const recentUsers = open
+			? conversation?.messages.filter((message) => message.role === "user")
+			: undefined;
+		const priorUser = recentUsers?.at(-1);
+		const priorUserMessages = recentUsers
+			? historyPrefix.filter((message) => message.role === "user").length +
+				recentUsers.length
+			: undefined;
+		const prompt = {
+			type: "local_user_submit" as const,
 			clientMessageId,
+			text,
+			images,
+			timestampMs,
+			workClockStartedAtMs: performance.now(),
+		};
+		const local: LocalTurn = {
+			target,
+			prompt,
 			priorUserMessages,
+			priorUserMessageId: priorUser?.id,
+			priorUserTimestampMs: priorUser?.timestampMs,
 			actions: [
-				{
-					type: "local_user_submit",
-					clientMessageId,
-					text,
-					images,
-					timestampMs,
-					workClockStartedAtMs: performance.now(),
-				},
+				prompt,
 				{ type: "local_assistant_pending", timestampMs, pendingStatus: null },
 			],
 		};
-		this.applyLocal(this.local.actions);
-		this.liveTurnSignal.set(true);
+		if (open) {
+			this.local = local;
+			this.applyLocal(local.actions);
+			this.liveTurnSignal.set(true);
+		} else {
+			this.parkLocal(local);
+		}
 		return clientMessageId;
 	}
 
@@ -567,13 +594,22 @@ export class ChatTranscriptStore {
 			status,
 		};
 		const { local } = this;
-		if (local?.clientMessageId === clientMessageId) {
+		if (local?.prompt.clientMessageId === clientMessageId) {
+			if (status === undefined) local.acceptedAt = performance.now();
 			local.actions.push(action);
 			this.applyLocal([action]);
+			// Acceptance can arrive during (or after) the read for Pi's exit.
+			if (
+				status === undefined &&
+				(!this.running || this.buffer) &&
+				!isTemporarySessionKey(local.target.sessionKey)
+			)
+				void this.read();
 			return;
 		}
 		for (const parked of this.parkedLocalTurns.values()) {
-			if (parked.clientMessageId !== clientMessageId) continue;
+			if (parked.prompt.clientMessageId !== clientMessageId) continue;
+			if (status === undefined) parked.acceptedAt = performance.now();
 			parked.actions.push(action);
 			break;
 		}
@@ -584,9 +620,9 @@ export class ChatTranscriptStore {
 		for (const transcript of this.temporary.values()) {
 			transcript.dropLocal(clientMessageId);
 		}
-		if (this.local?.clientMessageId !== clientMessageId) {
+		if (this.local?.prompt.clientMessageId !== clientMessageId) {
 			for (const [sessionKey, parked] of this.parkedLocalTurns) {
-				if (parked.clientMessageId !== clientMessageId) continue;
+				if (parked.prompt.clientMessageId !== clientMessageId) continue;
 				this.parkedLocalTurns.delete(sessionKey);
 				break;
 			}
@@ -623,16 +659,35 @@ export class ChatTranscriptStore {
 
 	/** A local prompt may already be saved in history without a streamed echo. */
 	private acknowledgeSavedLocal(history: SessionHistory) {
-		if (!this.local) return;
-		const savedUserMessages = Math.max(
-			history.messageIndex?.filter((message) => message.role === "user")
-				.length ?? 0,
-			history.events.filter((event) => event.type === "user_message_start")
-				.length,
+		const local = this.local;
+		if (!local) return;
+		const users = history.events.filter(
+			(event) => event.type === "user_message_start",
 		);
-		if (savedUserMessages > this.local.priorUserMessages) {
-			this.local = undefined;
-		}
+		const anchor = local.priorUserMessageId
+			? users.findIndex(
+					(event) => event.sourceEntryId === local.priorUserMessageId,
+				)
+			: -1;
+		const echo = users.some((event, index) => {
+			if (event.text !== local.prompt.text && local.acceptedAt === undefined)
+				return false;
+			if (anchor >= 0) return index > anchor;
+			// A branch change or truncated window can hide the previous user entry.
+			// Prefer Pi's own clock to the desktop clock on a remote Host.
+			if (event.timestampMs !== undefined) {
+				return local.priorUserTimestampMs === undefined
+					? event.timestampMs >= local.prompt.timestampMs
+					: event.timestampMs > local.priorUserTimestampMs;
+			}
+			return (
+				local.priorUserMessages !== undefined &&
+				index === users.length - 1 &&
+				(history.messageIndex?.filter((message) => message.role === "user")
+					.length ?? users.length) > local.priorUserMessages
+			);
+		});
+		if (echo) this.local = undefined;
 	}
 
 	/** A conversation a read gave, with the local turn still waiting for Pi. */
@@ -646,6 +701,38 @@ export class ChatTranscriptStore {
 			: conversation;
 	}
 
+	private parkLocal(local: LocalTurn) {
+		const key = local.target.sessionKey;
+		this.parkedLocalTurns.delete(key);
+		this.parkedLocalTurns.set(key, local);
+		if (this.parkedLocalTurns.size > TRANSCRIPT_CACHE_CAPACITY) {
+			const oldest = this.parkedLocalTurns.keys().next();
+			if (!oldest.done) this.parkedLocalTurns.delete(oldest.value);
+		}
+	}
+
+	/** Takes back pending echoes for a deleted saved session or project. */
+	forgetSavedLocal(
+		projectId: string,
+		sessionPath?: string,
+		sessionKey?: string,
+	) {
+		const pathKey = sessionPath
+			? runtimeSessionPathKey(sessionPath)
+			: undefined;
+		const matches = (target: ChatTranscriptTarget) =>
+			target.projectId === projectId &&
+			(!pathKey ||
+				target.sessionKey === sessionKey ||
+				(!!target.sessionPath &&
+					runtimeSessionPathKey(target.sessionPath) === pathKey));
+		for (const [key, local] of this.parkedLocalTurns) {
+			if (matches(local.target)) this.parkedLocalTurns.delete(key);
+		}
+		if (this.local && this.target && matches(this.target))
+			this.dropLocal(this.local.prompt.clientMessageId);
+	}
+
 	/** Forgets the open chat's view, and drops a read of it in flight. */
 	private reset() {
 		if (
@@ -653,7 +740,8 @@ export class ChatTranscriptStore {
 			this.target &&
 			!isTemporarySessionKey(this.target.sessionKey)
 		) {
-			this.parkedLocalTurns.set(this.target.sessionKey, this.local);
+			this.local.target = this.target;
+			this.parkLocal(this.local);
 		}
 		this.reads += 1;
 		this.historyRead = undefined;
@@ -691,6 +779,21 @@ export class ChatTranscriptStore {
 		return this.refresh();
 	}
 
+	/** Drops accepted background echoes proven idle by a bootstrap after an event gap. */
+	reconcileParkedLocalTurns(
+		chatSessions: PiloClientBootstrap["chatSessions"],
+		requestedAt: number,
+	) {
+		for (const [key, local] of this.parkedLocalTurns) {
+			if (local.acceptedAt === undefined || local.acceptedAt > requestedAt)
+				continue;
+			if (
+				!chatRuntimeBusy(chatSessions.find((chat) => chat.sessionKey === key))
+			)
+				this.parkedLocalTurns.delete(key);
+		}
+	}
+
 	/** Ends orphaned replies after a confirmed event gap, without replacing messages. */
 	reconcileTemporaryTurns({
 		chatSessions,
@@ -726,9 +829,7 @@ export class ChatTranscriptStore {
 		generation: number,
 		sequence?: number,
 	) {
-		const prompt = this.local?.actions.find(
-			(action) => action.type === "local_user_submit",
-		);
+		const prompt = this.local?.prompt;
 		if (prompt && prompt.text === text) {
 			this.localPromptEcho = {
 				text,
@@ -762,12 +863,16 @@ export class ChatTranscriptStore {
 		let idleThrough = this.idleThrough();
 		for (const event of events) {
 			if (sessionKey === undefined || event.sessionKey !== sessionKey) {
-				if (
-					event.sessionKey !== undefined &&
-					this.parkedLocalTurns.has(event.sessionKey) &&
-					(event.type === "user_message_start" || settles(event))
-				) {
-					this.parkedLocalTurns.delete(event.sessionKey);
+				if (event.sessionKey !== undefined) {
+					const local = this.parkedLocalTurns.get(event.sessionKey);
+					if (
+						local &&
+						((event.type === "user_message_start" &&
+							event.text === local.prompt.text) ||
+							(event.type === "assistant_message_end" &&
+								local.acceptedAt !== undefined))
+					)
+						this.parkedLocalTurns.delete(event.sessionKey);
 				}
 				continue;
 			}
@@ -806,19 +911,23 @@ export class ChatTranscriptStore {
 			if (activeProcessEvent) {
 				this.observeAbortStatus(event, settled);
 				if (started) this.liveTurnSignal.set(true);
-				else if (settled || (restarted && !this.local))
+				else if (
+					(settled && (temporary || !this.local)) ||
+					(restarted && !this.local)
+				)
 					this.liveTurnSignal.set(false);
 			}
-			// Pi's echo of the local prompt, or the end of its process, takes
-			// the place of what was shown for it.
-			if (event.type === "user_message_start") {
+			// A saved chat may still be starting a new Pi when the old one exits.
+			if (activeProcessEvent && event.type === "user_message_start") {
 				this.acknowledgeLocal(event.text, event.generation, event.sequence);
-			} else if (settled) {
-				if (temporary && this.local && event.type !== "assistant_message_end") {
-					this.flush(later);
-					this.dropLocal(this.local.clientMessageId);
+			} else if (activeProcessEvent && settled) {
+				if (temporary && this.local) {
+					if (event.type !== "assistant_message_end") {
+						this.flush(later);
+						this.dropLocal(this.local.prompt.clientMessageId);
+					}
+					this.local = undefined;
 				}
-				this.local = undefined;
 				// A snapshot in flight may be from before this turn finished.
 				if (event.type !== "assistant_message_end")
 					this.localPromptEcho = undefined;
@@ -1253,6 +1362,7 @@ export class ChatTranscriptStore {
 		let after = -1;
 		let waitingFallback = false;
 		try {
+			const requestedAt = performance.now();
 			const runtimePromise = this.client.chatState(sessionKey);
 			// For idle saved sessions, overlap history loading with the runtime check
 			// to eliminate a sequential IPC round-trip.
@@ -1269,6 +1379,15 @@ export class ChatTranscriptStore {
 			}
 			const runtime = await runtimePromise;
 			if (this.reads !== read) return;
+			const clearAcceptedIfIdle = () => {
+				const acceptedAt = this.local?.acceptedAt;
+				if (
+					acceptedAt !== undefined &&
+					acceptedAt <= requestedAt &&
+					!chatRuntimeBusy(runtime)
+				)
+					this.local = undefined;
+			};
 			if (runtime) this.sawProcess(runtime.snapshot.generation);
 			this.running = runtime?.snapshot.state === "running";
 			if (this.running) {
@@ -1312,6 +1431,7 @@ export class ChatTranscriptStore {
 						: undefined,
 				);
 				if (conversation) {
+					if (snapshot.live.type === "idle") clearAcceptedIfIdle();
 					// An idle snapshot after the echo no longer needs local turn data.
 					if (
 						snapshot.live.type === "idle" &&
@@ -1349,7 +1469,7 @@ export class ChatTranscriptStore {
 						if (startsTurn(event)) live = true;
 						else if (settles(event)) live = false;
 					}
-					this.liveTurnSignal.set(live);
+					this.liveTurnSignal.set(live || this.local !== undefined);
 					this.fill();
 					for (const event of buffered) this.see(event);
 					if (this.seen !== undefined && this.seen > snapshot.generation) {
@@ -1397,6 +1517,7 @@ export class ChatTranscriptStore {
 				}
 				if (this.reads !== read) return;
 				this.acknowledgeSavedLocal(settledHistory.history);
+				clearAcceptedIfIdle();
 				const saved = conversationFromHistory(
 					settledHistory.history,
 					this.context,
@@ -1451,6 +1572,7 @@ export class ChatTranscriptStore {
 				// A chat that was never saved, with turns that cannot be rebuilt.
 				result = { status: "not_loaded" };
 			} else {
+				clearAcceptedIfIdle();
 				result = {
 					status: "ready",
 					conversation: this.withLocal(

@@ -264,6 +264,7 @@ export class AppStore {
 	/** Removes a project; the runtime's answer replaces the catalog. */
 	async removeProject(projectId: string) {
 		const projects = await this.client.removeProject(projectId);
+		this.chat?.forgetSavedLocal(projectId);
 		this.apply({ type: "projects_loaded", projects });
 	}
 
@@ -546,7 +547,15 @@ export class AppStore {
 		projectId: string,
 		sessionPath: string,
 	): Promise<SessionDeleteResult> {
+		const pathKey = runtimeSessionPathKey(sessionPath);
+		const chat = this.current().chatSessions.find(
+			(entry) =>
+				entry.projectId === projectId &&
+				entry.sessionPath &&
+				runtimeSessionPathKey(entry.sessionPath) === pathKey,
+		);
 		const result = await this.client.deleteSession(projectId, sessionPath);
+		this.chat?.forgetSavedLocal(projectId, sessionPath, chat?.sessionKey);
 		this.apply({ type: "session_deleted", projectId, sessionPath });
 		return result;
 	}
@@ -878,6 +887,7 @@ export class AppStore {
 			try {
 				// Theme settings and read states are read after the bootstrap cut,
 				// so they hold every event at or below it.
+				const requestedAt = performance.now();
 				const snapshot = await this.client.bootstrap();
 				const [settings, states] = await Promise.all([
 					snapshot.uiState?.themeSettings ?? this.client.loadThemeSettings(),
@@ -889,6 +899,10 @@ export class AppStore {
 				if (temporaryGap && temporaryGap === this.temporaryGap) {
 					this.temporaryGap = undefined;
 					this.chat?.reconcileTemporaryTurns(snapshot);
+					this.chat?.reconcileParkedLocalTurns(
+						snapshot.chatSessions,
+						requestedAt,
+					);
 				}
 				this.apply(
 					{ type: "bootstrapped", snapshot },

@@ -283,7 +283,7 @@ export class ChatQueueStore implements ComposerQueue {
 		kind: ComposerQueueKind,
 		submission: ChatSubmission,
 		canDispatch?: () => boolean,
-		beforeSend?: () => Promise<boolean>,
+		beforeSend?: (canContinue: () => boolean) => Promise<boolean>,
 	): Promise<ComposerQueueEnqueueResult> {
 		const dispatch: NonNullable<LocalQueuedMessage["dispatch"]> = {
 			sent: false,
@@ -317,7 +317,10 @@ export class ChatQueueStore implements ComposerQueue {
 				}
 				let result: PiPromptResult | undefined;
 				try {
-					if (beforeSend && (!(await beforeSend()) || isCancelled())) {
+					if (
+						beforeSend &&
+						(!(await beforeSend(() => !isCancelled())) || isCancelled())
+					) {
 						this.removeLocal(target.sessionKey, entry.id);
 						return "cancelled";
 					}

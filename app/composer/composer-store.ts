@@ -136,7 +136,7 @@ export type ComposerQueue = {
 		kind: ComposerQueueKind,
 		submission: ChatSubmission,
 		canDispatch?: () => boolean,
-		beforeSend?: () => Promise<boolean>,
+		beforeSend?: (canContinue: () => boolean) => Promise<boolean>,
 	) => Promise<ComposerQueueEnqueueResult | void>;
 	adoptQueued?: (
 		sessionKey: string,
@@ -168,6 +168,7 @@ type PrepareToSend = (
 
 type SendPreparation = ((
 	ensureReady?: () => Promise<boolean>,
+	canContinue?: () => boolean,
 ) => Promise<boolean>) & { cancel?: () => void };
 
 type CaptureBeforeSend = (
@@ -264,6 +265,7 @@ export class ComposerStore {
 		readonly ComposerSuggestion[]
 	>([]);
 	private draftVersion = 0;
+	private targetVersion = 0;
 	private readonly removedFilePaths = new Set<string>();
 	private historyCursor: number | null = null;
 	/**
@@ -281,6 +283,7 @@ export class ComposerStore {
 		string,
 		{ attempt: ChatSubmitAttempt; settled: Promise<boolean> }
 	>();
+	private readonly pendingDraftSubmits = new Map<string, ChatSubmitAttempt>();
 	private readonly startingPromptSessions = signal<ReadonlySet<string>>(
 		new Set(),
 	);
@@ -459,6 +462,7 @@ export class ComposerStore {
 			}
 			return;
 		}
+		this.targetVersion++;
 		if (previous) {
 			this.sessionStatuses.delete(previous.sessionKey);
 		}
@@ -1051,14 +1055,13 @@ export class ComposerStore {
 		onStarting?: () => void,
 		inBackground = false,
 		prepare?: SendPreparation,
+		canStay = () => this.targetSignal()?.sessionKey === target.sessionKey,
 	): Promise<boolean> {
-		const canSend = () =>
-			!submit.stopped &&
-			(inBackground || this.targetSignal()?.sessionKey === target.sessionKey);
+		const canSend = () => !submit.stopped && (inBackground || canStay());
 		const ensureReady = () => this.ensureStarted(target, canSend, onStarting);
 		// Let run config check defaults before startup and apply them before sending.
 		const ready = prepare
-			? await prepare(ensureReady)
+			? await prepare(ensureReady, canSend)
 			: this.beforeSend
 				? await this.beforeSend(target.sessionKey, ensureReady, inBackground)
 				: await ensureReady();
@@ -1119,23 +1122,23 @@ export class ComposerStore {
 			? undefined
 			: this.captureSendPreparation(target.sessionKey, inBackground);
 		const submit = new ChatSubmitAttempt();
-		this.setActiveSubmit(target.sessionKey, submit);
-		if (draft) {
-			this.historyCursor = null;
-			this.updateDraft((s) => ({
-				...s,
-				value: "",
-				caret: 0,
-				images: [],
-				sending: true,
-				status: null,
-			}));
-		} else if (this.targetSignal()?.sessionKey === target.sessionKey) {
-			this.stateSignal.update((s) => ({ ...s, sending: true, status: null }));
-		}
 		let sent = false;
 		let failure: string | undefined;
 		try {
+			this.setActiveSubmit(target.sessionKey, submit);
+			if (draft) {
+				this.historyCursor = null;
+				this.updateDraft((s) => ({
+					...s,
+					value: "",
+					caret: 0,
+					images: [],
+					sending: true,
+					status: null,
+				}));
+			} else if (this.targetSignal()?.sessionKey === target.sessionKey) {
+				this.stateSignal.update((s) => ({ ...s, sending: true, status: null }));
+			}
 			// Scheduled work belongs to a live Pi; never wake an old session or apply another chat's selection.
 			if (
 				!scheduled &&
@@ -1291,53 +1294,52 @@ export class ComposerStore {
 			this.resetTransientSendMode();
 		}
 		const inBackground = !isTemporarySessionKey(target.sessionKey);
+		const targetVersion = this.targetVersion;
+		const canStay = () => inBackground || this.targetVersion === targetVersion;
 		const prepare = this.captureSendPreparation(
 			target.sessionKey,
 			inBackground,
 		);
 		if (running && this.queue && delivery !== "send_now") {
-			this.historyCursor = null;
-			this.updateDraft((s) => ({
-				...s,
-				value: "",
-				caret: 0,
-				images: [],
-				status: null,
-			}));
-			rememberLocalChatImages(submission.images);
 			const pendingStart = this.startingPrompts.get(target.sessionKey);
-			let cancelledBySwitch = false;
 			try {
+				this.historyCursor = null;
+				this.updateDraft((s) => ({
+					...s,
+					value: "",
+					caret: 0,
+					images: [],
+					status: null,
+				}));
+				rememberLocalChatImages(submission.images);
 				const outcome = await this.queue.enqueue(
 					target,
 					delivery,
 					submission,
-					undefined,
-					async () => {
+					canStay,
+					async (notStopped) => {
 						if (stopping) {
 							if (!(await stopping)) throw new Error(t("chat.promptNotSent"));
 						} else if (pendingStart && !(await pendingStart.settled)) {
 							return false;
 						}
-						if (!(await prepare())) {
-							cancelledBySwitch =
-								!inBackground &&
-								this.targetSignal()?.sessionKey !== target.sessionKey;
-							return false;
-						}
-						if (mode !== "follow_up") return true;
-						if (this.compacting(target.sessionKey)) return false;
-						// Only slash input requires the previous turn to still be running.
+						const canPrepare = () => notStopped() && canStay();
+						const canFollowUp = () =>
+							delivery !== "follow_up" ||
+							(!this.compacting(target.sessionKey) &&
+								(!chatSubmissionMessage(submission).startsWith("/") ||
+									this.running(target.sessionKey)));
 						return (
-							!chatSubmissionMessage(submission).startsWith("/") ||
-							pendingStart !== undefined ||
-							this.running(target.sessionKey)
+							canPrepare() &&
+							canFollowUp() &&
+							(await prepare(undefined, canPrepare)) &&
+							canFollowUp()
 						);
 					},
 				);
 				if (outcome === "cancelled") {
 					this.restoreQueuedDraft(target, [submission]);
-					if (cancelledBySwitch)
+					if (!canStay())
 						this.reportSendIssue(target, t("chat.promptCancelledBySwitch"));
 					return;
 				}
@@ -1361,49 +1363,52 @@ export class ComposerStore {
 			!target.sessionPath && !isTemporarySessionKey(target.sessionKey);
 		let resolveSettled: ((ok: boolean) => void) | undefined;
 		const submit = new ChatSubmitAttempt();
-		if (nonBlockingStart) {
-			const settled = new Promise<boolean>((resolve) => {
-				resolveSettled = resolve;
-			});
-			this.setStartingPrompt(target.sessionKey, { attempt: submit, settled });
-		} else {
-			this.setActiveSubmit(target.sessionKey, submit);
-		}
-		// The draft leaves the composer at once, as in the WebUI; it comes
-		// back if it is not sent.
-		this.historyCursor = null;
-		this.updateDraft((s) => ({
-			...s,
-			value: "",
-			caret: 0,
-			images: [],
-			sending: nonBlockingStart ? s.sending : true,
-			status: null,
-		}));
-		// A prompt that starts a turn shows in the chat while Pi starts and
-		// takes it; known or pending-check extension commands skip the local bubble.
 		const message = chatSubmissionMessage(submission);
-		rememberLocalChatImages(submission.images);
-		let local =
-			running || knownExtensionCommand || needsExtensionCheck
-				? null
-				: (this.transcript?.submitLocal(
-						target.sessionKey,
-						message,
-						summarizeChatImages(submission.images),
-					) ?? null);
-		const localStatus = (status?: "starting" | "sending") => {
-			if (local) this.transcript?.setLocalStatus(local, status);
-		};
+		let local: string | null = null;
 		let sent = false;
 		let isExtensionCommand = knownExtensionCommand;
 		let failure: string | undefined;
-		let pendingDraft = nonBlockingStart && persistentDraft;
-		const canContinue = () =>
-			!submit.stopped &&
-			(inBackground || this.targetSignal()?.sessionKey === target.sessionKey);
+		const localStatus = (status?: "starting" | "sending") => {
+			if (local) this.transcript?.setLocalStatus(local, status);
+		};
+		const showLocal = () => {
+			local =
+				this.transcript?.submitLocal(
+					target.sessionKey,
+					message,
+					summarizeChatImages(submission.images),
+					target,
+				) ?? null;
+		};
+		const canContinue = () => !submit.stopped && canStay();
+		let draftCleared = false;
 		try {
-			if (pendingDraft) this.onPendingDraft?.(target, message);
+			if (persistentDraft) {
+				this.pendingDraftSubmits.set(target.sessionKey, submit);
+				this.onPendingDraft?.(target, message);
+			}
+			if (nonBlockingStart) {
+				const settled = new Promise<boolean>((resolve) => {
+					resolveSettled = resolve;
+				});
+				this.setStartingPrompt(target.sessionKey, { attempt: submit, settled });
+			} else {
+				this.setActiveSubmit(target.sessionKey, submit);
+			}
+			// Restore the draft if it is not sent. Extension commands do not echo locally.
+			this.historyCursor = null;
+			draftCleared = true;
+			this.updateDraft((s) => ({
+				...s,
+				value: "",
+				caret: 0,
+				images: [],
+				sending: nonBlockingStart ? s.sending : true,
+				status: null,
+			}));
+			rememberLocalChatImages(submission.images);
+			if (!running && !knownExtensionCommand && !needsExtensionCheck)
+				showLocal();
 			if (stopping && !(await stopping)) {
 				failure = t("chat.promptNotSent");
 				return;
@@ -1416,6 +1421,7 @@ export class ComposerStore {
 			if (pendingStart) {
 				if (delivery === "send_now" && !pendingStart.attempt.dispatched) {
 					pendingStart.attempt.stop();
+					this.extensionUi?.cancelStartupApproval(target.sessionKey);
 					pendingStartDispatched = false;
 				}
 				const started = await pendingStart.settled;
@@ -1432,7 +1438,9 @@ export class ComposerStore {
 						chatRuntimeBusy(this.chatState(target.sessionKey)) ||
 						this.transcript?.hasLiveTurn?.(target.sessionKey),
 					));
+			if (running && delivery === "follow_up" && !stillRunning) return;
 			if (!stillRunning) {
+				if (running && delivery === "send_now") showLocal();
 				if (
 					!(await this.ensureStartedForSubmit(
 						target,
@@ -1440,15 +1448,21 @@ export class ComposerStore {
 						() => localStatus("starting"),
 						inBackground,
 						prepare,
+						canStay,
 					))
 				) {
 					return;
 				}
-			} else if (!canContinue() || !(await prepare()) || !canContinue()) {
+			} else if (
+				!canContinue() ||
+				!(await prepare(undefined, canContinue)) ||
+				!canContinue()
+			) {
 				return;
 			}
 			if (
-				mode === "follow_up" &&
+				running &&
+				delivery === "follow_up" &&
 				(!this.running(target.sessionKey) || this.compacting(target.sessionKey))
 			)
 				return;
@@ -1464,17 +1478,8 @@ export class ComposerStore {
 					liveCommands !== null &&
 					createPiExtensionCommandNames(liveCommands).has(slash.name);
 				if (!isExtensionCommand) {
-					if (persistentDraft) {
-						pendingDraft = true;
-						this.onPendingDraft?.(target, message);
-					}
 					this.lastSubmissionSignal.set({ sessionKey: target.sessionKey });
-					local =
-						this.transcript?.submitLocal(
-							target.sessionKey,
-							message,
-							summarizeChatImages(submission.images),
-						) ?? null;
+					showLocal();
 				}
 			}
 
@@ -1484,24 +1489,30 @@ export class ComposerStore {
 				| undefined;
 			if (stillRunning) {
 				if (this.queue && delivery !== "send_now") {
-					submit.dispatch();
-					await this.queue.enqueue(target, delivery, submission);
+					if (!canContinue() || !submit.dispatch()) return;
+					const outcome = await this.queue.enqueue(
+						target,
+						delivery,
+						submission,
+						canContinue,
+					);
+					if (outcome === "cancelled") return;
 				} else {
 					const sentWithQueue =
 						delivery === "send_now" &&
 						(await this.queue?.sendNow?.(target, submission, this, () => {
-							return submit.dispatch();
+							return canContinue() && submit.dispatch();
 						}));
 					if (!sentWithQueue) {
 						for (const command of this.commandFor(delivery, submission)) {
-							if (!submit.dispatch()) return;
+							if (!canContinue() || !submit.dispatch()) return;
 							// oxlint-disable-next-line no-await-in-loop -- `abort` must precede `prompt`.
 							await this.client.sendChatCommand(target.sessionKey, command);
 						}
 					}
 				}
 			} else if (isExtensionCommand && slash) {
-				submit.dispatch();
+				if (!canContinue() || !submit.dispatch()) return;
 				await this.client.sendChatCommand(target.sessionKey, {
 					type: "prompt",
 					piloQueueOwner: this.queue?.queueOwner,
@@ -1520,7 +1531,7 @@ export class ComposerStore {
 					},
 					PROMPT_REPLY_TIMEOUT_MS,
 					() => {
-						if (!submit.dispatch()) return false;
+						if (!canContinue() || !submit.dispatch()) return false;
 						finishPrompt = this.queue?.trackPrompt?.(
 							target.sessionKey,
 							submission,
@@ -1570,14 +1581,14 @@ export class ComposerStore {
 				} else if (disposition !== "handled") {
 					localStatus();
 					this.onPromptStarted?.(target, submission.text);
-				} else if (
-					local &&
-					!chatRuntimeHasOpenTurn(
-						await this.client.chatState(target.sessionKey),
+				} else if (local) {
+					if (
+						chatRuntimeHasOpenTurn(
+							await this.client.chatState(target.sessionKey),
+						)
 					)
-				) {
-					// An input handler took the prompt without starting a turn.
-					this.transcript?.dropLocal(local);
+						localStatus();
+					else this.transcript?.dropLocal(local);
 				}
 			}
 			await this.appendHistory(target.projectId, submission.text);
@@ -1586,33 +1597,41 @@ export class ComposerStore {
 			if (sent) this.setStatus(failure, target.sessionKey);
 		} finally {
 			prepare.cancel?.();
-			if (!sent) {
-				if (local) this.transcript?.dropLocal(local);
-				if (submit.stopped && !submit.dispatched) failure = undefined;
-				if (isExtensionCommand && failure) {
-					this.notify({
-						variant: "error",
-						title: t("chat.executeExtensionFailed"),
-						description: failure,
-					});
-				}
-				this.restoreDraft(target, { value, images });
-				if (!failure && !submit.stopped && !submit.dispatched) {
-					failure =
-						!inBackground &&
-						this.targetSignal()?.sessionKey !== target.sessionKey
+			try {
+				if (!sent) {
+					if (local) this.transcript?.dropLocal(local);
+					if (submit.stopped && !submit.dispatched) failure = undefined;
+					if (isExtensionCommand && failure) {
+						this.notify({
+							variant: "error",
+							title: t("chat.executeExtensionFailed"),
+							description: failure,
+						});
+					}
+					if (draftCleared) this.restoreDraft(target, { value, images });
+					if (
+						!failure &&
+						!submit.stopped &&
+						(!submit.dispatched || !canStay())
+					) {
+						failure = !canStay()
 							? t("chat.promptCancelledBySwitch")
 							: t("chat.promptNotSent");
+					}
+					if (failure && !(isExtensionCommand && this.onNotice))
+						this.reportSendIssue(target, failure);
 				}
-				if (failure && !(isExtensionCommand && this.onNotice))
-					this.reportSendIssue(target, failure);
-			}
-			if (pendingDraft) this.onPendingDraft?.(target, null);
-			if (nonBlockingStart) {
-				this.setStartingPrompt(target.sessionKey, null);
-				resolveSettled?.(sent && !submit.stopped);
-			} else {
-				this.finishActiveSubmit(target.sessionKey);
+			} finally {
+				if (nonBlockingStart) {
+					resolveSettled?.(sent && !submit.stopped);
+					this.setStartingPrompt(target.sessionKey, null);
+				} else {
+					this.finishActiveSubmit(target.sessionKey);
+				}
+				if (this.pendingDraftSubmits.get(target.sessionKey) === submit) {
+					this.pendingDraftSubmits.delete(target.sessionKey);
+					this.onPendingDraft?.(target, null);
+				}
 			}
 		}
 	}
@@ -1666,6 +1685,8 @@ export class ComposerStore {
 		const pendingQuestion = this.extensionUi?.hasPending(target.sessionKey);
 		this.extensionUi?.cancelStartupApproval(target.sessionKey);
 		const dispatched = submit?.stop();
+		const startupDispatched =
+			pendingStart?.attempt !== submit && pendingStart?.attempt.stop();
 		const interruptChat = this.client.supportsChatInterrupt
 			? this.client.interruptChat?.bind(this.client)
 			: undefined;
@@ -1674,6 +1695,7 @@ export class ComposerStore {
 			if (
 				submit &&
 				!dispatched &&
+				!startupDispatched &&
 				!chatRuntimeBusy(this.chatState(target.sessionKey)) &&
 				!(
 					interruptChat &&

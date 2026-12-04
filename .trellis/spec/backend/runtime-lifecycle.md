@@ -137,13 +137,21 @@ Frontend controller eviction alone is not backend process cleanup.
   `ChatRunConfigStore.captureSend` captures and registers that chat's selection
   at submit time before awaiting startup, turn settlement, or queue order.
   Release the registration when configuration is applied or dispatch is
-  cancelled, including cancellation before preparation starts.
+  cancelled, including cancellation before preparation starts. Serialize model
+  and thinking writes per target session; stopping a queue prevents further
+  writes by its preparation but cannot retract an RPC already dispatched.
   `ChatTranscriptStore` parks unconfirmed local turns for non-temporary chats
-  until Pi echoes or saves them. Keep unindexed new drafts in the sidebar by
-  session key until the send settles, even before a runtime exists or while MCP
-  approval is pending. Reopening a chat shows the pending selection even before
-  dispatch, then refreshes live Pi state after config preparation. Never reapply
-  Scope defaults or overwrite a background send's selection with history metadata.
+  until Pi echoes or saves them. Treat parked turns as busy; an old process
+  error or exit alone does not prove a pending send was cancelled. For a visible
+  saved chat, reconcile history or an idle snapshot before dropping an unmatched
+  local prompt, and only if it had already been accepted before the idle runtime
+  check was requested. Keep unindexed new drafts in the sidebar by session key
+  until the send settles, even before a runtime exists or while MCP approval is
+  pending. Reopening a chat shows the pending selection even before dispatch,
+  then refreshes live Pi state after config preparation. If preparation blocks
+  the still-open chat's startup refresh, run a read-only refresh after the first
+  successful preparation or when the batch drains. Never reapply Scope defaults
+  or overwrite a background send's selection with history metadata.
   Config results for the old chat do not update the newly selected chat.
   Temporary chats still cancel on switch before dispatch; explicit stop or a
   failed send still restores unsent input on the original session.

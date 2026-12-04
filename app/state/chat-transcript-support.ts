@@ -15,6 +15,7 @@ import type {
 	ChatTranscriptWindow,
 } from "@shared/api/host-methods";
 import type { SessionHistoryMetadata } from "./chat-run-config";
+import type { ChatTranscriptTarget } from "./chat-transcript-store";
 
 export function historyMetadata({
 	model,
@@ -64,8 +65,12 @@ export type SavedHistory = {
  * echoes it: the actions that put it and its pending reply on screen.
  */
 export type LocalTurn = {
-	clientMessageId: string;
-	priorUserMessages: number;
+	target: ChatTranscriptTarget;
+	prompt: Extract<ConversationAction, { type: "local_user_submit" }>;
+	priorUserMessages?: number;
+	priorUserMessageId?: string;
+	priorUserTimestampMs?: number;
+	acceptedAt?: number;
 	actions: ConversationAction[];
 };
 
