@@ -442,6 +442,7 @@ async fn session_read_zstd_preserves_raw_ranges() {
         (1, contents.len(), None),
         (2, contents.len(), Some("zstd")),
         (3, 0, Some("zstd")),
+        (4, 4, Some("zstd")),
     ] {
         let mut params = json!({ "path": path, "offset": offset, "limit": limit });
         if let Some(encoding) = encoding {
@@ -466,7 +467,7 @@ async fn session_read_zstd_preserves_raw_ranges() {
         let payload = &binary[0];
         let expected = &contents[offset..(offset + limit).min(contents.len())];
         assert_eq!(metadata["nextOffset"], offset + expected.len());
-        assert_eq!(metadata["eof"], limit != 0);
+        assert_eq!(metadata["eof"], offset + expected.len() == contents.len());
         assert_eq!(metadata["fileSize"], contents.len());
         if encoding.is_some() {
             let metadata = metadata.as_object_mut().unwrap();
@@ -476,7 +477,7 @@ async fn session_read_zstd_preserves_raw_ranges() {
             let decoded = zstd::bulk::decompress(payload, expected.len()).unwrap();
             let elapsed = start.elapsed();
             assert_eq!(decoded, expected);
-            if limit != 0 {
+            if id == 2 {
                 assert_eq!(Value::Object(metadata.clone()), raw_metadata);
                 assert!(wire_bytes < raw_wire_bytes);
                 println!(
@@ -485,6 +486,14 @@ async fn session_read_zstd_preserves_raw_ranges() {
                     wire_bytes,
                     wire_bytes as f64 / raw_wire_bytes as f64 * 100.0,
                     elapsed.as_secs_f64() * 1000.0,
+                );
+            }
+            if id == 4 {
+                let mut corrupted = payload.clone();
+                *corrupted.last_mut().unwrap() ^= 1;
+                assert!(
+                    zstd::bulk::decompress(&corrupted, expected.len()).is_err(),
+                    "a one-byte change in the frame went undetected"
                 );
             }
         } else {
