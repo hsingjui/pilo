@@ -289,43 +289,49 @@ export function AppShell(props: AppShellProps) {
 	});
 	const assistance =
 		props.assistanceClient &&
-		createComposerAssistance(props.assistanceClient, store, () => {
-			const target = composer.target();
-			const sessionKey = target?.sessionKey ?? null;
-			const draft = composer.state();
-			const config = props.runConfig?.state();
-			const currentConfig = config?.sessionKey === sessionKey ? config : null;
-			const transcript = chat.state();
-			const currentProject = project();
-			return {
-				projectId: target?.projectId ?? null,
-				connectionId:
-					currentProject && currentProject.id === target?.projectId
-						? currentProject.connection.id
-						: "",
-				sessionKey,
-				sessionId:
-					currentConfig?.session?.sessionId ??
-					indexedChatSessionId(store.state(), target),
-				draft: draft.value,
-				hasAttachments:
-					draft.images.length > 0 ||
-					composer.mentionDraft().references.length > 0,
-				active: status().type === "ready" && sessionKey === chatSessionKey(),
-				busy:
-					draft.sending ||
-					composer.running() ||
-					Boolean(transcript.conversation?.active),
-				blocked:
-					draft.composing ||
-					composer.readOnly() ||
-					modalOpen() ||
-					paletteOpen(),
-				model: currentConfig?.model ?? null,
-				loading:
-					transcript.sessionKey !== sessionKey || transcript.status !== "ready",
-			};
-		});
+		createComposerAssistance(
+			props.assistanceClient,
+			store,
+			() => {
+				const target = composer.target();
+				const sessionKey = target?.sessionKey ?? null;
+				const draft = composer.state();
+				const config = props.runConfig?.state();
+				const currentConfig = config?.sessionKey === sessionKey ? config : null;
+				const transcript = chat.state();
+				const currentProject = project();
+				return {
+					projectId: target?.projectId ?? null,
+					connectionId:
+						currentProject && currentProject.id === target?.projectId
+							? currentProject.connection.id
+							: "",
+					sessionKey,
+					sessionId:
+						currentConfig?.session?.sessionId ??
+						indexedChatSessionId(store.state(), target),
+					draft: draft.value,
+					hasAttachments:
+						draft.images.length > 0 ||
+						composer.mentionDraft().references.length > 0,
+					active: status().type === "ready" && sessionKey === chatSessionKey(),
+					busy:
+						draft.sending ||
+						composer.running() ||
+						Boolean(transcript.conversation?.active),
+					blocked:
+						draft.composing ||
+						composer.readOnly() ||
+						modalOpen() ||
+						paletteOpen(),
+					model: currentConfig?.model ?? null,
+					loading:
+						transcript.sessionKey !== sessionKey ||
+						transcript.status !== "ready",
+				};
+			},
+			props.assistanceStream,
+		);
 	const cacheNoticeSessions = computed(() => {
 		const sessionKey = chatSessionKey();
 		return sessionKey && assistance ? [sessionKey] : [];
@@ -396,7 +402,7 @@ export function AppShell(props: AppShellProps) {
 		cleanup(
 			window.on("focusChange", ({ focused }) => {
 				if (!focused) return;
-				assistance.refreshSettings();
+				assistance.refresh();
 				refreshCacheStatus();
 			}),
 		);

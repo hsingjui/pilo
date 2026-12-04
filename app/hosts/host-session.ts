@@ -256,6 +256,7 @@ export class HostSession {
 			queue: this.queue,
 			extensionUi: this.extensionUi,
 			assistanceClient: client,
+			assistanceStream: local ? undefined : client.eventStream(),
 			runConfig: this.runConfig,
 			catalog: this.catalog,
 			forker: this.forker,

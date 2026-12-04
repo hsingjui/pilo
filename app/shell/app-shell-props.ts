@@ -1,4 +1,5 @@
 import type { HostClient } from "@shared/api/host-client";
+import type { HostEventStream } from "@shared/api/host-transport";
 import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import type { ChatMarkdownFileLink } from "../chat/chat-markdown";
 import type { ComposerAssistanceClient } from "../composer/composer-assistance";
@@ -49,6 +50,7 @@ export interface AppShellProps {
 	/** Interactive Pi extension requests for this Host. */
 	extensionUi?: ChatExtensionUi;
 	assistanceClient?: ComposerAssistanceClient;
+	assistanceStream?: HostEventStream;
 	/** Reads a project-relative image's bytes (reply `![…](path)` previews). */
 	readProjectImage?: (projectId: string, path: string) => Promise<Uint8Array>;
 	/** Reads an image of a saved user message from its session file. */
