@@ -418,29 +418,38 @@ impl ChatQueues {
         }
     }
 
-    /// The shared outcome for `key`; a retry with the same key reuses the first send.
-    pub(crate) fn prompt(&self, key: &str) -> Arc<PromptOutcome> {
-        let mut prompts = self
-            .prompts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, outcome)) = prompts.iter().find(|(request, _)| request == key) {
-            return Arc::clone(outcome);
+    /// Runs `send` once per request key. A retry while it runs, or after it
+    /// succeeded, gets the same result; a failed send may be retried.
+    pub(crate) async fn confirmed<F, Fut>(&self, key: &str, send: F) -> Result<Value, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Value, String>>,
+    {
+        let outcome = {
+            let mut prompts = self
+                .prompts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match prompts.iter().find(|(request, _)| request == key) {
+                Some((_, outcome)) => Arc::clone(outcome),
+                None => {
+                    if prompts.len() >= RECENT_PROMPTS {
+                        prompts.pop_front();
+                    }
+                    let outcome = Arc::new(PromptOutcome::new());
+                    prompts.push_back((key.to_owned(), Arc::clone(&outcome)));
+                    outcome
+                }
+            }
+        };
+        let result = outcome.get_or_init(send).await.clone();
+        if result.is_err() {
+            self.prompts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|(request, held)| request != key || !Arc::ptr_eq(held, &outcome));
         }
-        if prompts.len() >= RECENT_PROMPTS {
-            prompts.pop_front();
-        }
-        let outcome = Arc::new(PromptOutcome::new());
-        prompts.push_back((key.to_owned(), Arc::clone(&outcome)));
-        outcome
-    }
-
-    /// Forgets a failed prompt request so a retry sends it again.
-    pub(crate) fn forget_prompt(&self, key: &str, outcome: &Arc<PromptOutcome>) {
-        self.prompts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(request, held)| request != key || !Arc::ptr_eq(held, outcome));
+        result
     }
 
     pub(crate) fn version(&self, session_key: &str) -> u64 {
@@ -676,6 +685,113 @@ mod tests {
         ]);
         assert_eq!(ids(&queue), ["a"]);
         assert_eq!(queue.entries()[0].state, QueueEntryState::Pending);
+    }
+
+    #[tokio::test]
+    async fn retried_prompt_after_a_lost_reply_is_not_sent_twice() {
+        let queues = ChatQueues::default();
+        let sends = std::sync::atomic::AtomicUsize::new(0);
+        let send = || async {
+            sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({"disposition": "started"}))
+        };
+        let first = queues.confirmed("r", send).await;
+        // The client never saw `first` and retries with the same request id.
+        let retry = queues.confirmed("r", send).await;
+        assert_eq!(first, retry);
+        assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let failed = queues
+            .confirmed("other", || async { Err("Pi stopped".to_owned()) })
+            .await;
+        assert!(failed.is_err());
+        let resent = queues
+            .confirmed("other", || async { Ok(json!({"disposition": "started"})) })
+            .await;
+        assert!(resent.is_ok(), "a failed send must stay retryable");
+    }
+
+    #[tokio::test]
+    async fn concurrent_retries_share_one_send() {
+        let queues = ChatQueues::default();
+        let sends = std::sync::atomic::AtomicUsize::new(0);
+        let send = || async {
+            sends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            Ok(json!(1))
+        };
+        let (a, b) = tokio::join!(queues.confirmed("r", send), queues.confirmed("r", send));
+        assert_eq!(a, b);
+        assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn rebuild_holds_pi_reports_until_the_replay_finishes() {
+        let mut queue = SessionQueue::default();
+        for id in ["a", "b"] {
+            queue.push(
+                entry(id, QueueKind::FollowUp, id, QueueEntryState::ObservedByPi),
+                id.into(),
+            );
+        }
+        // A second client removes `a` while the first edit is replaying.
+        queue.remove("a");
+        let replay = queue.begin_rebuild();
+        assert_eq!(replay.len(), 1);
+        // Clearing reports an empty queue; it must not drop the replayed entry.
+        assert!(!queue.observe_pi(&[], &[]));
+        assert!(!queue.observe_pi(&[], &texts(&["b"])));
+        assert_eq!(ids(&queue), ["b"]);
+        queue.finish_rebuild();
+        assert_eq!(queue.entries()[0].state, QueueEntryState::ObservedByPi);
+    }
+
+    #[test]
+    fn stop_returns_cleared_entries_with_their_submissions() {
+        let mut queue = SessionQueue::default();
+        queue.push(
+            entry("a", QueueKind::Steer, "a", QueueEntryState::ObservedByPi),
+            "r".into(),
+        );
+        let held: Vec<_> = queue.in_pi().cloned().collect();
+        // Pi's empty report may arrive before Stop returns.
+        queue.observe_pi(&[], &[]);
+        let cleared = queue.take_cleared(held, &texts(&["a"]), &texts(&["cli"]));
+        let restored: Vec<_> = cleared.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(restored, ["a", "pi-1"]);
+        assert!(queue.entries().is_empty());
+    }
+
+    #[tokio::test]
+    async fn host_restart_restores_queues_without_resending() {
+        let database = Database::open_in_memory().unwrap();
+        database
+            .write(|db| {
+                db.execute_batch(
+                    "INSERT INTO connections(id,name,kind_json,updated_at_ms)
+                       VALUES('local','Local','{\"type\":\"local\"}',0);
+                     INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+                       VALUES('p','local','P','/p','{}',0,0);",
+                )
+                .map_err(|error| error.to_string())?;
+                let tx = db.transaction().map_err(|error| error.to_string())?;
+                let row = entry_row(&entry("a", QueueKind::FollowUp, "a", QueueEntryState::ObservedByPi));
+                storage::replace_session_queue(&tx, "p", r#"["p","/s.jsonl"]"#, &[row])?;
+                tx.commit().map_err(|error| error.to_string())
+            })
+            .await
+            .unwrap();
+        let events = RuntimeEventBus::for_host();
+        let queues = Arc::new(ChatQueues::default());
+        let (restoring, db, bus) = (Arc::clone(&queues), database.clone(), events.clone());
+        tokio::task::spawn_blocking(move || restoring.initialize(db, bus))
+            .await
+            .unwrap();
+        let key = r#"["p","/s.jsonl"]"#;
+        queues.read(key, |queue| {
+            assert_eq!(ids(queue), ["a"]);
+            assert_eq!(queue.entries()[0].state, QueueEntryState::Pending);
+        });
+        assert_eq!(queues.version(key), 1);
     }
 
     #[test]

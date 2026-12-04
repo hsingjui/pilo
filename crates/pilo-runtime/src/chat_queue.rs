@@ -243,20 +243,14 @@ pub(crate) async fn prompt(
     let queues = runtime.chat_sessions.queues();
     let request = serde_json::to_string(&[&session_key, &client_request_id])
         .map_err(|error| error.to_string())?;
-    let outcome = queues.prompt(&request);
-    let result = outcome
-        .get_or_init(|| async {
+    let result = queues
+        .confirmed(&request, || async {
             let _policy = runtime.pi_resource_policy.read().await;
             session_ops::call(runtime, &session_key, command, false)
                 .await
                 .map_err(PiCommandError::into_message)
         })
-        .await
-        .clone();
-    if result.is_err() {
-        // Only a confirmed send is remembered; a failed one may be sent again.
-        queues.forget_prompt(&request, &outcome);
-    }
+        .await;
     result.map(|response| json!({ "response": response }))
 }
 
