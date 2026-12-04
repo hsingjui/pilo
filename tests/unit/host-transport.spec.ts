@@ -546,7 +546,7 @@ describe("HttpTransport & HostClient", () => {
 			transport.call("project.list", {}),
 			/Incompatible Host protocol/,
 		);
-		assert.deepEqual(incompatible, ["3.0", "2.0"]);
+		assert.deepEqual(incompatible, ["3.0", "2.1"]);
 		assert.equal(transport.currentState, "incompatible");
 		assert.equal(sockets[0]!.readyState, 3);
 

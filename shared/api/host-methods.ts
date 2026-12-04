@@ -70,7 +70,7 @@ import type {
 	ThemeSettingsUpdate,
 } from "@shared/theme-settings-types";
 
-export const HOST_API_PROTOCOL_VERSION = "2.0";
+export const HOST_API_PROTOCOL_VERSION = "2.1";
 
 export type HostApiScope = "chat" | "admin";
 export type HostApiMethodKind = "json" | "binary_in" | "binary_out";
@@ -563,10 +563,6 @@ export type HostApiMethods = {
 		params: { sessionKey: string; command: Record<string, unknown> };
 		result: void;
 	};
-	"chat.mcp.approve": {
-		params: { projectId: string; serverName: string };
-		result: void;
-	};
 	"files.search": {
 		params: { projectId: string; query: string };
 		result: string[];
@@ -691,7 +687,6 @@ export const HOST_API_METHOD_META: Record<
 	"chat.state": { scope: "chat", kind: "json" },
 	"chat.transcript": { scope: "chat", kind: "json" },
 	"chat.rpc": { scope: "chat", kind: "json" },
-	"chat.mcp.approve": { scope: "chat", kind: "json" },
 	"files.search": { scope: "chat", kind: "json" },
 	"files.image": { scope: "chat", kind: "binary_out" },
 	"chat.files.upload": { scope: "chat", kind: "binary_in" },

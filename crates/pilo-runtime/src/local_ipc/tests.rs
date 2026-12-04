@@ -87,11 +87,10 @@ async fn hello_then_local_calls_dispatch_with_full_scope() {
 
     let (mut stream, reply) = hello(&endpoint.path, "2.3").await;
     assert!(reply.get("result").is_none(), "{reply}");
-    let hello = &reply;
-    assert_eq!(hello["protocol"], "2.0");
-    assert_eq!(hello["appVersion"], "9.9.9");
-    assert!(hello["hostId"].as_str().is_some_and(|id| !id.is_empty()));
-    assert!(hello["capabilities"]["methods"].is_array());
+    assert_eq!(reply["protocol"], PROTOCOL_VERSION);
+    assert_eq!(reply["appVersion"], "9.9.9");
+    assert!(reply["hostId"].as_str().is_some_and(|id| !id.is_empty()));
+    assert!(reply["capabilities"]["methods"].is_array());
 
     // project.list is Chat and project.add is Workspace; Local reaches both.
     let listed = call(&mut stream, 1, "project.list", json!({})).await;
@@ -117,6 +116,15 @@ async fn hello_then_local_calls_dispatch_with_full_scope() {
 
     let unknown = call(&mut stream, 3, "nope.nothing", json!({})).await;
     assert_eq!(unknown["error"]["code"], "not_found");
+    let (mut old_client, _) = hello(&endpoint.path, "2.0").await;
+    let removed_method = call(
+        &mut old_client,
+        91,
+        "chat.mcp.approve",
+        json!({"projectId": "p1", "serverName": "example"}),
+    )
+    .await;
+    assert_eq!(removed_method["error"]["code"], "not_found");
     let shell_only = call(&mut stream, 4, "host.shutdown", json!({})).await;
     assert_eq!(shell_only["error"]["code"], "unsupported_method");
     let binary = host_api::methods()
