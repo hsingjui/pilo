@@ -19,11 +19,14 @@ function staleSession() {
  * are dropped, so they never reach a store of another session.
  */
 export class SessionScopedTransport implements HostTransport {
+	private readonly inner: HostTransport;
 	private disposed = false;
 	private readonly unsubscribers = new Set<() => void>();
 	private stream: HostEventStream | null = null;
 
-	constructor(private readonly inner: HostTransport) {}
+	constructor(inner: HostTransport) {
+		this.inner = inner;
+	}
 
 	get closed(): boolean {
 		return this.disposed || Boolean(this.inner.closed);
@@ -117,6 +120,11 @@ export class SessionScopedTransport implements HostTransport {
 					),
 				),
 		};
+		if (inner.subscribeSession) {
+			const subscribeSession = inner.subscribeSession.bind(inner);
+			stream.subscribeSession = (sessionKey, since, listener) =>
+				this.track(subscribeSession(sessionKey, since, this.live(listener)));
+		}
 		if (inner.subscribeAllTerminals) {
 			const subscribeAll = inner.subscribeAllTerminals.bind(inner);
 			stream.subscribeAllTerminals = (listener) =>

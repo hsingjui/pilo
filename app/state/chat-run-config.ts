@@ -1,10 +1,7 @@
 import { type Accessor, signal } from "@pilo-reactive";
 
 import type { RunConfig, RunConfigPartial } from "@shared/api/host-methods";
-import {
-	defaultCreateAbortController,
-	type AbortControllerLike,
-} from "@shared/api/host-transport-support";
+import type { SessionStreamMessage } from "@shared/api/host-transport-support";
 import type { PersistedComposerSendMode } from "@shared/chat/send-mode";
 import type {
 	PiAgentState,
@@ -41,7 +38,7 @@ export type ChatRunConfigClient = PiCommandClient &
 		HostClient,
 		"chatState" | "loadHistory" | "getRunConfig" | "setRunConfig"
 	> &
-	Partial<Pick<HostClient, "syncSession" | "reconnectsEvents">>;
+	Partial<Pick<HostClient, "subscribeSession" | "syncSession">>;
 
 export type ChatRunConfigOptions = {
 	/** A catalog preview for a fresh session before Pi initializes. */
@@ -72,7 +69,6 @@ export type ChatRunConfigState = {
 };
 
 const RPC_TIMEOUT_MS = 10_000;
-const SYNC_WAIT_MS = 15_000;
 
 /** Projects the Host's selection alongside read-only Pi and history metadata. */
 export class ChatRunConfigStore {
@@ -82,12 +78,14 @@ export class ChatRunConfigStore {
 	private readonly client: ChatRunConfigClient;
 	private readonly catalog: Accessor<ModelCatalogState | null>;
 	private disconnect: (() => void) | undefined;
+	private unsubscribeSession: (() => void) | undefined;
 	private opens = 0;
 	private requests = 0;
 	private statsRequests = 0;
 	private config: RunConfig | null = null;
-	private sync: AbortControllerLike | null = null;
+	private syncing = false;
 	private revision = 0;
+	private streamVersion = 0;
 	private patchVersion = 0;
 	readonly sendMode = signal<PersistedComposerSendMode>("steer");
 
@@ -130,7 +128,6 @@ export class ChatRunConfigStore {
 					(message.type === "events" && message.sessionResync)
 				) {
 					void this.readConfig(target.sessionKey, open);
-					this.followPatches(target.sessionKey, open);
 				}
 				if (message.type !== "events") return;
 				for (const patch of message.sessionPatches ?? []) {
@@ -139,6 +136,7 @@ export class ChatRunConfigStore {
 						patch.kind !== "run_config"
 					)
 						continue;
+					if (patch.version <= this.patchVersion) continue;
 					if (patch.truncated) {
 						void this.readConfig(target.sessionKey, open);
 					} else {
@@ -149,17 +147,18 @@ export class ChatRunConfigStore {
 					if (event.sessionKey === target.sessionKey) this.applyEvent(event);
 				}
 			},
-			onStatus: (connected) => {
-				if (connected && open === this.opens)
-					this.followPatches(target.sessionKey, open);
-			},
+			onStatus: () => undefined,
 		});
 		if (open !== this.opens) {
 			disconnect();
 			return;
 		}
 		this.disconnect = disconnect;
-		this.followPatches(target.sessionKey, open);
+		this.unsubscribeSession = this.client.subscribeSession?.(
+			target.sessionKey,
+			this.streamVersion,
+			(message) => this.receiveSessionMessage(target.sessionKey, open, message),
+		);
 		if (target.sessionPath && !options.skipHistoryLoad) {
 			void this.applyHistoryMetadata(open, target);
 		}
@@ -177,40 +176,51 @@ export class ChatRunConfigStore {
 		}
 	}
 
-	private followPatches(key: string, open: number) {
-		if (!this.client.reconnectsEvents || !this.client.syncSession || this.sync)
-			return;
-		const controller = defaultCreateAbortController()();
-		this.sync = controller;
-		void this.pollPatches(key, open, controller).finally(() => {
-			if (this.sync === controller) this.sync = null;
-		});
-	}
-
-	private async pollPatches(
+	private receiveSessionMessage(
 		key: string,
 		open: number,
-		controller: AbortControllerLike,
+		message: SessionStreamMessage,
 	) {
-		if (!this.client.syncSession) return;
-		let since = 0;
-		for (;;) {
-			// oxlint-disable-next-line no-await-in-loop -- Each long poll acknowledges the previous version.
-			const reply = await this.client
-				.syncSession(key, since, SYNC_WAIT_MS, {
-					signal: controller.signal,
-				})
-				.catch(() => null);
-			if (!reply || open !== this.opens) return;
+		if (open !== this.opens || message.sessionKey !== key) return;
+		if (message.type === "session.error") {
+			void this.resyncSession(key, open);
+		} else if (message.type === "session.snapshot") {
+			this.streamVersion = Math.max(this.streamVersion, message.version);
+			this.receivePatch(message.version, message.state.run_config);
+		} else if (message.version > this.streamVersion) {
+			if (message.truncated || message.version > this.streamVersion + 1) {
+				void this.resyncSession(key, open);
+			}
+			this.streamVersion = message.version;
+			// A full RunConfig body supersedes missing patches, even if recovery fails.
+			if (message.kind === "run_config" && !message.truncated) {
+				this.receivePatch(message.version, message.body);
+			}
+		}
+	}
+
+	private async resyncSession(key: string, open: number) {
+		if (!this.client.syncSession || this.syncing) return;
+		this.syncing = true;
+		try {
+			const reply = await this.client.syncSession(key, this.streamVersion);
+			if (open !== this.opens) return;
 			if (reply.type === "session.snapshot") {
-				since = reply.snapshot.version;
-				this.receivePatch(since, reply.snapshot.state.run_config);
+				const { version, state } = reply.snapshot;
+				this.streamVersion = Math.max(this.streamVersion, version);
+				this.receivePatch(version, state.run_config);
 			} else {
 				for (const patch of reply.patches) {
-					since = patch.version;
-					if (patch.kind === "run_config") this.receivePatch(since, patch.body);
+					this.streamVersion = Math.max(this.streamVersion, patch.version);
+					if (patch.kind === "run_config" && !patch.truncated) {
+						this.receivePatch(patch.version, patch.body);
+					}
 				}
 			}
+		} catch {
+			// A failed catch-up does not interrupt the live subscription.
+		} finally {
+			if (open === this.opens) this.syncing = false;
 		}
 	}
 
@@ -289,9 +299,11 @@ export class ChatRunConfigStore {
 		this.opens += 1;
 		this.disconnect?.();
 		this.disconnect = undefined;
-		this.sync?.abort();
-		this.sync = null;
+		this.unsubscribeSession?.();
+		this.unsubscribeSession = undefined;
+		this.syncing = false;
 		this.config = null;
+		this.streamVersion = 0;
 		this.patchVersion = 0;
 		this.sendMode.set("steer");
 		this.current.set(null);
