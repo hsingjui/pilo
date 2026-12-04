@@ -53,17 +53,19 @@ pub const REQUIRED_SERVER_CAPABILITIES: &[&str] = &[
     "pi.interrupt",
     "pi.stop",
 ];
-/// Methods the server dispatches beyond the handshake baseline. The Host calls
-/// them without a handshake check and handles the error an older server returns.
+pub const SESSION_READ_ZSTD_CAPABILITY: &str = "session.read.zstd";
+
+/// Capabilities beyond the handshake baseline; Hosts can work without them.
 pub const OPTIONAL_SERVER_CAPABILITIES: &[&str] = &[
     "pi.attach",
     "pi.check_idle",
     "workspace.ensure_default",
     "environment.pi_probe",
     "session.trash",
+    SESSION_READ_ZSTD_CAPABILITY,
 ];
 
-/// Every method a server advertises in `server.ping`.
+/// Every capability a server advertises in `server.ping`.
 pub fn server_capabilities() -> impl Iterator<Item = &'static str> {
     REQUIRED_SERVER_CAPABILITIES
         .iter()

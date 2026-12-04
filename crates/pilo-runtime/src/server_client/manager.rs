@@ -373,6 +373,7 @@ mod tests {
             events: Default::default(),
             process: Mutex::new(None),
             closed: Default::default(),
+            session_read_zstd: false,
         })
     }
 

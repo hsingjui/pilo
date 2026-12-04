@@ -24,6 +24,7 @@ tokio = { version = "1", features = [
 	"sync",
 	"time",
 ] }
+zstd = "0.13"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -236,11 +236,11 @@ fn remote_fs_does_not_follow_symlinks_outside_project() {
 }
 
 #[tokio::test]
-async fn dispatch_handles_exactly_the_advertised_capabilities() {
+async fn dispatch_handles_exactly_the_advertised_methods() {
     let state = ServerState::new(true).unwrap();
     // Invalid params make every handler that reads them fail before doing any work.
     let probe = || Value::String("capability-probe".to_owned());
-    for method in server_capabilities() {
+    for method in server_methods() {
         if let Err(error) = dispatch(&state, method, probe(), Vec::new()).await {
             assert_ne!(error, unknown_method(method), "{method} is not dispatched");
         }
@@ -250,6 +250,12 @@ async fn dispatch_handles_exactly_the_advertised_capabilities() {
             .await
             .err(),
         Some(unknown_method("server.unlisted"))
+    );
+    assert_eq!(
+        dispatch(&state, SESSION_READ_ZSTD_CAPABILITY, probe(), Vec::new())
+            .await
+            .err(),
+        Some(unknown_method(SESSION_READ_ZSTD_CAPABILITY))
     );
     cleanup(state).await;
 }
