@@ -21,46 +21,21 @@ export type ExtensionUiResponse =
 	| { value: string }
 	| { confirmed: boolean }
 	| { cancelled: true };
-type Approval = {
-	server: string;
-	result: Promise<boolean>;
-	finish: (approved: boolean) => void;
-};
-
 export type PendingDialog = {
 	id: string;
 	target: ComposerTarget;
 	request: ExtensionUiRequest;
-	approval?: Approval;
 	expiresAtMs?: number;
 	timer?: ReturnType<typeof setTimeout>;
 };
 
-function projectMcpServer(request: ExtensionUiRequest): string | undefined {
-	if (
-		request.method !== "confirm" ||
-		!request.message?.startsWith("Project config:")
-	)
-		return undefined;
-	return (
-		request.title
-			?.match(/^Allow project MCP server [“"](.+?)[”"]\?$/)?.[1]
-			?.trim() || undefined
-	);
-}
-
 export class ChatExtensionUi {
 	private readonly pending = signal<readonly PendingDialog[]>([]);
 	private readonly responding = signal<ReadonlySet<string>>(new Set());
-	private readonly approvals = new Map<string, PendingDialog>();
-	private readonly stoppedStartup = new Set<string>();
 	private disposed = false;
 
 	constructor(
-		private readonly client: Pick<
-			HostClient,
-			"sendChatCommand" | "approveProjectMcpServer"
-		>,
+		private readonly client: Pick<HostClient, "sendChatCommand">,
 		private readonly toasts: AppToasts,
 	) {}
 
@@ -81,19 +56,6 @@ export class ChatExtensionUi {
 		return this.pending().some((dialog) => dialog.request === request);
 	}
 
-	beginStartup(sessionKey: string) {
-		this.stoppedStartup.delete(sessionKey);
-	}
-
-	cancelStartupApproval(sessionKey: string) {
-		this.stoppedStartup.add(sessionKey);
-		const dialog = this.approvals.get(sessionKey);
-		if (!dialog) return;
-		dialog.approval?.finish(false);
-		this.approvals.delete(sessionKey);
-		this.remove(dialog);
-	}
-
 	backgroundDialog(activeSessionKey: string | undefined): PendingDialog | null {
 		return (
 			this.pending().find(
@@ -110,8 +72,7 @@ export class ChatExtensionUi {
 		if (this.disposed || !event.sessionKey) return;
 		if (event.type === "process_state" || event.type === "pi_reattached") {
 			for (const dialog of this.pending()) {
-				if (dialog.target.sessionKey !== event.sessionKey || dialog.approval)
-					continue;
+				if (dialog.target.sessionKey !== event.sessionKey) continue;
 				if (
 					dialog.request.generation < event.generation ||
 					(event.type === "process_state" && event.state === "starting") ||
@@ -141,7 +102,7 @@ export class ChatExtensionUi {
 					message.id,
 				]);
 				const dialog = this.pending().find((dialog) => dialog.id === id);
-				if (dialog && !dialog.approval) this.remove(dialog);
+				if (dialog) this.remove(dialog);
 			}
 			return;
 		}
@@ -172,84 +133,38 @@ export class ChatExtensionUi {
 		const id = JSON.stringify([event.sessionKey, event.generation, event.id]);
 		if (this.pending().some((dialog) => dialog.id === id)) return;
 
-		const server = projectMcpServer(event);
-		if (server && this.stoppedStartup.has(event.sessionKey)) return;
-		const existing = this.approvals.get(event.sessionKey);
-		if (
-			server &&
-			existing?.approval?.server === server &&
-			(existing.request.id === event.id || this.pending().includes(existing))
-		)
-			return;
-		let approval: Approval | undefined;
-		if (server) {
-			let finish!: Approval["finish"];
-			const result = new Promise<boolean>((resolve) => {
-				finish = resolve;
-			});
-			approval = { server, result, finish };
-		}
 		const dialog: PendingDialog = {
 			id,
 			target: { sessionKey: event.sessionKey, projectId },
 			request: event,
-			approval,
 			expiresAtMs:
 				event.timeout !== null && event.timeout > 0
 					? Date.now() + event.timeout
 					: undefined,
 		};
-		if (approval) this.approvals.set(event.sessionKey, dialog);
 		if (event.timeout !== null && event.timeout > 0) {
 			dialog.timer = setTimeout(() => {
-				if (!this.busy(id)) {
-					approval?.finish(false);
-					this.remove(dialog);
-				}
+				if (!this.busy(id)) this.remove(dialog);
 			}, event.timeout);
 		}
 		this.pending.update((pending) => [...pending, dialog]);
 	}
 
-	/** A project approval can outlive the Pi process that requested it. */
-	async waitForStartupApproval(sessionKey: string) {
-		const dialog = this.approvals.get(sessionKey);
-		if (!dialog?.approval) return false;
-		const approved = await dialog.approval.result;
-		if (this.approvals.get(sessionKey) === dialog)
-			this.approvals.delete(sessionKey);
-		return approved && !this.disposed;
-	}
-
 	async respond(dialog: PendingDialog, response: ExtensionUiResponse) {
 		if (this.busy(dialog.id) || !this.pending().includes(dialog)) return;
 		this.responding.update((ids) => new Set(ids).add(dialog.id));
-		const { approval, request, target } = dialog;
+		const { request, target } = dialog;
 		try {
-			if (approval) {
-				const approved = "confirmed" in response && response.confirmed;
-				if (approved)
-					await this.client.approveProjectMcpServer(
-						target.projectId,
-						approval.server,
-					);
-				approval.finish(approved);
-			} else {
-				// Pi uses the original request ID and does not send a normal RPC reply.
-				await this.client.sendChatCommand(target.sessionKey, {
-					type: "extension_ui_response",
-					id: request.id,
-					...response,
-				});
-			}
+			// Pi uses the original request ID and does not send a normal RPC reply.
+			await this.client.sendChatCommand(target.sessionKey, {
+				type: "extension_ui_response",
+				id: request.id,
+				...response,
+			});
 			this.remove(dialog);
 		} catch (error) {
 			if (!this.pending().includes(dialog)) return;
-			if (
-				approval ||
-				(dialog.expiresAtMs && dialog.expiresAtMs <= Date.now())
-			) {
-				approval?.finish(false);
+			if (dialog.expiresAtMs && dialog.expiresAtMs <= Date.now()) {
 				this.remove(dialog);
 			}
 			this.toasts.show({
@@ -269,10 +184,6 @@ export class ChatExtensionUi {
 	dispose() {
 		this.disposed = true;
 		for (const dialog of this.pending()) this.remove(dialog);
-		for (const dialog of this.approvals.values())
-			dialog.approval?.finish(false);
-		this.approvals.clear();
-		this.stoppedStartup.clear();
 	}
 
 	private remove(dialog: PendingDialog) {

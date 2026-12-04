@@ -589,8 +589,8 @@ Historical Tauri window, in-conversation find, and updater contracts are in
   the synchronous per-session duplicate-send guard, command-resolution lock,
   queue-edit lock and shared `sendingNow` lock. Desktop callers default to
   `submitBlocked={false}`; do not change their existing sending rules.
-  Recover failed sends (including MCP resume/approval failure) through the
-  existing recovery merge, preserving the latest text and deduplicating images
+  Recover failed sends through the existing recovery merge, preserving the
+  latest text and deduplicating images
   by ID instead of overwriting the next draft. Key recovery by runtime session
   identity, not `routeUiKey`, which changes when startup identifies a new draft.
   When verification is authorized, delay startup/prompt RPCs, edit the next draft
