@@ -9,9 +9,15 @@ import {
 	windowSize,
 } from "nsh";
 
+import { parseChatSessionKey } from "@shared/api/chat-session-key";
 import { userErrorMessage } from "@shared/app-error";
 import type { HostClient } from "@shared/api/host-client";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
+import {
+	PI_MODEL_CATALOG_ERROR_TITLE,
+	PI_MODEL_CATALOG_TITLE,
+	PI_MODEL_PROBE_SESSION_PREFIX,
+} from "@shared/pi-model-catalog-extension";
 import type { ComposerStore, ComposerTarget } from "../composer/composer-store";
 import type { AppToasts } from "../shell/app-toasts";
 import { t } from "../shell/i18n";
@@ -153,6 +159,16 @@ export class ChatExtensionUi {
 			return;
 		}
 		if (event.type !== "extension_ui_request") return;
+		// The model probe answers these confirmations itself; they are not chat prompts.
+		if (
+			event.method === "confirm" &&
+			(event.title === PI_MODEL_CATALOG_TITLE ||
+				event.title === PI_MODEL_CATALOG_ERROR_TITLE) &&
+			parseChatSessionKey(event.sessionKey)?.[1].startsWith(
+				PI_MODEL_PROBE_SESSION_PREFIX,
+			)
+		)
+			return;
 		const active = composer.target();
 		if (event.method === "set_editor_text") {
 			if (active?.sessionKey === event.sessionKey && event.text !== null)

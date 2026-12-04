@@ -1,6 +1,8 @@
 import {
 	PI_MODEL_CATALOG_COMMAND,
+	PI_MODEL_CATALOG_ERROR_TITLE,
 	PI_MODEL_CATALOG_TITLE,
+	PI_MODEL_PROBE_SESSION_PREFIX,
 } from "@shared/pi-model-catalog-extension";
 import {
 	type PiAgentState,
@@ -15,7 +17,6 @@ import type { ProjectPiModels } from "./pi-models-types";
 
 /** Bounded wait for the catalog extension to answer before falling back to RPC. */
 const MODEL_CATALOG_TIMEOUT_MS = 20_000;
-const CATALOG_ERROR_TITLE = "pilo-model-catalog:error";
 
 /**
  * The slice of a chat session client a model-catalog probe drives. Any client
@@ -328,7 +329,7 @@ async function fetchPiModelCatalogViaExtension(
 				});
 				return;
 			}
-			if (event.title === CATALOG_ERROR_TITLE) {
+			if (event.title === PI_MODEL_CATALOG_ERROR_TITLE) {
 				complete(() => {
 					void client
 						.respondToExtensionUi(event.id, { confirmed: true })
@@ -364,7 +365,7 @@ export async function probeProjectPiModels(
 	const onTrace = options?.onTrace;
 	const catalogTimeoutMs =
 		options?.catalogTimeoutMs ?? MODEL_CATALOG_TIMEOUT_MS;
-	const sessionKey = `model-probe:${projectId}:${Date.now()}:${++probeSequence}`;
+	const sessionKey = `${PI_MODEL_PROBE_SESSION_PREFIX}${projectId}:${Date.now()}:${++probeSequence}`;
 	// noSession 是必须的：探测只读模型列表和默认思考等级，不需要持久会话。
 	// 否则 ensure() 会对无 sessionPath 的进程发 new_session，让 Pi 落盘一个
 	// 空会话文件，被 watcher 索引后侧栏凭空多出一条会话。
