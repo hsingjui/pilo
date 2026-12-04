@@ -76,9 +76,17 @@ function isRetryableSendError(error: unknown): boolean {
 	return true;
 }
 
-function waitMs(ms: number): Promise<void> {
+function waitMs(ms: number, signal: AbortSignal): Promise<void> {
 	if (ms <= 0) return Promise.resolve();
-	return new Promise((resolve) => setTimeout(resolve, ms));
+	return new Promise((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		};
+		const timer = setTimeout(done, ms);
+		signal.addEventListener("abort", done, { once: true });
+	});
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -119,6 +127,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	private readonly localImageUrls = new Map<string, string>();
 	private readonly pendingRetries = new Map<string, PendingSendRetry>();
 	private readonly retryDelaysMs: readonly number[];
+	private readonly lifetime = new AbortController();
 	private readonly targetSignal = signal<HostQueueTarget | null>(null);
 	private readonly current = signal<Omit<WebComposerState, "sendMode">>({
 		value: "",
@@ -157,6 +166,11 @@ export class WebComposerController implements HostQueueDraftRestorer {
 
 	resolveLocalImageUrl = (imageId: string): string | undefined =>
 		this.localImageUrls.get(imageId);
+
+	dispose(): void {
+		this.lifetime.abort();
+		this.pendingRetries.clear();
+	}
 
 	setTarget(target: HostQueueTarget | null): void {
 		const prev = this.targetSignal();
@@ -430,21 +444,28 @@ export class WebComposerController implements HostQueueDraftRestorer {
 
 	private async submitWithRetry(pending: PendingSendRetry): Promise<void> {
 		const { sessionKey } = pending.target;
+		const { signal } = this.lifetime;
 		for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt += 1) {
 			if (attempt > 0) {
 				// oxlint-disable-next-line no-await-in-loop -- Bounded sequential backoff for idempotent retry.
-				await waitMs(this.retryDelaysMs[attempt - 1]);
+				await waitMs(this.retryDelaysMs[attempt - 1], signal);
 			}
+			if (signal.aborted) return;
 			try {
 				// oxlint-disable-next-line no-await-in-loop -- Bounded sequential retry with the same clientRequestId.
 				await pending.submit();
+				if (signal.aborted) return;
 				this.pendingRetries.delete(sessionKey);
 				this.setSessionStatus(sessionKey, null, false);
-				if (pending.refreshRunConfig) {
+				if (
+					pending.refreshRunConfig &&
+					this.targetSignal()?.sessionKey === sessionKey
+				) {
 					void this.runConfig.refresh();
 				}
 				return;
 			} catch (error) {
+				if (signal.aborted) return;
 				if (isRejectedSendError(error)) {
 					this.pendingRetries.delete(sessionKey);
 					const message =
@@ -477,7 +498,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 
 	async retrySend(): Promise<void> {
 		const target = this.targetSignal();
-		if (!target || this.current().sending) return;
+		if (!target || this.current().sending || this.lifetime.signal.aborted)
+			return;
 		const pending = this.pendingRetries.get(target.sessionKey);
 		if (!pending) return;
 		this.current.update((s) => ({
@@ -495,7 +517,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 
 	async send(): Promise<void> {
 		const target = this.targetSignal();
-		if (!target || this.current().sending) return;
+		if (!target || this.current().sending || this.lifetime.signal.aborted)
+			return;
 		const cur = this.state();
 		const text = formatOutgoingText(cur.value, cur.mentions);
 		if (!text && cur.images.length === 0) return;
@@ -584,6 +607,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				},
 			});
 		} catch (error) {
+			if (this.lifetime.signal.aborted) return;
 			const message = error instanceof Error ? error.message : String(error);
 			this.restoreDraft(target.sessionKey, draft);
 			this.setSessionStatus(target.sessionKey, message, false);

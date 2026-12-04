@@ -32,6 +32,7 @@ async function setup(
 	setupOptions?: {
 		running?: boolean;
 		enqueueError?: () => Error | undefined;
+		retryDelaysMs?: readonly number[];
 	},
 ) {
 	const calls: { method: string; params: unknown }[] = [];
@@ -151,9 +152,10 @@ async function setup(
 						},
 					]
 				: [],
-		retryDelaysMs: [0, 0],
+		retryDelaysMs: setupOptions?.retryDelaysMs ?? [0, 0],
 	});
 	t.after(() => {
+		composer.dispose();
 		runConfig.close();
 		queue.dispose();
 		toasts.dispose();
@@ -401,6 +403,26 @@ test("React composer retries a lost HTTP reply with the same clientRequestId", a
 	const second = rpcCalls[1].params as { clientRequestId: string };
 	assert.ok(first.clientRequestId);
 	assert.equal(second.clientRequestId, first.clientRequestId);
+});
+
+test("disposing the React workspace cancels a send waiting in retry backoff", async (t) => {
+	const { composer, calls } = await setup(
+		t,
+		false,
+		() => new TypeError("Failed to fetch"),
+		false,
+		{ retryDelaysMs: [250] },
+	);
+	composer.setValue("pending at unmount");
+	const sending = composer.send();
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 1);
+	assert.equal(composer.state().sending, true);
+
+	composer.dispose();
+	await sending;
+	assert.equal(calls.filter(({ method }) => method === "chat.rpc").length, 1);
+	assert.equal(composer.state().canRetry, false);
 });
 
 test("React composer surfaces retryable failure when retries exhaust and retrySend reuses the same clientRequestId", async (t) => {

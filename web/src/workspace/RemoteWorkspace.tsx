@@ -169,6 +169,7 @@ function createWorkspaceRuntime(
 			disposed = true;
 			stopEvents?.();
 			extensionUi.dispose();
+			composer.dispose();
 			queue.dispose();
 			toasts.dispose();
 			store.stop();
