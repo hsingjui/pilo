@@ -76,7 +76,7 @@ fn receipt(runtime: &Runtime, session_key: &str, entry_id: Option<&str>) -> Valu
     }
 }
 
-pub(crate) async fn enqueue(
+async fn enqueue_now(
     runtime: &Runtime,
     session_key: String,
     kind: String,
@@ -96,16 +96,16 @@ pub(crate) async fn enqueue(
         return Ok(receipt(runtime, &session_key, Some(&entry_id)));
     }
     let (id, command) = (entry.id.clone(), entry.command());
-    queues.update(&session_key, |queue| {
+    queues.try_update(&session_key, |queue| {
         queue.push(entry, client_request_id);
         (true, ())
-    });
+    })?;
     dispatch(runtime, &session_key, &id, command).await;
     Ok(receipt(runtime, &session_key, Some(&id)))
 }
 
 /// Sends an entry that was restored or failed; the user asked to send it again.
-pub(crate) async fn resend(
+async fn resend_now(
     runtime: &Runtime,
     session_key: String,
     entry_id: String,
@@ -113,19 +113,19 @@ pub(crate) async fn resend(
     let queues = runtime.chat_sessions.queues();
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    let command = queues.update(&session_key, |queue| match queue.entry_mut(&entry_id) {
+    let command = queues.try_update(&session_key, |queue| match queue.entry_mut(&entry_id) {
         Some(entry) if !entry.in_pi() => {
             entry.state = QueueEntryState::SentToPi;
             (true, Ok(entry.command()))
         }
         Some(_) => (false, Err("queue entry was already sent".to_owned())),
         None => (false, Err("queue entry not found".to_owned())),
-    })?;
+    })??;
     dispatch(runtime, &session_key, &entry_id, command).await;
     Ok(receipt(runtime, &session_key, Some(&entry_id)))
 }
 
-pub(crate) async fn update(
+async fn update_now(
     runtime: &Runtime,
     session_key: String,
     entry_id: String,
@@ -142,12 +142,12 @@ pub(crate) async fn update(
     }
     let edited = new_entry(current.kind, submission, current.owner.clone())?.submission;
     if !current.in_pi() {
-        queues.update(&session_key, |queue| {
+        queues.try_update(&session_key, |queue| {
             if let Some(entry) = queue.entry_mut(&entry_id) {
                 entry.submission = edited;
             }
             (true, ())
-        });
+        })?;
         return Ok(receipt(runtime, &session_key, Some(&entry_id)));
     }
     rebuild(runtime, &session_key, |queue| {
@@ -159,7 +159,7 @@ pub(crate) async fn update(
     Ok(receipt(runtime, &session_key, Some(&entry_id)))
 }
 
-pub(crate) async fn remove(
+async fn remove_now(
     runtime: &Runtime,
     session_key: String,
     entry_id: String,
@@ -180,14 +180,14 @@ pub(crate) async fn remove(
         })
         .await?;
     } else {
-        queues.update(&session_key, |queue| {
+        queues.try_update(&session_key, |queue| {
             (queue.remove(&entry_id).is_some(), ())
-        });
+        })?;
     }
     Ok(receipt(runtime, &session_key, None))
 }
 
-pub(crate) async fn clear(runtime: &Runtime, session_key: String) -> Result<Value, String> {
+async fn clear_now(runtime: &Runtime, session_key: String) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
@@ -200,7 +200,7 @@ pub(crate) async fn clear(runtime: &Runtime, session_key: String) -> Result<Valu
         })
         .await?;
     } else {
-        queues.update(&session_key, |queue| (!queue.clear().is_empty(), ()));
+        queues.try_update(&session_key, |queue| (!queue.clear().is_empty(), ()))?;
     }
     Ok(receipt(runtime, &session_key, None))
 }
@@ -212,7 +212,7 @@ pub(crate) fn get(runtime: &Runtime, session_key: &str) -> Value {
 
 /// Stops the turn and clears the Host's entries from Pi, returning their
 /// submissions so the composer can restore them.
-pub(crate) async fn interrupt(runtime: &Runtime, session_key: String) -> Result<Value, String> {
+async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
     // Pi reports the cleared queue before Stop returns; keep the entries to match it.
     let held = queues.read(&session_key, |queue| {
@@ -312,11 +312,114 @@ pub(crate) async fn sync(
     }
 }
 
+/// A queued entry that has not reached Pi; if its send is dropped before
+/// that, the entry waits for the user again instead of looking sent.
+struct Unsent<'a> {
+    queues: &'a ChatQueues,
+    session_key: &'a str,
+    entry_id: &'a str,
+    armed: bool,
+}
+
+impl Drop for Unsent<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let ids = [self.entry_id.to_owned()];
+        self.queues
+            .update(self.session_key, |queue| (queue.unsend(&ids), ()));
+    }
+}
+
+/// Runs a queue operation to completion in its own task: a client that
+/// disconnects mid-operation cannot leave Pi and the Host queue half-changed.
+async fn detached<F>(operation: F) -> Result<Value, String>
+where
+    F: std::future::Future<Output = Result<Value, String>> + Send + 'static,
+{
+    tokio::spawn(operation)
+        .await
+        .unwrap_or_else(|error| Err(format!("queue operation failed: {error}")))
+}
+
+pub(crate) async fn enqueue(
+    runtime: &Runtime,
+    session_key: String,
+    kind: String,
+    submission: Value,
+    client_request_id: String,
+    owner: String,
+) -> Result<Value, String> {
+    let runtime = runtime.clone();
+    detached(async move {
+        enqueue_now(
+            &runtime,
+            session_key,
+            kind,
+            submission,
+            client_request_id,
+            owner,
+        )
+        .await
+    })
+    .await
+}
+
+pub(crate) async fn resend(
+    runtime: &Runtime,
+    session_key: String,
+    entry_id: String,
+) -> Result<Value, String> {
+    let runtime = runtime.clone();
+    detached(async move { resend_now(&runtime, session_key, entry_id).await }).await
+}
+
+pub(crate) async fn update(
+    runtime: &Runtime,
+    session_key: String,
+    entry_id: String,
+    submission: Value,
+) -> Result<Value, String> {
+    let runtime = runtime.clone();
+    detached(async move { update_now(&runtime, session_key, entry_id, submission).await }).await
+}
+
+pub(crate) async fn remove(
+    runtime: &Runtime,
+    session_key: String,
+    entry_id: String,
+) -> Result<Value, String> {
+    let runtime = runtime.clone();
+    detached(async move { remove_now(&runtime, session_key, entry_id).await }).await
+}
+
+pub(crate) async fn clear(runtime: &Runtime, session_key: String) -> Result<Value, String> {
+    let runtime = runtime.clone();
+    detached(async move { clear_now(&runtime, session_key).await }).await
+}
+
+/// Stops the turn and clears the Host's entries from Pi, returning their
+/// submissions so the composer can restore them.
+pub(crate) async fn interrupt(runtime: &Runtime, session_key: String) -> Result<Value, String> {
+    let runtime = runtime.clone();
+    detached(async move { interrupt_now(&runtime, session_key).await }).await
+}
+
 /// Sends one queued entry to Pi and records what Pi did with it.
 async fn dispatch(runtime: &Runtime, session_key: &str, entry_id: &str, mut command: Value) {
     command["piloQueueOwner"] = json!(HOST_QUEUE_OWNER);
+    let queues = runtime.chat_sessions.queues();
+    let mut unsent = Unsent {
+        queues,
+        session_key,
+        entry_id,
+        armed: true,
+    };
     let result = {
         let _policy = runtime.pi_resource_policy.read().await;
+        // From here the command may reach Pi, so a cancelled send is no longer "unsent".
+        unsent.armed = false;
         session_ops::call(runtime, session_key, command, false).await
     };
     runtime.chat_sessions.queues().update(session_key, |queue| {
@@ -372,10 +475,10 @@ async fn rebuild(
             .map(|entry| entry.id.clone())
             .collect()
     });
-    let replay = queues.update(session_key, |queue| {
+    let replay = queues.try_update(session_key, |queue| {
         change(queue);
         (true, queue.replay())
-    });
+    })?;
     rebuild.unsent = replay
         .iter()
         .map(|(entry_id, _)| entry_id.clone())
@@ -483,6 +586,111 @@ mod tests {
         drop(policy);
         queues.observe_pi(&key, &[], &[]);
         assert!(queues.read(&key, |queue| queue.entry(&id).is_none()));
+    }
+
+    #[tokio::test]
+    async fn cancel_before_replay_write_keeps_unsent_entry_pending() {
+        let runtime = Runtime::in_memory_for_test();
+        let queues = runtime.chat_sessions.queues();
+        let key = "session";
+        let mut original = new_entry(
+            QueueKind::FollowUp,
+            json!({"text": "original"}),
+            "device".into(),
+        )
+        .unwrap();
+        original.state = QueueEntryState::ObservedByPi;
+        let id = original.id.clone();
+        queues.update(key, |queue| {
+            queue.push(original, "request".into());
+            (true, ())
+        });
+        // Model a successful Pi clear and hold its empty queue update.
+        let mut rebuild = Rebuild::begin(queues, key);
+        queues.observe_pi(key, &[], &[]);
+        let (entry_id, command) = queues
+            .update(key, |queue| (true, queue.replay()))
+            .pop()
+            .unwrap();
+        rebuild.unsent.push(entry_id.clone());
+        let policy = runtime.pi_resource_policy.write().await;
+        // Take the same path as the replay loop, stopping before dispatch can write.
+        rebuild.unsent.retain(|unsent| *unsent != entry_id);
+        let mut send = Box::pin(dispatch(&runtime, key, &entry_id, command));
+        poll_pending(send.as_mut()).await;
+        drop(send);
+        drop(rebuild);
+        drop(policy);
+        queues.observe_pi(key, &[], &[]);
+        assert_eq!(
+            queues.read(key, |queue| queue.entry(&id).unwrap().state.clone()),
+            QueueEntryState::Pending
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_request_still_finishes_its_queue_operation() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = "session".to_owned();
+        let policy = runtime.pi_resource_policy.write().await;
+        let mut request = Box::pin(enqueue(
+            &runtime,
+            key.clone(),
+            "follow_up".into(),
+            json!({"text": "next"}),
+            "request".into(),
+            "device".into(),
+        ));
+        poll_pending(request.as_mut()).await;
+        drop(request);
+        drop(policy);
+        let queues = runtime.chat_sessions.queues();
+        let settled = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::task::yield_now().await;
+                let state = queues.read(&key, |queue| {
+                    queue.entries().first().map(|entry| entry.state.clone())
+                });
+                if let Some(state) = state.filter(|state| *state != QueueEntryState::SentToPi) {
+                    return state;
+                }
+            }
+        })
+        .await
+        .expect("the queued entry was never settled");
+        // No Pi runs this session, so the finished send records why it failed.
+        assert!(
+            matches!(settled, QueueEntryState::Failed { .. }),
+            "{settled:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_late_request_does_not_revive_a_deleted_session() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = r#"["p","/deleted.jsonl"]"#;
+        let queues = runtime.chat_sessions.queues();
+        queues.forget_session("p", &["/deleted.jsonl"]);
+        let result = enqueue(
+            &runtime,
+            key.into(),
+            "follow_up".into(),
+            json!({"text": "stale client"}),
+            "request".into(),
+            "device".into(),
+        )
+        .await;
+        assert_eq!(
+            result.unwrap_err(),
+            crate::chat_sessions::queue::DELETED_SESSION
+        );
+        assert!(runtime.events.sessions().get(key).is_none());
+        // Pi reports for it are dropped too.
+        queues.observe_pi(key, &[], &["late".to_owned()]);
+        assert!(runtime.events.sessions().get(key).is_none());
+        queues.revive(key);
+        queues.observe_pi(key, &[], &["new session".to_owned()]);
+        assert_eq!(queues.snapshot(key).0.len(), 1);
     }
 
     #[tokio::test]

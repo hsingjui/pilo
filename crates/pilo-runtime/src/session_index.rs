@@ -151,6 +151,8 @@ impl SessionFileMeta {
 pub struct SessionReconcileWork {
     pub result: SessionReconcileResult,
     pub deferred_paths: Vec<String>,
+    /// Every name that keyed a session the scan found gone.
+    pub removed_names: Vec<String>,
 }
 
 // Index writes read (get_session) and then write in the same transaction. Under WAL a deferred
@@ -178,6 +180,7 @@ pub(crate) async fn reconcile(
                 ..SessionReconcileResult::default()
             },
             deferred_paths: Vec::new(),
+            removed_names: Vec::new(),
         });
     }
     let session_project =
@@ -264,12 +267,15 @@ pub(crate) async fn reconcile(
                 }
             }
 
-            result.removed = storage::remove_missing_sessions(&transaction, &project.id, &seen)?;
+            let (removed, removed_names) =
+                storage::remove_missing_sessions(&transaction, &project.id, &seen)?;
+            result.removed = removed;
             transaction.commit().map_err(|error| error.to_string())?;
             result.sessions = storage::list_sessions(db, &project.id)?;
             Ok(SessionReconcileWork {
                 result,
                 deferred_paths,
+                removed_names,
             })
         })
         .await

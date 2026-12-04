@@ -4,7 +4,7 @@
 //! reconciles them with Pi's `queue_update`, which reports message text only.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
 };
 
@@ -16,6 +16,8 @@ use crate::{
     events::{PatchKind, RuntimeEventBus},
     storage::{self, Database, QueueEntryRow},
 };
+
+pub(crate) const DELETED_SESSION: &str = "the session was deleted";
 
 /// Recent client request ids remembered per session for idempotent retries.
 const RECENT_REQUESTS: usize = 64;
@@ -364,6 +366,9 @@ pub(crate) struct ChatQueues {
     revisions: Arc<StdMutex<HashMap<String, (u64, u64)>>>,
     store: OnceLock<(Database, RuntimeEventBus)>,
     prompts: StdMutex<VecDeque<(String, Arc<PromptOutcome>)>>,
+    /// `(project id, session name)` of deleted sessions; their queues refuse
+    /// changes until a session with that key starts again. Locked after `sessions`.
+    deleted: StdMutex<HashSet<(String, String)>>,
 }
 
 /// A published queue waiting to be stored.
@@ -429,12 +434,62 @@ impl ChatQueues {
     }
 
     /// Runs `change` on the session's queue and publishes the result when it reports a change.
+    /// Like `try_update`, but a deleted session's change is discarded, as Pi
+    /// reports for it are.
     pub(crate) fn update<T>(
         &self,
         session_key: &str,
         change: impl FnOnce(&mut SessionQueue) -> (bool, T),
     ) -> T {
+        let mut change = Some(change);
+        match self.try_update(session_key, |queue| {
+            change.take().map_or((false, None), |change| {
+                let (changed, value) = change(queue);
+                (changed, Some(value))
+            })
+        }) {
+            Ok(Some(value)) => value,
+            _ => {
+                let change = change
+                    .take()
+                    .map_or_else(|| unreachable!(), |change| change);
+                change(&mut SessionQueue::default()).1
+            }
+        }
+    }
+
+    fn is_deleted(&self, session_key: &str) -> bool {
+        let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) else {
+            return false;
+        };
+        self.deleted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&(project, name))
+    }
+
+    /// Lets a session key take queue changes again once a session with it starts.
+    pub(crate) fn revive(&self, session_key: &str) {
+        if let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) {
+            let _sessions = self.lock();
+            self.deleted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&(project, name));
+        }
+    }
+
+    /// Runs `change` on the session's queue and publishes the result when it
+    /// reports a change; a deleted session refuses it.
+    pub(crate) fn try_update<T>(
+        &self,
+        session_key: &str,
+        change: impl FnOnce(&mut SessionQueue) -> (bool, T),
+    ) -> Result<T, String> {
         let mut sessions = self.lock();
+        if self.is_deleted(session_key) {
+            return Err(DELETED_SESSION.to_owned());
+        }
         let (changed, value) = change(sessions.entry(session_key.to_owned()).or_default());
         // Publish before the lock is released so readers never see an unpublished queue.
         let written = changed
@@ -444,7 +499,7 @@ impl ChatQueues {
         if let Some(written) = written {
             self.persist(written);
         }
-        value
+        Ok(value)
     }
 
     pub(crate) fn read<T>(&self, session_key: &str, read: impl FnOnce(&SessionQueue) -> T) -> T {
@@ -525,13 +580,42 @@ impl ChatQueues {
             })
         };
         let mut sessions = self.lock();
+        self.deleted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(
+                names
+                    .iter()
+                    .map(|name| (project_id.to_owned(), (*name).to_owned())),
+            );
         sessions.retain(|key, _| !deleted(key));
         self.revisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|key, _| !deleted(key));
-        if let Some((_, events)) = self.store.get() {
-            events.sessions().remove_matching(deleted);
+        drop(sessions);
+        let Some((database, events)) = self.store.get() else {
+            return;
+        };
+        events.sessions().remove_matching(deleted);
+        // Writes queued before the tombstone may land after the caller's own
+        // cleanup; this delete runs after them, and later ones are skipped.
+        let (database, project_id) = (database.clone(), project_id.to_owned());
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let result = database
+                    .write(move |db| {
+                        let tx = db.transaction().map_err(|error| error.to_string())?;
+                        let names: Vec<_> = names.iter().map(String::as_str).collect();
+                        storage::delete_session_queues(&tx, &project_id, &names)?;
+                        tx.commit().map_err(|error| error.to_string())
+                    })
+                    .await;
+                if let Err(error) = result {
+                    log::warn!(target: "chat-queue", "failed to delete queues of a deleted session: {error}");
+                }
+            });
         }
     }
 
@@ -579,8 +663,7 @@ impl ChatQueues {
         let rows: Vec<_> = entries.iter().map(entry_row).collect();
         let version = events
             .sessions()
-            .channel(session_key)
-            .publish(PatchKind::Queue, body)
+            .publish(session_key, PatchKind::Queue, body)
             .version;
         Some(QueueWrite {
             session_key: session_key.to_owned(),

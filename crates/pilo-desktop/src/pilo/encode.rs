@@ -36,9 +36,13 @@ pub(super) fn encode_event_batch(batch: EventBatch) -> Result<JsonValue, String>
     })
 }
 
-/// Adds the session patches waiting beside an event batch. A reader that fell
-/// behind gets `sessionResync` instead of the patches it missed and resyncs
-/// each session it shows with `session.sync`.
+/// The most session patch bytes one desktop batch carries.
+const SESSION_PATCH_BATCH_BYTES: usize = 1024 * 1024;
+
+/// Adds the session patches waiting beside an event batch, up to `max` and
+/// `SESSION_PATCH_BATCH_BYTES`. A reader that fell behind, or a patch that
+/// does not fit, gets `sessionResync` instead; the reader then resyncs each
+/// session it shows with `session.sync`.
 pub(super) fn with_session_patches(
     mut batch: JsonValue,
     first: Option<Result<Arc<SessionPatch>, broadcast::error::RecvError>>,
@@ -55,9 +59,18 @@ pub(super) fn with_session_patches(
             broadcast::error::RecvError::Closed => broadcast::error::TryRecvError::Closed,
         })
     });
-    while received.len() < max {
+    let mut bytes = 0_usize;
+    for _ in 0..max {
         match next.take().unwrap_or_else(|| patches.try_recv()) {
-            Ok(patch) => received.push(patch),
+            Ok(patch) if bytes.saturating_add(patch.bytes()) <= SESSION_PATCH_BATCH_BYTES => {
+                bytes += patch.bytes();
+                received.push(patch);
+            }
+            Ok(_) => {
+                // Too large for this batch; the reader rebuilds from a snapshot.
+                resync = true;
+                break;
+            }
             Err(broadcast::error::TryRecvError::Lagged(_)) => resync = true,
             Err(_) => break,
         }
@@ -141,6 +154,32 @@ mod session_patch_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_batch_keeps_its_session_patches_under_the_byte_budget() {
+        let channels = SessionChannels::default();
+        let mut patches = channels.subscribe_all();
+        let channel = channels.channel("s");
+        for _ in 0..5 {
+            channel.publish(
+                PatchKind::Queue,
+                json!({"entries": ["x".repeat(4 * 1024 * 1024)]}),
+            );
+        }
+        let batch = with_session_patches(
+            json!({"type": "events", "events": []}),
+            None,
+            &mut patches,
+            256,
+        )
+        .unwrap();
+        let bytes = serde_json::to_vec(&batch).unwrap().len();
+        assert!(
+            bytes <= SESSION_PATCH_BATCH_BYTES,
+            "one patch-only desktop batch serialized {bytes} bytes"
+        );
+        assert_eq!(batch["sessionResync"], true);
+    }
 
     #[test]
     fn patches_ride_beside_the_batch_and_a_lag_asks_for_resync() {

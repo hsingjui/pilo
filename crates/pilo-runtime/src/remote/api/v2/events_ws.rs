@@ -123,6 +123,8 @@ impl SessionSubscriptions {
         if serde_json::from_str::<[String; 2]>(session_key).is_err() {
             return Err("sessionKey is not a chat session key");
         }
+        // A deleted session's forwarder ends on its own; it no longer holds a slot.
+        self.0.retain(|_, task| !task.is_finished());
         if !self.0.contains_key(session_key) && self.0.len() >= MAX_SESSION_SUBSCRIPTIONS {
             return Err("too many session subscriptions on this connection");
         }
@@ -682,6 +684,30 @@ mod release_tests {
         assert_eq!(
             (reset["type"].clone(), reset["version"].clone()),
             (json!("session.snapshot"), json!(0))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_subscription_frees_its_slot() {
+        let channels = SessionChannels::default();
+        let (sender, mut messages) = mpsc::channel(8);
+        let mut subscriptions = SessionSubscriptions::default();
+        for index in 0..MAX_SESSION_SUBSCRIPTIONS {
+            let key = json!(["p", index.to_string()]).to_string();
+            subscriptions
+                .subscribe(&channels, &key, 0, sender.clone())
+                .unwrap();
+        }
+        channels.remove_matching(|key| key == r#"["p","0"]"#);
+        let reset = tokio::time::timeout(Duration::from_secs(1), messages.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reset["version"], 0);
+        settle().await;
+        assert!(
+            subscriptions.subscribe(&channels, KEY, 0, sender).is_ok(),
+            "a finished subscription still counts against the connection limit"
         );
     }
 }

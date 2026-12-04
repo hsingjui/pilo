@@ -35,6 +35,8 @@ impl ChatSessions {
         if snapshot.state == PiProcessState::Running {
             return Ok(snapshot);
         }
+        // A session starting under this key may queue again, even if an earlier one was deleted.
+        self.queues.revive(session_key);
         process.prepared.store(false, Ordering::Release);
         process.initialized.store(false, Ordering::Release);
         *process

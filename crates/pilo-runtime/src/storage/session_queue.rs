@@ -82,7 +82,7 @@ pub(crate) fn saved_session_key(project_id: &str, session_path: &str) -> String 
 }
 
 /// Deletes the session's stored queues under every name that keys them.
-pub(super) fn delete_session_queues(
+pub(crate) fn delete_session_queues(
     tx: &Transaction<'_>,
     project_id: &str,
     names: &[&str],

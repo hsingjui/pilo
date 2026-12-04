@@ -364,6 +364,13 @@ pub(crate) async fn reconcile_project_sessions(
     client: SessionScanClient<'_>,
 ) -> Result<SessionReconcileResult, String> {
     let work = session_index::reconcile(&runtime.paths, &runtime.db, client, project).await?;
+    let removed: Vec<_> = work.removed_names.iter().map(String::as_str).collect();
+    if !removed.is_empty() {
+        runtime
+            .chat_sessions
+            .queues()
+            .forget_session(&project.id, &removed);
+    }
     if !work.deferred_paths.is_empty() {
         let should_start_background_index = {
             let mut manager = runtime

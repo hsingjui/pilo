@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -40,6 +40,15 @@ pub struct SessionPatch {
     pub version: u64,
     pub kind: PatchKind,
     pub body: Value,
+    /// The patch's encoded size, measured once when it is published.
+    #[serde(skip)]
+    bytes: usize,
+}
+
+impl SessionPatch {
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
 }
 
 /// The latest body of every kind published so far; each kind carries full state.
@@ -59,16 +68,14 @@ pub enum SyncResult {
 
 #[derive(Default)]
 struct Ring {
-    patches: VecDeque<(Arc<SessionPatch>, usize)>,
+    patches: VecDeque<Arc<SessionPatch>>,
     bytes: usize,
     latest: BTreeMap<PatchKind, Value>,
 }
 
 impl Ring {
     fn push(&mut self, patch: Arc<SessionPatch>) {
-        let mut size = PayloadSize::default();
-        let bytes =
-            serde_json::to_writer(&mut size, patch.as_ref()).map_or(usize::MAX, |()| size.0);
+        let bytes = patch.bytes;
         self.latest.insert(patch.kind, patch.body.clone());
         if bytes > SESSION_RING_MAX_BYTES {
             // Too large to replay: readers behind it resync from the snapshot.
@@ -79,33 +86,43 @@ impl Ring {
         while self.patches.len() >= SESSION_RING_CAPACITY
             || self.bytes.saturating_add(bytes) > SESSION_RING_MAX_BYTES
         {
-            let Some((_, evicted)) = self.patches.pop_front() else {
+            let Some(evicted) = self.patches.pop_front() else {
                 break;
             };
-            self.bytes -= evicted;
+            self.bytes -= evicted.bytes;
         }
         self.bytes += bytes;
-        self.patches.push_back((patch, bytes));
+        self.patches.push_back(patch);
     }
 }
 
 pub struct SessionChannel {
     session_key: String,
+    /// The version the channel started at; above every version an earlier
+    /// channel for the same key used, so old cursors resync from a snapshot.
+    base: u64,
     version: AtomicU64,
     ring: Mutex<Ring>,
     live: broadcast::Sender<Arc<SessionPatch>>,
     all: broadcast::Sender<Arc<SessionPatch>>,
+    /// Readers holding a lease; counted under the channel map's lock.
+    leases: AtomicUsize,
+    /// Set under the ring lock once the channel left the map; it takes no more patches.
+    retired: AtomicBool,
     closed: watch::Sender<bool>,
 }
 
 impl SessionChannel {
-    fn new(session_key: String, all: broadcast::Sender<Arc<SessionPatch>>) -> Self {
+    fn new(session_key: String, base: u64, all: broadcast::Sender<Arc<SessionPatch>>) -> Self {
         Self {
             session_key,
-            version: AtomicU64::new(0),
+            base,
+            version: AtomicU64::new(base),
             ring: Mutex::default(),
             live: broadcast::channel(SESSION_LIVE_CAPACITY).0,
             all,
+            leases: AtomicUsize::new(0),
+            retired: AtomicBool::new(false),
             closed: watch::Sender::new(false),
         }
     }
@@ -136,17 +153,37 @@ impl SessionChannel {
         self.version.load(Ordering::Acquire)
     }
 
+    fn published(&self) -> bool {
+        self.version() != self.base
+    }
+
     /// Records `body` as the session's latest `kind` state and returns its version.
     pub fn publish(&self, kind: PatchKind, body: Value) -> Arc<SessionPatch> {
         let mut ring = self.lock_ring();
+        self.publish_locked(&mut ring, kind, body)
+    }
+
+    fn try_publish(&self, kind: PatchKind, body: Value) -> Option<Arc<SessionPatch>> {
+        let mut ring = self.lock_ring();
+        if self.retired.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(self.publish_locked(&mut ring, kind, body))
+    }
+
+    fn publish_locked(&self, ring: &mut Ring, kind: PatchKind, body: Value) -> Arc<SessionPatch> {
         // Versions are assigned under the ring lock so the ring stays ordered.
         let version = self.version.fetch_add(1, Ordering::AcqRel) + 1;
-        let patch = Arc::new(SessionPatch {
+        let mut patch = SessionPatch {
             session_key: self.session_key.clone(),
             version,
             kind,
             body,
-        });
+            bytes: 0,
+        };
+        let mut size = PayloadSize::default();
+        patch.bytes = serde_json::to_writer(&mut size, &patch).map_or(usize::MAX, |()| size.0);
+        let patch = Arc::new(patch);
         ring.push(Arc::clone(&patch));
         let _ = self.live.send(Arc::clone(&patch));
         let _ = self.all.send(Arc::clone(&patch));
@@ -158,17 +195,18 @@ impl SessionChannel {
         let ring = self.lock_ring();
         let version = self.version();
         let replayable = since <= version
+            && since >= self.base
             && (since == version
                 || ring
                     .patches
                     .front()
-                    .is_some_and(|(first, _)| first.version <= since + 1));
+                    .is_some_and(|first| first.version <= since + 1));
         if replayable {
             return SyncResult::Patches(
                 ring.patches
                     .iter()
-                    .filter(|(patch, _)| patch.version > since)
-                    .map(|(patch, _)| Arc::clone(patch))
+                    .filter(|patch| patch.version > since)
+                    .map(Arc::clone)
                     .collect(),
             );
         }
@@ -195,6 +233,8 @@ impl SessionChannel {
 pub struct SessionChannels {
     map: Arc<Mutex<HashMap<String, Arc<SessionChannel>>>>,
     all: broadcast::Sender<Arc<SessionPatch>>,
+    /// The highest version a dropped channel reached; new channels start above it.
+    floor: Arc<AtomicU64>,
 }
 
 impl Default for SessionChannels {
@@ -202,11 +242,13 @@ impl Default for SessionChannels {
         Self {
             map: Arc::default(),
             all: broadcast::channel(ALL_SESSIONS_CAPACITY).0,
+            floor: Arc::default(),
         }
     }
 }
 
-/// A reader's hold on a session channel; dropping it releases an idle channel.
+/// A reader's hold on a session channel; the last lease to go drops a channel
+/// nothing was published on.
 pub struct ChannelLease {
     channels: SessionChannels,
     channel: Arc<SessionChannel>,
@@ -233,24 +275,42 @@ impl SessionChannels {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn channel(&self, session_key: &str) -> Arc<SessionChannel> {
-        Arc::clone(
-            self.lock()
-                .entry(session_key.to_owned())
-                .or_insert_with(|| {
-                    Arc::new(SessionChannel::new(
-                        session_key.to_owned(),
-                        self.all.clone(),
-                    ))
-                }),
-        )
+    fn get_or_create(
+        &self,
+        map: &mut HashMap<String, Arc<SessionChannel>>,
+        session_key: &str,
+    ) -> Arc<SessionChannel> {
+        Arc::clone(map.entry(session_key.to_owned()).or_insert_with(|| {
+            Arc::new(SessionChannel::new(
+                session_key.to_owned(),
+                self.floor.load(Ordering::Acquire),
+                self.all.clone(),
+            ))
+        }))
     }
 
-    /// The channel for `session_key`, dropped again with the lease if nothing is published.
+    pub fn channel(&self, session_key: &str) -> Arc<SessionChannel> {
+        let mut map = self.lock();
+        self.get_or_create(&mut map, session_key)
+    }
+
+    /// The channel for `session_key`, held until the lease drops.
     pub fn lease(&self, session_key: &str) -> ChannelLease {
+        let mut map = self.lock();
+        let channel = self.get_or_create(&mut map, session_key);
+        channel.leases.fetch_add(1, Ordering::AcqRel);
         ChannelLease {
             channels: self.clone(),
-            channel: self.channel(session_key),
+            channel,
+        }
+    }
+
+    /// Publishes on the session's current channel, even if an idle one is being dropped.
+    pub fn publish(&self, session_key: &str, kind: PatchKind, body: Value) -> Arc<SessionPatch> {
+        loop {
+            if let Some(patch) = self.channel(session_key).try_publish(kind, body.clone()) {
+                return patch;
+            }
         }
     }
 
@@ -264,31 +324,41 @@ impl SessionChannels {
     }
 
     /// Drops every channel whose key `drop` matches and wakes its readers.
-    pub fn remove_matching(&self, mut drop: impl FnMut(&str) -> bool) {
+    pub fn remove_matching(&self, mut matches: impl FnMut(&str) -> bool) {
         let mut removed = Vec::new();
         self.lock().retain(|key, channel| {
-            let keep = !drop(key);
+            let keep = !matches(key);
             if !keep {
                 removed.push(Arc::clone(channel));
             }
             keep
         });
         for channel in removed {
+            let ring = channel.lock_ring();
+            channel.retired.store(true, Ordering::Release);
+            self.floor.fetch_max(channel.version(), Ordering::AcqRel);
+            drop(ring);
             channel.closed.send_replace(true);
         }
     }
 
     fn release(&self, channel: &Arc<SessionChannel>) {
         let mut map = self.lock();
-        // The map and the releasing lease hold the only references to an idle channel.
-        if map
+        if channel.leases.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return;
+        }
+        if !map
             .get(&channel.session_key)
             .is_some_and(|held| Arc::ptr_eq(held, channel))
-            && Arc::strong_count(channel) == 2
-            && channel.version() == 0
         {
+            return;
+        }
+        let ring = channel.lock_ring();
+        if !channel.published() {
+            channel.retired.store(true, Ordering::Release);
             map.remove(&channel.session_key);
         }
+        drop(ring);
     }
 }
 
@@ -297,6 +367,47 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_plain_reader_does_not_keep_an_idle_channel() {
+        let channels = SessionChannels::default();
+        let lease = channels.lease("s");
+        // A no-wait session.sync or chat.queue.get briefly holds the channel too.
+        let reader = channels.get("s").unwrap();
+        drop(lease);
+        drop(reader);
+        assert!(
+            channels.get("s").is_none(),
+            "the last reader leaked an idle channel"
+        );
+    }
+
+    #[test]
+    fn a_patch_racing_a_release_lands_on_the_live_channel() {
+        let channels = SessionChannels::default();
+        let lease = channels.lease("s");
+        let stale = channels.get("s").unwrap();
+        drop(lease);
+        // `stale` was dropped from the map; publishing must not lose the patch to it.
+        assert!(stale.try_publish(PatchKind::Queue, json!(1)).is_none());
+        let patch = channels.publish("s", PatchKind::Queue, json!(1));
+        assert_eq!(channels.get("s").unwrap().version(), patch.version);
+    }
+
+    #[test]
+    fn a_recreated_channel_sends_old_cursors_a_snapshot() {
+        let channels = SessionChannels::default();
+        for _ in 0..2 {
+            channels.publish("s", PatchKind::Queue, json!(1));
+        }
+        channels.remove_matching(|key| key == "s");
+        let patch = channels.publish("s", PatchKind::Queue, json!(2));
+        assert_eq!(patch.version, 3);
+        assert!(matches!(
+            channels.channel("s").sync(1),
+            SyncResult::Snapshot(_)
+        ));
+    }
 
     fn versions(result: SyncResult) -> Vec<u64> {
         match result {
@@ -374,6 +485,7 @@ mod tests {
             version: 4,
             kind: PatchKind::RunConfig,
             body: json!({}),
+            bytes: 0,
         };
         assert_eq!(
             serde_json::to_value(patch).unwrap(),

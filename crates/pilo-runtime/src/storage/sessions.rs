@@ -295,7 +295,7 @@ pub fn remove_missing_sessions(
     tx: &Transaction<'_>,
     project_id: &str,
     paths: &[String],
-) -> Result<u64, String> {
+) -> Result<(u64, Vec<String>), String> {
     let mut statement = tx
         .prepare("SELECT session_path,pi_session_id FROM sessions WHERE project_id=?1")
         .map_err(|error| error.to_string())?;
@@ -308,12 +308,19 @@ pub fn remove_missing_sessions(
         .map_err(|error| error.to_string())?;
     let paths = paths.iter().map(String::as_str).collect::<HashSet<_>>();
     let mut removed = 0;
+    let mut names = Vec::new();
     for (session_path, pi_session_id) in existing {
         if !paths.contains(session_path.as_str()) {
+            names.extend(session_names(
+                tx,
+                project_id,
+                &session_path,
+                &pi_session_id,
+            )?);
             removed += delete_session_rows(tx, project_id, &session_path, &pi_session_id)? as u64;
         }
     }
-    Ok(removed)
+    Ok((removed, names))
 }
 
 #[cfg(test)]
@@ -355,7 +362,9 @@ mod tests {
         let mut db = session_cleanup_fixture();
         let tx = db.transaction().unwrap();
         assert_eq!(
-            remove_missing_sessions(&tx, "first", &["/kept.jsonl".to_owned()]).unwrap(),
+            remove_missing_sessions(&tx, "first", &["/kept.jsonl".to_owned()])
+                .unwrap()
+                .0,
             1
         );
         tx.commit().unwrap();
