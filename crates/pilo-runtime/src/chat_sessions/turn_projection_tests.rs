@@ -421,13 +421,9 @@ async fn concurrent_publishers_project_the_bus_sequence_order() {
             std::thread::spawn(move || {
                 barrier.wait();
                 for index in 0..32 {
-                    sink.send(text(&format!("{worker}:{index}")));
-                    sink.send(RuntimeEvent::ToolExecutionUpdate {
+                    sink.send(RuntimeEvent::AssistantTextSnapshot {
                         generation: 1,
-                        tool_call_id: format!("{worker}:{index}"),
-                        tool_name: "bash".to_owned(),
-                        args: json!({}),
-                        partial_result: json!({"index": index}),
+                        text: format!("{worker}:{index}"),
                     });
                 }
             })
@@ -885,7 +881,7 @@ async fn prompt_rejected_or_handled_without_a_turn_returns_to_idle() {
 }
 
 #[tokio::test]
-async fn projected_events_leave_host_and_web_payload_bytes_unchanged() {
+async fn projection_only_delta_reaches_patch_without_affecting_client_streams() {
     let file = Jsonl::new(b"{}\n");
     let sink = sink(true);
     prepare(&sink, &file).await;
@@ -898,6 +894,8 @@ async fn projected_events_leave_host_and_web_payload_bytes_unchanged() {
     let mut reference_stream = reference.subscribe_events(limits);
     let mut wired_web = sink.events.subscribe_web();
     let mut reference_web = reference.subscribe_web();
+    let since = sink.events.sessions().channel(&sink.session_key).version();
+    let after = sink.events.latest_sequence();
     for event in [
         user(),
         text("a"),
@@ -911,6 +909,19 @@ async fn projected_events_leave_host_and_web_payload_bytes_unchanged() {
         settled(),
     ] {
         sink.send(event.clone());
+        if matches!(
+            event,
+            RuntimeEvent::AssistantTextDelta { .. }
+                | RuntimeEvent::AssistantThinkingStart { .. }
+                | RuntimeEvent::AssistantThinkingDelta { .. }
+                | RuntimeEvent::AssistantThinkingEnd { .. }
+        ) {
+            assert!(matches!(
+                wired_web.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ));
+            continue;
+        }
         let wired = wired_web.try_recv().unwrap();
         let mut envelope =
             RuntimeEventEnvelope::session("session".to_owned(), "project".to_owned(), event);
@@ -931,7 +942,17 @@ async fn projected_events_leave_host_and_web_payload_bytes_unchanged() {
         serde_json::to_vec(&wired_events).unwrap(),
         serde_json::to_vec(&reference_events).unwrap()
     );
-    assert_eq!(wired_events.len(), 7);
+    assert_eq!(wired_events.len(), 2);
+    let replay = sink.events.replay_after(after).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&replay).unwrap(),
+        serde_json::to_vec(&wired_events).unwrap()
+    );
+    assert!(patches(&sink, since).iter().any(|patch| {
+        patch.kind == PatchKind::Transcript
+            && patch.body["ops"][0]["fields"]["events"][0]["type"] == "assistant_text_delta"
+            && patch.body["ops"][0]["fields"]["events"][0]["delta"] == "a"
+    }));
 }
 
 #[tokio::test]

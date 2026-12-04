@@ -380,6 +380,17 @@ impl RuntimeEventBus {
         is_open: impl FnOnce() -> bool,
         observe: impl FnOnce(&SequencedRuntimeEvent),
     ) {
+        let projection_only = matches!(
+            &event.event,
+            RuntimeEvent::AssistantTextDelta { .. }
+                | RuntimeEvent::AssistantThinkingStart { .. }
+                | RuntimeEvent::AssistantThinkingDelta { .. }
+                | RuntimeEvent::AssistantThinkingEnd { .. }
+                | RuntimeEvent::ToolExecutionStart { .. }
+                | RuntimeEvent::ToolExecutionUpdate { .. }
+                | RuntimeEvent::ToolExecutionEnd { .. }
+                | RuntimeEvent::AssistantUsageUpdate { .. }
+        );
         // Stamp before buffering so live delivery and reconnect replay share the same clock.
         if event.timestamp_ms.is_none()
             && matches!(
@@ -412,7 +423,13 @@ impl RuntimeEventBus {
             if !is_open() {
                 return;
             }
-            let sequence = self.sequence.fetch_add(1, Ordering::AcqRel) + 1;
+            // A projection-only event belongs to the current public cut but
+            // cannot consume a sequence: Web receivers index a contiguous queue.
+            let sequence = if projection_only {
+                self.latest_sequence()
+            } else {
+                self.sequence.fetch_add(1, Ordering::AcqRel) + 1
+            };
             let bytes = match envelope_bytes {
                 Some(base) => base.saturating_add(12 + decimal_digits(sequence)),
                 None => usize::MAX,
@@ -420,51 +437,55 @@ impl RuntimeEventBus {
             // One allocation is shared by replay, the web queue and every reader.
             let sequenced = Arc::new(SequencedRuntimeEvent { sequence, event });
             observe(&sequenced);
-            // Publish under the same lock so concurrent sessions keep sequence order.
-            self.streams
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .publish(&sequenced, bytes);
-            let mut queue = self
-                .web_queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            queue.latest_sequence = sequence;
-            queue.observe_chat_queue(&sequenced);
-            if queue.enabled {
-                // Events above the replay limit leave a gap; the live queue has its own limit.
-                if bytes > WEB_EVENT_REPLAY_MAX_BYTES {
-                    replay.clear();
-                } else {
-                    while replay.events.len() >= WEB_EVENT_REPLAY_CAPACITY
-                        || replay.bytes.saturating_add(bytes) > WEB_EVENT_REPLAY_MAX_BYTES
-                    {
-                        let Some((_, evicted_bytes)) = replay.events.pop_front() else {
-                            break;
-                        };
-                        replay.bytes -= evicted_bytes;
+            if !projection_only {
+                // Publish under the same lock so concurrent sessions keep sequence order.
+                self.streams
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .publish(&sequenced, bytes);
+                let mut queue = self
+                    .web_queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                queue.latest_sequence = sequence;
+                queue.observe_chat_queue(&sequenced);
+                if queue.enabled {
+                    // Events above the replay limit leave a gap; the live queue has its own limit.
+                    if bytes > WEB_EVENT_REPLAY_MAX_BYTES {
+                        replay.clear();
+                    } else {
+                        while replay.events.len() >= WEB_EVENT_REPLAY_CAPACITY
+                            || replay.bytes.saturating_add(bytes) > WEB_EVENT_REPLAY_MAX_BYTES
+                        {
+                            let Some((_, evicted_bytes)) = replay.events.pop_front() else {
+                                break;
+                            };
+                            replay.bytes -= evicted_bytes;
+                        }
+                        replay.bytes += bytes;
+                        replay.events.push_back((Arc::clone(&sequenced), bytes));
                     }
-                    replay.bytes += bytes;
-                    replay.events.push_back((Arc::clone(&sequenced), bytes));
-                }
-                if self.web_sender.receiver_count() == 0 || bytes > WEB_EVENT_CHANNEL_MAX_BYTES {
-                    queue.buffer.clear();
-                } else {
-                    while queue.buffer.events.len() >= WEB_EVENT_CHANNEL_CAPACITY
-                        || queue.buffer.bytes.saturating_add(bytes) > WEB_EVENT_CHANNEL_MAX_BYTES
+                    if self.web_sender.receiver_count() == 0 || bytes > WEB_EVENT_CHANNEL_MAX_BYTES
                     {
-                        let Some((_, evicted_bytes)) = queue.buffer.events.pop_front() else {
-                            break;
-                        };
-                        queue.buffer.bytes -= evicted_bytes;
+                        queue.buffer.clear();
+                    } else {
+                        while queue.buffer.events.len() >= WEB_EVENT_CHANNEL_CAPACITY
+                            || queue.buffer.bytes.saturating_add(bytes)
+                                > WEB_EVENT_CHANNEL_MAX_BYTES
+                        {
+                            let Some((_, evicted_bytes)) = queue.buffer.events.pop_front() else {
+                                break;
+                            };
+                            queue.buffer.bytes -= evicted_bytes;
+                        }
+                        queue.buffer.bytes += bytes;
+                        queue
+                            .buffer
+                            .events
+                            .push_back((Arc::clone(&sequenced), bytes));
                     }
-                    queue.buffer.bytes += bytes;
-                    queue
-                        .buffer
-                        .events
-                        .push_back((Arc::clone(&sequenced), bytes));
+                    let _ = self.web_sender.send(());
                 }
-                let _ = self.web_sender.send(());
             }
             (sequenced, bytes)
         };
@@ -608,9 +629,9 @@ mod tests {
         bus.send(RuntimeEventEnvelope::session(
             "chat-1".to_owned(),
             "project-1".to_owned(),
-            RuntimeEvent::AssistantTextDelta {
+            RuntimeEvent::AssistantTextSnapshot {
                 generation: 1,
-                delta: "hello".to_owned(),
+                text: "hello".to_owned(),
             },
         ));
 
@@ -627,35 +648,21 @@ mod tests {
         assert_eq!(bus.latest_sequence(), 1);
     }
 
-    #[tokio::test]
-    async fn thinking_timestamps_are_shared_by_live_delivery_and_replay() {
+    #[test]
+    fn thinking_events_are_timestamped_for_the_observer() {
         let bus = RuntimeEventBus::default();
-        let mut receiver = bus.subscribe_web();
-
-        bus.send(RuntimeEventEnvelope::session(
-            "chat-1".to_owned(),
-            "project-1".to_owned(),
+        for event in [
             RuntimeEvent::AssistantThinkingStart { generation: 1 },
-        ));
-        let start = receiver.recv().await.unwrap();
-        let started_at_ms = start.event.timestamp_ms.unwrap();
-        assert!(started_at_ms > 0);
-
-        bus.send(RuntimeEventEnvelope::session(
-            "chat-1".to_owned(),
-            "project-1".to_owned(),
             RuntimeEvent::AssistantThinkingEnd { generation: 1 },
-        ));
-        let end = receiver.recv().await.unwrap();
-        assert!(end.event.timestamp_ms.is_some());
-
-        let replay = bus.replay_after(0).unwrap();
-        assert_eq!(replay[0].event, start.event);
-        assert_eq!(replay[1].event, end.event);
-        assert_eq!(
-            serde_json::to_value(&replay[0]).unwrap()["timestampMs"],
-            serde_json::json!(started_at_ms)
-        );
+        ] {
+            bus.send_observed(
+                RuntimeEventEnvelope::global(event),
+                || true,
+                |event| {
+                    assert!(event.event.timestamp_ms.unwrap() > 0);
+                },
+            );
+        }
     }
 
     #[test]
@@ -670,10 +677,13 @@ mod tests {
             },
         );
         event.timestamp_ms = Some(1_000);
-        bus.send(event);
-
-        let replay = bus.replay_after(0).unwrap();
-        assert_eq!(replay[0].event.timestamp_ms, Some(1_000));
+        bus.send_observed(
+            event,
+            || true,
+            |event| {
+                assert_eq!(event.event.timestamp_ms, Some(1_000));
+            },
+        );
     }
 
     #[test]
@@ -709,9 +719,9 @@ mod tests {
                 scope.spawn(move || {
                     for generation in 0..64 {
                         bus.send(RuntimeEventEnvelope::global(
-                            RuntimeEvent::AssistantTextDelta {
+                            RuntimeEvent::AssistantTextSnapshot {
                                 generation,
-                                delta: "x".to_owned(),
+                                text: "x".to_owned(),
                             },
                         ));
                     }

@@ -18,7 +18,7 @@ use super::*;
 use crate::{
     Runtime,
     chat_sessions::{ChatProcess, event_sink::ChatEventSink},
-    events::{EventBatch, EventQueueLimits, EventStream, RuntimeEventSink, SequencedRuntimeEvent},
+    events::{RuntimeEventSink, SyncResult},
     host_paths::HostPaths,
     pi_events::PiEventAdapter,
 };
@@ -30,7 +30,6 @@ struct Fixture {
     path: PathBuf,
     adapter: PiEventAdapter,
     parent: Option<String>,
-    stream: EventStream,
 }
 
 impl Fixture {
@@ -72,10 +71,6 @@ impl Fixture {
             .await
             .processes
             .insert("session".to_owned(), process);
-        let stream = runtime.subscribe_events(EventQueueLimits {
-            max_events: 20000,
-            max_bytes: 64 * 1024 * 1024,
-        });
         Self {
             runtime,
             sink,
@@ -83,7 +78,6 @@ impl Fixture {
             path,
             adapter: PiEventAdapter::default(),
             parent: None,
-            stream,
         }
     }
 
@@ -136,12 +130,33 @@ impl Fixture {
             .unwrap()
     }
 
-    fn events(&mut self) -> Vec<Arc<SequencedRuntimeEvent>> {
+    fn events_after(&self, version: u64) -> Vec<Value> {
+        let SyncResult::Patches(patches) =
+            self.sink.events.sessions().channel("session").sync(version)
+        else {
+            panic!("lost proof patches after {version}");
+        };
         let mut events = Vec::new();
-        while let Some(batch) = self.stream.try_next_batch(10000) {
-            match batch {
-                EventBatch::Events(batch) => events.extend(batch),
-                other => panic!("lost proof events: {other:?}"),
+        for patch in patches {
+            for op in patch.body["ops"].as_array().into_iter().flatten() {
+                match op["op"].as_str().unwrap() {
+                    "append_turn" => {
+                        events.extend(op["turn"]["events"].as_array().unwrap().iter().cloned())
+                    }
+                    "update_turn" => {
+                        events.extend(
+                            op["fields"]["events"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .cloned(),
+                        );
+                        if let Some(settled) = op["fields"].get("settled") {
+                            events.push(settled.clone());
+                        }
+                    }
+                    other => panic!("unexpected proof operation {other}"),
+                }
             }
         }
         events
@@ -384,7 +399,7 @@ impl Document {
     }
 }
 
-fn replay(snapshot: &TranscriptSnapshot, later: &[Arc<SequencedRuntimeEvent>]) -> Document {
+fn replay(snapshot: &TranscriptSnapshot, later: &[Value]) -> Document {
     assert!(!matches!(snapshot.live, TurnLive::Truncated));
     let mut document = Document::history(&snapshot.history);
     if let TurnLive::Active { events } = &snapshot.live {
@@ -392,13 +407,8 @@ fn replay(snapshot: &TranscriptSnapshot, later: &[Arc<SequencedRuntimeEvent>]) -
             document.apply(&serde_json::to_value(&**event).unwrap());
         }
     }
-    for event in later
-        .iter()
-        .filter(|event| event.sequence > snapshot.event_sequence)
-    {
-        if event.event.session_key.as_deref() == Some(&snapshot.session_key) {
-            document.apply(&serde_json::to_value(&event.event.event).unwrap());
-        }
+    for event in later {
+        document.apply(event);
     }
     document
 }
@@ -439,10 +449,13 @@ async fn fake_pi_persists_after_publication_and_every_cut_replays_exactly() {
     fixture.publish(json!({"type":"agent_settled"}));
     snapshots.push(("idle", fixture.snapshot().await));
     let expected = Document::history(&fixture.snapshot().await.history);
-    let later = fixture.events();
     assert_eq!(expected.messages.len(), 2);
     for (point, snapshot) in &snapshots {
-        assert_eq!(replay(snapshot, &later), expected, "{point}");
+        assert_eq!(
+            replay(snapshot, &fixture.events_after(snapshot.version)),
+            expected,
+            "{point}"
+        );
     }
     let wire = serde_json::to_value(&snapshots[0].1).unwrap();
     assert!(wire.get("eventSequence").is_some());
@@ -633,7 +646,10 @@ async fn publish_during_active_read_is_above_the_cut_and_idle_read_retries() {
     fixture.end_message(assistant("read complete", false));
     fixture.publish(json!({"type":"agent_settled"}));
     let final_history = Document::history(&fixture.snapshot().await.history);
-    assert_eq!(replay(&snapshot, &fixture.events()), final_history);
+    assert_eq!(
+        replay(&snapshot, &fixture.events_after(snapshot.version)),
+        final_history
+    );
     let mut calls = 0;
     let snapshot = fixture
         .sink
@@ -866,9 +882,13 @@ async fn real_pi_transcript_snapshot_proof() {
         let settled = fixture.snapshot().await;
         assert_eq!(settled.live, TurnLive::Idle);
         let expected = Document::history(&settled.history);
-        let events = fixture.events();
         for (point, snapshot) in snapshots.drain(..) {
             let truncated = matches!(snapshot.live, TurnLive::Truncated);
+            let events = if truncated {
+                Vec::new()
+            } else {
+                fixture.events_after(snapshot.version)
+            };
             let actual = if truncated {
                 assert_eq!(point, "queued_follow_up");
                 Document::history(&fixture.snapshot().await.history)
@@ -877,7 +897,7 @@ async fn real_pi_transcript_snapshot_proof() {
             };
             assert_eq!(actual, expected, "real Pi: {point}");
             results.push(json!({"scenario":scenario,"point":point,"eventSequence":snapshot.event_sequence,"live":if truncated {"truncated"}else if matches!(snapshot.live,TurnLive::Idle){"idle"}else{"active"},"exactReplay":!truncated,"freshHistoryResyncVerified":truncated,"matchedFinalTranscript":true}));
-            captures.push(json!({"scenario":scenario,"point":point,"snapshot":snapshot,"laterEvents":events.iter().filter(|event|event.sequence>snapshot.event_sequence).collect::<Vec<_>>(),"freshHistory":settled.history,"replayedTranscript":actual,"expectedTranscript":expected}));
+            captures.push(json!({"scenario":scenario,"point":point,"snapshot":snapshot,"laterEvents":events,"freshHistory":settled.history,"replayedTranscript":actual,"expectedTranscript":expected}));
         }
     }
     assert!(queued, "queued follow-up was not observed");
