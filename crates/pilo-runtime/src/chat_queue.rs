@@ -697,6 +697,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_old_interrupt_checks_its_instance_under_the_registry_lock() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = r#"["p","s"]"#;
+        let queues = runtime.chat_sessions.queues();
+        let start = Arc::new(tokio::sync::watch::Sender::new(false));
+        let mut interrupt = Box::pin(interrupt_now(&runtime, key.into()));
+        runtime
+            .chat_sessions
+            .with_pending_starts(async |pending| {
+                poll_pending(interrupt.as_mut()).await;
+                queues.forget_session("p", &["s"]);
+                pending.insert(key.into(), Arc::downgrade(&start));
+            })
+            .await;
+        assert!(interrupt.await.is_err());
+        assert!(
+            !*start.borrow(),
+            "old stop cancelled the successor after passing ensure_open"
+        );
+    }
+
+    #[tokio::test]
     async fn an_old_interrupt_cannot_cancel_its_successors_start() {
         let runtime = Runtime::in_memory_for_test();
         let key = r#"["p","s"]"#;

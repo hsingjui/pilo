@@ -1339,6 +1339,62 @@ mod tests {
     }
 
     #[test]
+    fn a_late_write_after_an_index_delete_does_not_restore_its_queue() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        let queues = ChatQueues::default();
+        queues.initialize(db.clone(), RuntimeEventBus::for_host());
+        rt.block_on(async {
+            let key = r#"["p","/s.jsonl"]"#;
+            queues.update(key, |queue| {
+                queue.push(
+                    entry(
+                        "late",
+                        QueueKind::FollowUp,
+                        "late",
+                        QueueEntryState::Pending,
+                    ),
+                    "r".into(),
+                );
+                (true, ())
+            });
+            let instance = queues.instance(key).unwrap();
+            db.write_blocking(|db| {
+                let tx = db.transaction().map_err(|error| error.to_string())?;
+                assert_eq!(storage::remove_missing_sessions(&tx, "p", &[])?.0, 1);
+                tx.commit().map_err(|error| error.to_string())
+            })
+            .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    if instance
+                        .stored
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .written
+                        >= 1
+                    {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("late persistence did not finish");
+            let restarted = ChatQueues::default();
+            restarted.initialize(db, RuntimeEventBus::for_host());
+            assert!(
+                restarted.snapshot(key).0.is_empty(),
+                "late persist restored a queue after index deletion"
+            );
+        });
+    }
+
+    #[test]
     fn a_rebuild_does_not_resend_unconfirmed_entries() {
         let mut queue = SessionQueue::default();
         queue.push(

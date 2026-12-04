@@ -314,6 +314,15 @@ impl ChatSessions {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) async fn with_pending_starts(
+        &self,
+        run: impl AsyncFnOnce(&mut HashMap<String, Weak<watch::Sender<bool>>>),
+    ) {
+        let mut registry = self.registry.lock().await;
+        run(&mut registry.pending_starts).await;
+    }
+
     async fn process(
         &self,
         project: &Project,
