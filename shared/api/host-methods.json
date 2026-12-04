@@ -1650,11 +1650,176 @@
 					"name": "sessionKey",
 					"optional": false,
 					"type": "String"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "chat.prompt",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
 				},
 				{
-					"name": "queueOwner",
-					"optional": true,
-					"type": "Option<String>"
+					"name": "command",
+					"optional": false,
+					"type": "Value"
+				},
+				{
+					"name": "clientRequestId",
+					"optional": false,
+					"type": "String"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "chat.queue.enqueue",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "kind",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "submission",
+					"optional": false,
+					"type": "Value"
+				},
+				{
+					"name": "clientRequestId",
+					"optional": false,
+					"type": "String"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "chat.queue.update",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "entryId",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "submission",
+					"optional": false,
+					"type": "Value"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "chat.queue.remove",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "entryId",
+					"optional": false,
+					"type": "String"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "chat.queue.clear",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "chat.queue.resend",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "entryId",
+					"optional": false,
+					"type": "String"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "chat.queue.get",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				}
+			],
+			"scope": "chat",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "session.sync",
+			"params": [
+				{
+					"name": "sessionKey",
+					"optional": false,
+					"type": "String"
+				},
+				{
+					"name": "since",
+					"optional": false,
+					"type": "u64"
 				}
 			],
 			"scope": "chat",
