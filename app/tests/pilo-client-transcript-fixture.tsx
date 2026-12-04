@@ -1,9 +1,9 @@
 import { mount, signal, Text, View } from "nsh";
 import { ChatFixture, Pilo } from "app/native";
 
-import type { PiloClientEvent } from "@shared/api/pilo-client";
 import type { ChatTranscriptSnapshot } from "@shared/api/host-methods";
 import { createNativeHostClient } from "../client/native-transport";
+import { waitForTranscriptPatch } from "./transcript-patch-fixture";
 
 const projectId = "chat-fixture";
 const sessionKey = "nsh-client-transcript-fixture";
@@ -32,19 +32,6 @@ const said = (snapshot: ChatTranscriptSnapshot, text: string) =>
 async function run() {
 	const fixture = new ChatFixture(false);
 	const client = createNativeHostClient(new Pilo(fixture.dataDir()));
-	const received: PiloClientEvent[] = [];
-	let wake = () => {};
-	/** The session's first streamed reply text, once the listener has it. */
-	const replyDelta = async (key: string) => {
-		for (;;) {
-			const event = received.find(
-				(event) =>
-					event.type === "assistant_text_delta" && event.sessionKey === key,
-			);
-			if (event) return event;
-			await new Promise<void>((resolve) => (wake = resolve));
-		}
-	};
 	const prompt = (key: string, truncate = false) =>
 		// The fixture's stand-in for Pi leaves a turn open on this command id.
 		client.sendChatCommand(key, {
@@ -53,14 +40,6 @@ async function run() {
 			message: "new question",
 		});
 	try {
-		// Subscribed before any snapshot, as the cut requires.
-		await client.connectEvents({
-			onMessage: (message) => {
-				if (message.type === "events") received.push(...message.events);
-				wake();
-			},
-			onStatus: () => wake(),
-		});
 		await expectError(
 			client.chatTranscriptSnapshot(sessionKey),
 			"chat session is not running",
@@ -95,13 +74,21 @@ async function run() {
 		);
 
 		await prompt(sessionKey);
-		const delta = await replyDelta(sessionKey);
+		const version = await waitForTranscriptPatch(
+			client,
+			sessionKey,
+			idle.version,
+			(op) =>
+				op.op === "update_turn" &&
+				op.fields.events?.some(
+					(event) => event.type === "assistant_text_delta",
+				) === true,
+		);
 		const active = await client.chatTranscriptSnapshot(sessionKey);
 		assert(
 			active.generation === generation &&
 				active.live.type === "active" &&
-				// The cut covers the reply text the listener already has.
-				active.eventSequence >= delta.sequence &&
+				active.version >= version &&
 				active.live.events.some(
 					(event) =>
 						event.type === "user_message_start" &&
@@ -139,7 +126,7 @@ async function run() {
 			truncated.sessionKey === unsavedKey &&
 				truncated.generation === unsaved.generation &&
 				truncated.live.type === "truncated" &&
-				truncated.eventSequence > delta.sequence &&
+				truncated.eventSequence > active.eventSequence &&
 				truncated.history.fingerprint === null &&
 				truncated.history.history.events.length === 0,
 			`unexpected truncated snapshot: ${JSON.stringify(truncated)}`,

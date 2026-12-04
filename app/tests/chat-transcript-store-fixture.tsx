@@ -1,11 +1,11 @@
 import { mount, signal, Text, View } from "nsh";
 import { ChatFixture, Pilo } from "app/native";
 
-import type { PiloClientEvent } from "@shared/api/pilo-client";
 import type { ConversationReducerContext } from "@shared/chat/conversation-types";
 import { createNativeHostClient } from "../client/native-transport";
 import { AppStore } from "../state/app-store";
 import { ChatTranscriptStore } from "../state/chat-transcript-store";
+import { waitForTranscriptPatch } from "./transcript-patch-fixture";
 
 const projectId = "chat-fixture";
 const savedKey = "nsh-transcript-store-fixture";
@@ -53,19 +53,13 @@ async function run() {
 		JSON.stringify(texts()) === JSON.stringify(expected);
 	const describe = () =>
 		JSON.stringify({ ...chat.state(), snapshots, histories });
-	// A second listener, to know what the runtime has sent so far.
-	const received: PiloClientEvent[] = [];
-	let wake = () => {};
 	const until = async (done: () => boolean, what: string) => {
 		const deadline = Date.now() + 10_000;
 		while (!done()) {
 			if (Date.now() > deadline) {
 				throw new Error(`${what} never happened: ${describe()}`);
 			}
-			await new Promise<void>((resolve) => {
-				wake = resolve;
-				setTimeout(resolve, 20);
-			});
+			await new Promise<void>((resolve) => setTimeout(resolve, 20));
 		}
 	};
 	const prompt = (sessionKey: string) =>
@@ -78,13 +72,6 @@ async function run() {
 	try {
 		await app.start();
 		assert(app.state().status.type === "ready", "the app did not start");
-		await client.connectEvents({
-			onMessage: (message) => {
-				if (message.type === "events") received.push(...message.events);
-				wake();
-			},
-			onStatus: () => wake(),
-		});
 
 		// A chat with no Pi and no session file is empty, and opening it
 		// starts none.
@@ -163,15 +150,17 @@ async function run() {
 			sessionKey: unsavedKey,
 			noSession: true,
 		});
+		const { version } = await client.chatTranscriptSnapshot(unsavedKey);
 		await prompt(unsavedKey);
-		await until(
-			() =>
-				received.some(
-					(event) =>
-						event.type === "assistant_text_delta" &&
-						event.sessionKey === unsavedKey,
-				),
-			"the unsaved chat's reply",
+		await waitForTranscriptPatch(
+			client,
+			unsavedKey,
+			version,
+			(op) =>
+				op.op === "update_turn" &&
+				op.fields.events?.some(
+					(event) => event.type === "assistant_text_delta",
+				) === true,
 		);
 		await chat.open({ sessionKey: unsavedKey, projectId }, app.connected);
 		assert(

@@ -10,7 +10,6 @@ type ChatEvent = {
 	type: string;
 	sessionKey?: string;
 	message?: unknown;
-	delta?: string;
 	text?: string;
 };
 
@@ -67,7 +66,6 @@ async function smokeTurn(pilo: Pilo) {
 				throw new Error(response.error ?? "prompt failed");
 			}
 		}
-		if (event.type === "assistant_text_delta") reply += event.delta ?? "";
 		if (event.type === "assistant_text_snapshot") reply = event.text ?? "";
 		return event.type === "assistant_message_end";
 	});

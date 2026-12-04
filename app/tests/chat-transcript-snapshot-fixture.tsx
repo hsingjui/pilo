@@ -4,12 +4,14 @@ import { createNativeHostClient } from "../client/native-transport";
 import type { PiloRuntimeEvent } from "@shared/api/pi-runtime-types";
 import type { SessionHistoryResult } from "@shared/api/sessions-types";
 import type { ConversationEvent } from "@shared/chat/conversation-types";
+import { waitForTranscriptPatch } from "./transcript-patch-fixture";
 
 const key = "nsh-transcript-snapshot";
 const status = signal("checking transcript snapshots");
 type Event = PiloRuntimeEvent & { sequence: number };
 type Snapshot = {
 	eventSequence: number;
+	version: number;
 	sessionKey: string;
 	generation: number;
 	history: SessionHistoryResult;
@@ -133,15 +135,20 @@ async function fake(pilo: Pilo, fixture: ChatFixture) {
 		});
 	}
 	await prompt(key, "fixture-transcript-turn");
-	const delta = await waitFor(
-		pilo,
+	const version = await waitForTranscriptPatch(
+		hostClient,
 		key,
-		(event) => event.type === "assistant_text_delta",
+		idle.version,
+		(op) =>
+			op.op === "update_turn" &&
+			op.fields.events?.some(
+				(event) => event.type === "assistant_text_delta",
+			) === true,
 	);
 	const active = await snapshot(pilo, key, generation);
 	if (
 		active.live.type !== "active" ||
-		active.eventSequence < delta.sequence ||
+		active.version < version ||
 		JSON.stringify(active.history.history.events) !==
 			JSON.stringify(history.events) ||
 		!active.live.events.some(
@@ -172,7 +179,7 @@ async function fake(pilo: Pilo, fixture: ChatFixture) {
 	}
 	if (
 		truncated.live.type !== "truncated" ||
-		truncated.eventSequence <= delta.sequence ||
+		truncated.eventSequence <= active.eventSequence ||
 		truncated.history.fingerprint !== null ||
 		truncated.history.history.events.length !== 0
 	) {
@@ -261,7 +268,16 @@ async function real(pilo: Pilo) {
 		message:
 			"Write exactly 50 numbered lines of plain text, each about a different imaginary bakery. Give each line one short complete sentence. No tools, explanations or markdown fences.",
 	});
-	await waitFor(pilo, key, (event) => event.type === "assistant_text_delta");
+	await waitForTranscriptPatch(
+		hostClient,
+		key,
+		base.version,
+		(op) =>
+			op.op === "update_turn" &&
+			op.fields.events?.some(
+				(event) => event.type === "assistant_text_delta",
+			) === true,
+	);
 	const cut = await snapshot(pilo, key, generation);
 	if (
 		cut.live.type !== "active" ||
@@ -271,16 +287,13 @@ async function real(pilo: Pilo) {
 			`the real Pi cut did not capture live text (live: ${cut.live.type})`,
 		);
 	}
-	const later: Event[] = [];
-	await waitFor(pilo, key, (event) => {
-		if (
-			!("generation" in event) ||
-			event.generation !== generation ||
-			event.sequence <= cut.eventSequence
-		)
-			return false;
-		later.push(event);
-		return event.type === "assistant_message_end";
+	const later: PiloRuntimeEvent[] = [];
+	await waitForTranscriptPatch(hostClient, key, cut.version, (op) => {
+		if (op.op !== "update_turn")
+			throw new Error(`unexpected patch after the real Pi cut: ${op.op}`);
+		later.push(...(op.fields.events ?? []));
+		if (op.fields.settled) later.push(op.fields.settled);
+		return op.fields.settled?.type === "assistant_message_end";
 	});
 	if (!later.some((event) => event.type === "assistant_text_delta")) {
 		throw new Error(

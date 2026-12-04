@@ -391,9 +391,9 @@ mod tests {
         runtime.events.send(RuntimeEventEnvelope::session(
             "s".into(),
             "p".into(),
-            RuntimeEvent::AssistantTextDelta {
+            RuntimeEvent::AssistantTextSnapshot {
                 generation: 1,
-                delta: "x".repeat(101),
+                text: "x".repeat(101),
             },
         ));
         send(&runtime.events);
@@ -526,9 +526,9 @@ mod tests {
         let envelope = RuntimeEventEnvelope::session(
             "s".into(),
             "p".into(),
-            RuntimeEvent::AssistantTextDelta {
+            RuntimeEvent::AssistantTextSnapshot {
                 generation: 1,
-                delta: "hello".into(),
+                text: "hello".into(),
             },
         );
         runtime.events.send(envelope.clone());
