@@ -1367,3 +1367,94 @@ async fn v2_call_gzips_large_bootstrap_responses_over_http() {
 
     host.cleanup().await;
 }
+
+#[tokio::test]
+async fn queue_patches_reach_session_subscribers_and_retries_are_idempotent() {
+    let host = TestHost::start_with_local_projects("session-queue").await;
+    let (token, _) = host.pair("Workspace").await;
+    let dir = host.root.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let call = |method: &'static str, params: Value| {
+        let token = token.clone();
+        let port = host.port;
+        async move {
+            let (status, body) = http_json(
+                port,
+                "POST",
+                &format!("/api/v2/call/{method}"),
+                Some(&token),
+                None,
+                &params,
+            )
+            .await;
+            assert_eq!(status, 200, "{method} failed: {body}");
+            body["result"].clone()
+        }
+    };
+    let project = call(
+        "project.add",
+        json!({ "connectionId": "local", "path": dir }),
+    )
+    .await;
+    let session_key = json!([project["id"], dir.join("s.jsonl")]).to_string();
+
+    let mut web = WsClient::connect(host.port, "/api/v2/events", &token).await;
+    assert_eq!(web.recv_json().await["type"], "hello");
+    web.send_text(&json!({ "type": "session.subscribe", "sessionKey": session_key, "since": 0 }))
+        .await;
+    let enqueue = json!({
+        "sessionKey": session_key,
+        "kind": "follow_up",
+        "submission": { "text": "next step" },
+        "clientRequestId": "req-1",
+    });
+    let receipt = call("chat.queue.enqueue", enqueue.clone()).await;
+    let entry_id = receipt["entryId"].as_str().unwrap().to_owned();
+
+    let mut patches = Vec::new();
+    while patches.len() < 2 {
+        let message = web.recv_json().await;
+        if message["type"] == "session.patch" {
+            patches.push(message);
+        }
+    }
+    assert_eq!(patches[0]["version"], 1);
+    assert_eq!(patches[0]["kind"], "queue");
+    assert_eq!(patches[0]["body"]["entries"][0]["id"], entry_id.as_str());
+    // No Pi runs this session, so the Host marks the entry failed instead of losing it.
+    assert_eq!(patches[1]["version"], 2);
+    assert_eq!(patches[1]["body"]["entries"][0]["state"]["type"], "failed");
+
+    // A client that lost the reply retries with the same request id.
+    let retried = call("chat.queue.enqueue", enqueue).await;
+    assert_eq!(retried["entryId"], entry_id.as_str());
+    let queue = call("chat.queue.get", json!({ "sessionKey": session_key })).await;
+    assert_eq!(queue["entries"].as_array().unwrap().len(), 1);
+
+    let removed = call(
+        "chat.queue.remove",
+        json!({ "sessionKey": session_key, "entryId": entry_id }),
+    )
+    .await;
+    assert_eq!(removed["version"], 3);
+    let cleared = loop {
+        let message = web.recv_json().await;
+        if message["type"] == "session.patch" {
+            break message;
+        }
+    };
+    assert_eq!(
+        (cleared["version"].clone(), cleared["body"].clone()),
+        (json!(3), json!({ "entries": [] }))
+    );
+    let synced = call(
+        "session.sync",
+        json!({ "sessionKey": session_key, "since": 1 }),
+    )
+    .await;
+    assert_eq!(synced["type"], "session.patch");
+    assert_eq!(synced["patches"].as_array().unwrap().len(), 2);
+
+    drop(web);
+    host.cleanup().await;
+}

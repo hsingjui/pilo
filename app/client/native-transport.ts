@@ -11,14 +11,24 @@ import type {
 	PiloClientEventMessage,
 	PiloClientEventOptions,
 } from "@shared/api/pilo-client";
+import type { SessionPatch } from "@shared/api/host-methods";
 
 const EVENT_BATCH_SIZE = 256;
 const TERMINAL_EVENT_BATCH_SIZE = 256;
 
-type NativeEventBatch =
-	| { type: "events"; events: PiloClientEvent[] }
-	| { type: "gap"; firstMissed: number; lastMissed: number }
-	| { type: "closed" };
+/** Session patches ride beside a batch with their own per-session versions. */
+type NativeSessionPatches = {
+	sessionPatches?: SessionPatch[];
+	/** Set when patches were missed; resync shown sessions with `session.sync`. */
+	sessionResync?: boolean;
+};
+
+type NativeEventBatch = NativeSessionPatches &
+	(
+		| { type: "events"; events: PiloClientEvent[] }
+		| { type: "gap"; firstMissed: number; lastMissed: number }
+		| { type: "closed" }
+	);
 
 /** The native methods `NativeTransport` requires; tests can pass a stand-in. */
 export type NativeHostBackend = Pick<

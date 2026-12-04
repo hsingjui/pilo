@@ -139,6 +139,18 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
            title_override TEXT,
            updated_at_ms INTEGER NOT NULL
          );
+         CREATE TABLE IF NOT EXISTS session_queue (
+           project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+           session_key TEXT NOT NULL,
+           entry_id TEXT NOT NULL,
+           position INTEGER NOT NULL,
+           kind TEXT NOT NULL,
+           submission_json TEXT NOT NULL,
+           owner TEXT NOT NULL,
+           state TEXT NOT NULL,
+           created_at_ms INTEGER NOT NULL,
+           PRIMARY KEY(project_id, session_key, entry_id)
+         );
          CREATE TABLE IF NOT EXISTS session_read_revision (
            id INTEGER PRIMARY KEY CHECK(id=1),
            revision INTEGER NOT NULL
@@ -178,6 +190,21 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
     )
     .map_err(|error| format!("failed to initialize Pilo SQLite schema: {error}"))?;
     ensure_session_project_keys(db)?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_queue_tombstones (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+           session_key TEXT NOT NULL,
+           UNIQUE(project_id, session_key)
+         );",
+    )
+    .map_err(|error| error.to_string())?;
+    if !column_exists(db, "session_queue", "instance_id")? {
+        db.execute_batch(
+            "ALTER TABLE session_queue ADD COLUMN instance_id INTEGER NOT NULL DEFAULT 0;",
+        )
+        .map_err(|error| error.to_string())?;
+    }
     if !column_exists(db, "session_ui_state", "archived_at_ms")? {
         db.execute_batch("ALTER TABLE session_ui_state ADD COLUMN archived_at_ms INTEGER;")
             .map_err(|error| error.to_string())?;
@@ -204,6 +231,23 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn the_instance_migration_keeps_older_queue_rows() {
+    let db = SqliteConnection::open_in_memory().unwrap();
+    initialize_schema(&db).unwrap();
+    db.execute_batch(
+        "ALTER TABLE session_queue DROP COLUMN instance_id;
+         INSERT INTO connections(id,name,kind_json,updated_at_ms) VALUES('local','Local','{\"type\":\"local\"}',0);
+         INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms) VALUES('p','local','P','/p','{}',0,0);
+         INSERT INTO session_queue(project_id,session_key,entry_id,position,kind,submission_json,owner,state,created_at_ms)
+         VALUES('p','key','legacy',0,'follow_up','{\"text\":\"legacy\"}','device','observed_by_pi',0);"
+    ).unwrap();
+    initialize_schema(&db).unwrap();
+    let rows = super::session_queue::list_session_queues(&db).unwrap();
+    assert_eq!((rows[0].2, rows[0].3.entry_id.as_str()), (0, "legacy"));
 }
 
 // Paths are local to a connection, not globally unique. Keep indexed UI preferences

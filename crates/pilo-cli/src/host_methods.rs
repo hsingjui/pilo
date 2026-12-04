@@ -607,6 +607,7 @@ pub const SESSION_SEND: Method = Method {
         Param { name: "projectId", ty: "String", optional: false },
         Param { name: "sessionId", ty: "String", optional: false },
         Param { name: "message", ty: "String", optional: false },
+        Param { name: "clientRequestId", ty: "Option<String>", optional: true },
     ],
 };
 
@@ -694,6 +695,64 @@ pub const CHAT_INTERRUPT: Method = Method {
     ],
 };
 
+pub const CHAT_QUEUE_ENQUEUE: Method = Method {
+    name: "chat.queue.enqueue",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "kind", ty: "String", optional: false },
+        Param { name: "submission", ty: "Value", optional: false },
+        Param { name: "clientRequestId", ty: "String", optional: false },
+    ],
+};
+
+pub const CHAT_QUEUE_UPDATE: Method = Method {
+    name: "chat.queue.update",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "entryId", ty: "String", optional: false },
+        Param { name: "submission", ty: "Value", optional: false },
+    ],
+};
+
+pub const CHAT_QUEUE_REMOVE: Method = Method {
+    name: "chat.queue.remove",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "entryId", ty: "String", optional: false },
+    ],
+};
+
+pub const CHAT_QUEUE_CLEAR: Method = Method {
+    name: "chat.queue.clear",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+    ],
+};
+
+pub const CHAT_QUEUE_RESEND: Method = Method {
+    name: "chat.queue.resend",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "entryId", ty: "String", optional: false },
+    ],
+};
+
+pub const CHAT_QUEUE_GET: Method = Method {
+    name: "chat.queue.get",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+    ],
+};
+
+pub const SESSION_SYNC: Method = Method {
+    name: "session.sync",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "since", ty: "u64", optional: false },
+        Param { name: "waitMs", ty: "Option<u64>", optional: true },
+    ],
+};
+
 pub const CHAT_STATE: Method = Method {
     name: "chat.state",
     params: &[
@@ -714,6 +773,7 @@ pub const CHAT_RPC: Method = Method {
     params: &[
         Param { name: "sessionKey", ty: "String", optional: false },
         Param { name: "command", ty: "Value", optional: false },
+        Param { name: "clientRequestId", ty: "Option<String>", optional: true },
     ],
 };
 

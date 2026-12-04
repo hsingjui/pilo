@@ -12,7 +12,7 @@ use nsh_core::{
 use pilo_runtime::{
     Runtime, TERMINAL_QUEUE_MAX_BYTES, TerminalEventStream,
     appearance::system_font_families,
-    events::{EventQueueLimits, EventStream},
+    events::{EventBatch, EventQueueLimits, EventStream, SessionPatch},
     host_api::{self, BinaryOutput, Principal},
     host_paths::HostPaths,
     initialize_local_server_binary, initialize_server_resource_dir,
@@ -21,7 +21,10 @@ use pilo_runtime::{
     project_opener::ProjectApp,
     storage,
 };
-use tokio::{runtime::Runtime as Executor, sync::Mutex};
+use tokio::{
+    runtime::Runtime as Executor,
+    sync::{Mutex, broadcast},
+};
 
 mod credentials;
 mod encode;
@@ -30,7 +33,7 @@ mod objects;
 pub(crate) mod remote_proxy;
 mod shell;
 
-use encode::{encode_event_batch, encode_terminal_events, positive_count};
+use encode::{encode_event_batch, encode_terminal_events, positive_count, with_session_patches};
 #[cfg(test)]
 use host::CLOSED;
 use host::{Host, run_with_runtime, stop_host};
@@ -52,6 +55,7 @@ pub struct Pilo {
     host: Host,
     executor: &'static Executor,
     event_stream: Arc<Mutex<EventStream>>,
+    session_patches: Arc<Mutex<broadcast::Receiver<Arc<SessionPatch>>>>,
     terminal_events: Arc<TerminalEventStream>,
     default_launch: bool,
 }
@@ -170,6 +174,7 @@ impl Pilo {
             }))?
             .with_web_assets(Arc::new(ShellWebAssets::new(web_root)))?;
         let event_stream = runtime.subscribe_events(EVENT_QUEUE_LIMITS);
+        let session_patches = runtime.subscribe_session_patches();
         let terminal_events = Arc::new(runtime.subscribe_terminal_events(TERMINAL_QUEUE_MAX_BYTES));
         runtime.start_idle_reaper();
         // Covers unavailable watchers and external Pi exits without a file write.
@@ -185,6 +190,7 @@ impl Pilo {
             host,
             executor,
             event_stream: Arc::new(Mutex::new(event_stream)),
+            session_patches: Arc::new(Mutex::new(session_patches)),
             terminal_events,
             default_launch,
         })
@@ -254,13 +260,25 @@ impl Pilo {
     }
 
     /// Waits for an ordered batch, an inclusive gap, or a closed event stream.
+    /// Session patches ride beside the batch in `sessionPatches`; they carry
+    /// their own per-session versions, not event sequence numbers.
     pub async fn next_events(this: Instance<Self>, max: f64) -> Result<JsonValue, String> {
         let max = positive_count(max, "event batch size")?;
         let task = this.with(|pilo| {
             let stream = pilo.event_stream.clone();
+            let patches = pilo.session_patches.clone();
             pilo.executor.spawn(async move {
-                let batch = stream.lock().await.next_batch(max).await;
-                encode_event_batch(batch)
+                let mut stream = stream.lock().await;
+                let mut patches = patches.lock().await;
+                // Both waits are cancel-safe: the losing one keeps its pending items.
+                let (batch, first) = tokio::select! {
+                    batch = stream.next_batch(max) => (batch, None),
+                    patch = patches.recv() => (
+                        stream.try_next_batch(max).unwrap_or(EventBatch::Events(Vec::new())),
+                        Some(patch),
+                    ),
+                };
+                with_session_patches(encode_event_batch(batch)?, first, &mut patches, max)
             })
         });
         task.await

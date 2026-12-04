@@ -28,6 +28,7 @@ pub(super) struct ChatEventSink {
     pub(super) compacting: Arc<AtomicBool>,
     pub(super) pending_prompt_id: Arc<StdMutex<Option<String>>>,
     pub(super) closed: Arc<AtomicBool>,
+    pub(super) queues: Arc<super::queue::ChatQueues>,
 }
 
 impl RuntimeEventSink for ChatEventSink {
@@ -59,8 +60,23 @@ impl RuntimeEventSink for ChatEventSink {
 
 impl ChatEventSink {
     fn publish(&self, event: RuntimeEvent, timestamp_ms: Option<i64>, images: Vec<LiveUserImage>) {
+        // A closed sink belongs to a stopped Pi; its late reports must not touch a successor.
         if self.closed.load(Ordering::Acquire) {
             return;
+        }
+        match &event {
+            RuntimeEvent::ProcessState {
+                state: PiProcessState::Failed | PiProcessState::Stopped,
+                ..
+            } => self.queues.pi_stopped(&self.session_key),
+            RuntimeEvent::QueueUpdate {
+                steering,
+                follow_up,
+                ..
+            } => self
+                .queues
+                .observe_pi(&self.session_key, steering, follow_up),
+            _ => {}
         }
         let completed_turn = matches!(
             &event,
@@ -260,6 +276,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_closed_pis_stop_cannot_reset_its_successors_queue() {
+        let sink = ChatEventSink {
+            turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
+            events: RuntimeEventBus::default(),
+            session_key: r#"["p","s"]"#.into(),
+            project_id: "p".into(),
+            control_reply: Arc::default(),
+            initialization_stderr: Arc::default(),
+            session_path: Arc::default(),
+            active_turn: Arc::default(),
+            compacting: Arc::default(),
+            pending_prompt_id: Arc::default(),
+            closed: Arc::default(),
+            queues: Arc::default(),
+        };
+        let key = &sink.session_key;
+        let queues = &sink.queues;
+        queues.instance(key).unwrap();
+        sink.closed.store(true, Ordering::Release);
+        queues.forget_session("p", &["s"]);
+        queues.revive_now(key);
+        let successor = queues.instance(key).unwrap();
+        queues
+            .try_update_instance(&successor, |queue| {
+                queue.observe_pi(&[], &["successor".into()]);
+                (true, ())
+            })
+            .unwrap();
+        sink.send(RuntimeEvent::ProcessState {
+            generation: 1,
+            state: PiProcessState::Stopped,
+        });
+        assert_eq!(
+            successor.read(|q| q.entries().len()),
+            1,
+            "old Pi stop erased the successor's observed input"
+        );
+    }
+
+    #[test]
     fn compaction_completion_does_not_clear_an_active_turn() {
         let sink = ChatEventSink {
             turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
@@ -273,6 +329,7 @@ mod tests {
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
+            queues: Arc::default(),
         };
         sink.send(RuntimeEvent::CompactionStart {
             generation: 1,
@@ -314,6 +371,7 @@ mod tests {
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(Some("pilo-prompt-1".to_owned()))),
             closed: Arc::new(AtomicBool::new(false)),
+            queues: Arc::default(),
         };
         // A rejection for another prompt must not clear a running turn.
         sink.send(RuntimeEvent::RpcMessage {
@@ -374,6 +432,7 @@ mod tests {
             compacting: Arc::new(AtomicBool::new(false)),
             pending_prompt_id: Arc::new(StdMutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
+            queues: Arc::default(),
         };
 
         sink.send(RuntimeEvent::RuntimeLog {
