@@ -69,7 +69,7 @@ export function openChatTarget(state: AppState): ChatTranscriptTarget | null {
 	);
 	if (held) return { sessionKey: held.sessionKey, projectId, sessionPath };
 	const saved = state.sessionIndexes[projectId]?.sessions.find(
-		(entry) => entry.sessionPath === sessionPath,
+		(entry) => runtimeSessionPathKey(entry.sessionPath) === pathKey,
 	);
 	if (!saved) return null;
 	return {
@@ -85,9 +85,10 @@ export function indexedChatSessionId(
 	target: ChatTranscriptTarget | null,
 ): string | null {
 	if (!target?.sessionPath) return null;
+	const pathKey = runtimeSessionPathKey(target.sessionPath);
 	return (
 		state.sessionIndexes[target.projectId]?.sessions.find(
-			(entry) => entry.sessionPath === target.sessionPath,
+			(entry) => runtimeSessionPathKey(entry.sessionPath) === pathKey,
 		)?.piSessionId ?? null
 	);
 }
