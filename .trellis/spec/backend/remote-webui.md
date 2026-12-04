@@ -426,8 +426,14 @@ index file through the same response path.
 - **Verification:** Request the same fingerprinted WASM URL with Brotli, gzip
   and identity. Check `Content-Encoding`, `Vary`, `application/wasm`, and that
   decoding either sidecar yields the original bytes.
-- **Do not** rewrite the browser URL to the sidecar or compress live API
-  responses. Serve nsh's precompressed bytes only for the matching static asset.
+- **Do not** rewrite the browser URL to the sidecar. Serve nsh's precompressed
+  bytes only for the matching static asset.
+- **API JSON compression (`POST /api/v2/call/{method}`):** JSON envelopes of at
+  least 1 KiB negotiate `gzip` via `Accept-Encoding`, setting
+  `Content-Encoding: gzip` and `Vary: Accept-Encoding` when smaller than the
+  uncompressed payload (running compression on the blocking pool at ≥ 16 KiB).
+  Auth/pairing routes (`/api/v1/auth/*`) and binary blobs (`/api/v2/blob/*`)
+  remain uncompressed.
 
 ### WebSocket protocol
 

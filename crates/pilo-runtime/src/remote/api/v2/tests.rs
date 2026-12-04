@@ -1281,3 +1281,83 @@ async fn v2_binary_limits_enforce_terminal_write_1mib_and_blob_10mib() {
 
     host.cleanup().await;
 }
+
+#[tokio::test]
+async fn v2_call_gzips_large_bootstrap_responses_over_http() {
+    use std::io::Read;
+
+    let host = TestHost::start_ephemeral("v2-gzip").await;
+    let (token, _) = host.pair("Mobile Safari").await;
+    let body = serde_json::to_vec(&json!({
+        "includePreferences": true,
+        "includeUiState": true
+    }))
+    .unwrap();
+
+    // Uncompressed baseline
+    let (plain_status, plain_bytes) = http_raw(
+        host.port,
+        "POST",
+        "/api/v2/call/host.bootstrap",
+        Some(&token),
+        None,
+        Some("application/json"),
+        &body,
+    )
+    .await;
+    assert_eq!(plain_status, 200);
+    assert!(
+        plain_bytes.len() >= 1024,
+        "bootstrap envelope should cross the 1 KiB gzip threshold, got {} bytes",
+        plain_bytes.len()
+    );
+
+    // Gzip-negotiated request
+    let mut stream = TcpStream::connect(("127.0.0.1", host.port)).await.unwrap();
+    let req = format!(
+        "POST /api/v2/call/host.bootstrap HTTP/1.1\r\n\
+         Host: 127.0.0.1:{}\r\n\
+         Connection: close\r\n\
+         Authorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\n\
+         Accept-Encoding: br, gzip\r\n\
+         Content-Length: {}\r\n\r\n",
+        host.port,
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    stream.write_all(&body).await.unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.unwrap();
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("http header separator");
+    let headers_lower = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+    assert!(headers_lower.starts_with("http/1.1 200 "));
+    assert!(
+        headers_lower.contains("content-encoding: gzip"),
+        "expected gzip encoding header, got:\n{headers_lower}"
+    );
+    assert!(
+        headers_lower.contains("vary: accept-encoding"),
+        "expected vary header, got:\n{headers_lower}"
+    );
+    let gz_body = &raw[split + 4..];
+    assert!(
+        gz_body.len() < plain_bytes.len(),
+        "expected compressed {} < plain {}",
+        gz_body.len(),
+        plain_bytes.len()
+    );
+
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(gz_body)
+        .read_to_end(&mut decoded)
+        .unwrap();
+    let decoded_json: Value = serde_json::from_slice(&decoded).unwrap();
+    let plain_json: Value = serde_json::from_slice(&plain_bytes).unwrap();
+    assert_eq!(decoded_json, plain_json);
+
+    host.cleanup().await;
+}

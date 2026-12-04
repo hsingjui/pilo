@@ -305,7 +305,7 @@ fn compressed_asset(
         })
 }
 
-fn encoding_qualities(headers: &HeaderMap) -> [Option<f32>; 4] {
+pub(super) fn encoding_qualities(headers: &HeaderMap) -> [Option<f32>; 4] {
     let mut qualities = [None; 4];
     for entry in headers
         .get_all(header::ACCEPT_ENCODING)
