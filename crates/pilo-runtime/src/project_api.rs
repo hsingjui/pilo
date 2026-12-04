@@ -89,7 +89,7 @@ pub(crate) async fn project_models_available(
                 PiLaunchOptions {
                     no_session: true,
                     disable_builtin_tools: true,
-                    disable_extension_discovery: true,
+                    disable_extension_discovery: profile.disable_extension_discovery,
                     disable_context_files: true,
                     builtin_extensions: profile.builtin_extensions,
                     ..PiLaunchOptions::default()

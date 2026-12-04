@@ -33,10 +33,7 @@ pub(super) fn build_launch_command(
     });
     let host_resources = ssh_workspace.is_some_and(|config| config.local_pi_resources)
         && !params.disable_resources
-        && !params.disable_extension_discovery
-        && !params
-            .builtin_extensions
-            .contains(&BuiltinExtension::ModelCatalog);
+        && !params.disable_extension_discovery;
     let ssh_only = ssh_workspace.is_some() && !host_resources;
     if params.disable_resources {
         args.push("--no-tools".to_owned());
@@ -110,7 +107,7 @@ pub(super) fn build_launch_command(
         ]);
     }
     // An empty, Server-owned cwd excludes every workspace's .pi configuration
-    // while preserving Pi's user settings, credentials and provider extensions.
+    // while preserving Pi's user settings and credentials.
     let cwd = if params.user_scope {
         if !params.no_session {
             return Err("user model probes require an isolated no-session process".to_owned());

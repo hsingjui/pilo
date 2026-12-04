@@ -381,6 +381,7 @@ impl ServerPiSession {
                 no_session: true,
                 user_scope: true,
                 disable_builtin_tools: true,
+                disable_extension_discovery: true,
                 disable_context_files: true,
                 ..PiLaunchOptions::default()
             },
@@ -393,7 +394,7 @@ impl ServerPiSession {
         servers: Arc<ServerManager>,
         sink: S,
         project: &Project,
-        mut options: PiLaunchOptions,
+        options: PiLaunchOptions,
     ) -> Result<PiSessionSnapshot, String> {
         if matches!(
             self.state.get(),
@@ -410,11 +411,6 @@ impl ServerPiSession {
                 .builtin_extensions
                 .iter()
                 .any(|extension| matches!(extension, BuiltinExtension::ModelCatalog));
-        if model_probe {
-            // Probes skip user extensions; explicitly selected Pilo built-ins still load.
-            options.disable_extension_discovery = true;
-            options.extensions.clear();
-        }
         let started = Instant::now();
         let client = servers.client(&project.connection).await;
         if model_probe {
