@@ -283,7 +283,8 @@ async fn host_at(
     home: &Path,
     installation: Option<pilo_ipc::Installation>,
 ) -> (Runtime, pilo_runtime::local_ipc::LocalIpcServer) {
-    let runtime = Runtime::new(HostPaths::new(home.join("data"), home.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(home.join("data"), home.join("resources")).unwrap()).unwrap();
     let endpoint =
         endpoint::derive_unix(endpoint::UnixPlatform::MacOs, APP_ID, Some(home), None, 0).unwrap();
     let server = runtime

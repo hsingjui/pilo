@@ -182,7 +182,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("pilo-runtime-chat-{}", std::process::id()));
         let runtime = Runtime::new(
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
-        );
+        )
+        .unwrap();
         assert!(chat_session_states(&runtime).await.unwrap().is_empty());
         assert!(
             chat_session_state(&runtime, "missing".into())

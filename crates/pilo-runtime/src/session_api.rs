@@ -25,13 +25,14 @@ pub struct SessionDeleteResult {
     method: String,
 }
 
-pub fn session_list(
+pub async fn session_list(
     runtime: &Runtime,
     project_id: String,
 ) -> Result<Vec<SessionIndexEntry>, String> {
     runtime
         .db
-        .read_blocking(|db| storage::list_sessions(db, &project_id))
+        .read(move |db| storage::list_sessions(db, &project_id))
+        .await
 }
 
 pub async fn session_watch_start(runtime: &Runtime, project_id: String) -> Result<(), String> {
@@ -153,20 +154,7 @@ pub(crate) async fn remove_saved_session(
     Ok(SessionDeleteResult { method })
 }
 
-pub fn session_update_ui_state(
-    runtime: &Runtime,
-    session_path: String,
-    update: SessionUiStateUpdate,
-    project_id: Option<String>,
-) -> Result<SessionIndexEntry, String> {
-    let entry = runtime.db.write_blocking(|db| {
-        storage::update_session_ui_state(db, &session_path, &update, project_id.as_deref())
-    })?;
-    publish_sessions_indexed(runtime, entry.project_id.clone());
-    Ok(entry)
-}
-
-pub(crate) async fn session_update_ui_state_async(
+pub async fn session_update_ui_state(
     runtime: &Runtime,
     session_path: String,
     update: SessionUiStateUpdate,
@@ -638,14 +626,20 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn session_functions_preserve_cached_entries_and_ui_state_validation() {
+    #[tokio::test]
+    async fn session_functions_preserve_cached_entries_and_ui_state_validation() {
         let root =
             std::env::temp_dir().join(format!("pilo-runtime-sessions-{}", std::process::id()));
         let runtime = Runtime::new(
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            session_list(&runtime, "project".into())
+                .await
+                .unwrap()
+                .is_empty()
         );
-        assert!(session_list(&runtime, "project".into()).unwrap().is_empty());
         assert!(
             session_update_ui_state(
                 &runtime,
@@ -653,11 +647,12 @@ mod tests {
                 SessionUiStateUpdate::default(),
                 None
             )
+            .await
             .is_err()
         );
         runtime
             .db
-            .write_blocking(|db| {
+            .write(|db| {
                 let connection = storage::ensure_local_connection(db).unwrap();
                 storage::upsert_project(
                     db,
@@ -703,6 +698,7 @@ mod tests {
                 .unwrap();
                 Ok(())
             })
+            .await
             .unwrap();
         let state = session_update_ui_state(
             &runtime,
@@ -714,11 +710,12 @@ mod tests {
             },
             Some("project".into()),
         )
+        .await
         .unwrap();
         assert!(state.pinned);
         assert_eq!(state.title_override.as_deref(), Some("Title"));
         assert_eq!(
-            session_list(&runtime, "project".into()).unwrap(),
+            session_list(&runtime, "project".into()).await.unwrap(),
             vec![state]
         );
         session_update_ui_state(
@@ -730,14 +727,17 @@ mod tests {
             },
             Some("project".into()),
         )
+        .await
         .unwrap();
         runtime.events.set_web_events_enabled(true);
         let sequence = runtime.events.latest_sequence();
         runtime
             .db
-            .write_blocking(|db| {
-                unarchive_session_on_prompt(db, &runtime.events, "project", "/session.jsonl")
+            .write({
+                let events = runtime.events.clone();
+                move |db| unarchive_session_on_prompt(db, &events, "project", "/session.jsonl")
             })
+            .await
             .unwrap();
         let events = runtime.events.replay_after(sequence).unwrap();
         assert_eq!(events.len(), 1);
@@ -745,16 +745,16 @@ mod tests {
             &events[0].event.event,
             RuntimeEvent::SessionsIndexed { project_id } if project_id == "project"
         ));
-        let restored = &session_list(&runtime, "project".into()).unwrap()[0];
+        let restored = &session_list(&runtime, "project".into()).await.unwrap()[0];
         assert_eq!(restored.archived_at, None);
         assert!(!restored.pinned);
         assert_eq!(restored.title_override.as_deref(), Some("Title"));
         for path in ["/session.jsonl", "/missing.jsonl"] {
+            let events = runtime.events.clone();
             runtime
                 .db
-                .write_blocking(|db| {
-                    unarchive_session_on_prompt(db, &runtime.events, "project", path)
-                })
+                .write(move |db| unarchive_session_on_prompt(db, &events, "project", path))
+                .await
                 .unwrap();
         }
         assert_eq!(runtime.events.latest_sequence(), sequence + 1);

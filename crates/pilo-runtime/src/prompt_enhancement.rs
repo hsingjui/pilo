@@ -32,7 +32,7 @@ const PROMPT_ENHANCEMENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// both ends instead of a single prefix.
 const MAX_DRAFT_CHARS: usize = 32_000;
 
-pub(crate) fn save(
+fn save(
     db: &rusqlite::Connection,
     events: &RuntimeEventBus,
     connection_id: &str,
@@ -183,24 +183,27 @@ pub(crate) async fn enhance(
     normalize_enhanced_prompt(&text).ok_or_else(|| "Model returned no prompt text".to_owned())
 }
 
-pub fn prompt_enhancement_settings_get(
+pub async fn prompt_enhancement_settings_get(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<PromptEnhancementSettings, String> {
     runtime
         .db
-        .read_blocking(|db| storage::get_prompt_enhancement_settings(db, &connection_id))
+        .read(move |db| storage::get_prompt_enhancement_settings(db, &connection_id))
+        .await
 }
 
-pub fn prompt_enhancement_settings_set(
+pub async fn prompt_enhancement_settings_set(
     runtime: &Runtime,
     connection_id: String,
     enabled: bool,
     model: Option<PromptEnhancementModel>,
 ) -> Result<PromptEnhancementSettings, String> {
+    let events = runtime.events.clone();
     runtime
         .db
-        .write_blocking(|db| save(db, &runtime.events, &connection_id, enabled, model))
+        .write(move |db| save(db, &events, &connection_id, enabled, model))
+        .await
 }
 
 pub async fn prompt_enhance(

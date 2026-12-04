@@ -14,7 +14,7 @@ use super::{
     session_api, session_history, storage,
 };
 
-pub(crate) fn save(
+fn save(
     db: &rusqlite::Connection,
     events: &RuntimeEventBus,
     connection_id: &str,
@@ -111,24 +111,27 @@ async fn send_command(
     ).await
 }
 
-pub fn next_prompt_settings_get(
+pub async fn next_prompt_settings_get(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<NextPromptSettings, String> {
     runtime
         .db
-        .read_blocking(|db| storage::get_next_prompt_settings(db, &connection_id))
+        .read(move |db| storage::get_next_prompt_settings(db, &connection_id))
+        .await
 }
 
-pub fn next_prompt_settings_set(
+pub async fn next_prompt_settings_set(
     runtime: &Runtime,
     connection_id: String,
     enabled: bool,
     model: Option<NextPromptModel>,
 ) -> Result<NextPromptSettings, String> {
+    let events = runtime.events.clone();
     runtime
         .db
-        .write_blocking(|db| save(db, &runtime.events, &connection_id, enabled, model))
+        .write(move |db| save(db, &events, &connection_id, enabled, model))
+        .await
 }
 
 fn notify(runtime: &Runtime, project_id: &str, session_id: String) {

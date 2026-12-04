@@ -22,24 +22,26 @@ pub async fn connection_models_get(
     super::connection_models::load(runtime, &connection_id).await
 }
 
-pub fn connection_naming_model_list(
+pub async fn connection_naming_model_list(
     runtime: &Runtime,
 ) -> Result<Vec<ConnectionNamingModel>, String> {
     runtime
         .db
-        .read_blocking(storage::list_connection_naming_models)
+        .read(storage::list_connection_naming_models)
+        .await
 }
 
-pub fn connection_naming_model_get(
+pub async fn connection_naming_model_get(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<Option<ConnectionNamingModel>, String> {
     runtime
         .db
-        .read_blocking(|db| storage::get_connection_naming_model(db, &connection_id))
+        .read(move |db| storage::get_connection_naming_model(db, &connection_id))
+        .await
 }
 
-pub fn connection_naming_model_set(
+pub async fn connection_naming_model_set(
     runtime: &Runtime,
     connection_id: String,
     provider: Option<String>,
@@ -47,10 +49,11 @@ pub fn connection_naming_model_set(
 ) -> Result<Option<ConnectionNamingModel>, String> {
     runtime
         .db
-        .write_blocking(|db| set_naming_model(db, connection_id, provider, model_id))
+        .write(move |db| set_naming_model(db, connection_id, provider, model_id))
+        .await
 }
 
-pub(crate) fn set_naming_model(
+fn set_naming_model(
     db: &rusqlite::Connection,
     connection_id: String,
     provider: Option<String>,
@@ -109,10 +112,11 @@ pub async fn connection_shown_in_home_set(
     Ok(connection)
 }
 
-pub fn local_connection_get(runtime: &Runtime) -> Result<Connection, String> {
+pub async fn local_connection_get(runtime: &Runtime) -> Result<Connection, String> {
     runtime
         .db
-        .write_blocking(|db| storage::ensure_local_connection(db))
+        .write(|db| storage::ensure_local_connection(db))
+        .await
 }
 
 pub async fn connection_settings_update(
@@ -317,11 +321,17 @@ mod tests {
     async fn connection_functions_preserve_catalog_validation_and_empty_lists() {
         let root =
             std::env::temp_dir().join(format!("pilo-runtime-connections-{}", std::process::id()));
-        let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
-        assert!(connection_naming_model_list(&runtime).unwrap().is_empty());
+        let runtime =
+            Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
+        assert!(
+            connection_naming_model_list(&runtime)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert!(ssh::ssh_connection_list(&runtime).await.unwrap().is_empty());
-        assert!(wsl::wsl_connection_list(&runtime).unwrap().is_empty());
-        let local = local_connection_get(&runtime).unwrap();
+        assert!(wsl::wsl_connection_list(&runtime).await.unwrap().is_empty());
+        let local = local_connection_get(&runtime).await.unwrap();
         assert_eq!(local.id, "local");
         assert!(wsl::wsl_connection_save(&runtime, local).await.is_err());
         assert!(
@@ -331,6 +341,7 @@ mod tests {
         );
         assert!(
             connection_naming_model_set(&runtime, "local".into(), Some("provider".into()), None)
+                .await
                 .is_err()
         );
         let model = connection_naming_model_set(
@@ -339,11 +350,13 @@ mod tests {
             Some("provider".into()),
             Some("model".into()),
         )
+        .await
         .unwrap()
         .unwrap();
         assert_eq!(model.model_id, "model");
         assert_eq!(
             connection_naming_model_get(&runtime, "local".into())
+                .await
                 .unwrap()
                 .unwrap()
                 .provider,
@@ -351,6 +364,7 @@ mod tests {
         );
         assert!(
             connection_naming_model_set(&runtime, "local".into(), None, None)
+                .await
                 .unwrap()
                 .is_none()
         );

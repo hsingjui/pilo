@@ -203,7 +203,7 @@ mod tests {
                 .as_nanos()
         ));
         let runtime =
-            Runtime::new(crate::host_paths::HostPaths::new(root.clone(), root.clone()).unwrap());
+            Runtime::new(crate::host_paths::HostPaths::new(root.clone(), root.clone()).unwrap()).unwrap();
         let status = execute(
             &runtime,
             decode(json!({"method": "status"})).unwrap(),

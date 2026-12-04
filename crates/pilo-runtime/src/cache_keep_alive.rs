@@ -58,13 +58,14 @@ pub async fn cache_keep_alive_settings_set(
     Ok(settings)
 }
 
-pub fn cache_keep_alive_settings_list(
+pub async fn cache_keep_alive_settings_list(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<Vec<CacheKeepAliveSettings>, String> {
     runtime
         .db
-        .read_blocking(|db| storage::list_cache_keep_alive_settings(db, &connection_id))
+        .read(move |db| storage::list_cache_keep_alive_settings(db, &connection_id))
+        .await
 }
 
 /// 仅暂停指定会话当前空闲窗口的缓存保活（停止后续后台刷新与计费），不修改用户的连接策略。

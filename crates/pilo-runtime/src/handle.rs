@@ -95,14 +95,23 @@ impl Runtime {
         self.terminal_events.subscribe(max_bytes)
     }
 
-    pub fn new(paths: HostPaths) -> Self {
-        let db = super::storage::Database::deferred(paths.clone());
+    /// Opens and migrates the host database before returning the runtime.
+    pub fn new(paths: HostPaths) -> Result<Self, String> {
+        let db = super::storage::Database::open(&paths)?;
+        Ok(Self::from_database(paths, db))
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn with_test_database(paths: HostPaths, db: super::storage::Database) -> Self {
         Self::from_database(paths, db)
     }
 
-    #[cfg(debug_assertions)]
-    pub fn with_test_database(paths: HostPaths, db: super::storage::Database) -> Self {
-        Self::from_database(paths, db)
+    #[cfg(test)]
+    pub(crate) fn in_memory_for_test() -> Self {
+        Self::with_test_database(
+            HostPaths::for_test(std::path::PathBuf::new()),
+            super::storage::Database::open_in_memory().unwrap(),
+        )
     }
 
     fn from_database(paths: HostPaths, db: super::storage::Database) -> Self {
@@ -239,7 +248,7 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_runtime_stops_external_activity_poll_without_shutdown() {
-        let runtime = Runtime::new(HostPaths::for_test(std::path::PathBuf::new()));
+        let runtime = Runtime::in_memory_for_test();
         let poll = tokio::spawn(runtime.events.external_activity_poll(runtime.downgrade()));
         let weak = runtime.downgrade();
         tokio::task::yield_now().await;
@@ -253,7 +262,7 @@ mod tests {
 
     #[tokio::test]
     async fn server_manager_resolves_the_same_runtime_without_retaining_it() {
-        let runtime = Runtime::new(HostPaths::for_test(std::path::PathBuf::new()));
+        let runtime = Runtime::in_memory_for_test();
         let servers = runtime.servers.clone();
         let shared = servers.host_runtime().unwrap();
         assert!(Arc::ptr_eq(&runtime.0, &shared.0));
@@ -271,7 +280,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_runtime_shutdown_releases_host_runtime_and_is_repeatable() {
-        let runtime = Runtime::new(HostPaths::for_test(std::path::PathBuf::new()));
+        let runtime = Runtime::in_memory_for_test();
         assert!(runtime.servers.host_runtime().is_ok());
         runtime.shutdown().await;
         assert!(runtime.servers.host_runtime().is_err());
@@ -282,7 +291,7 @@ mod tests {
     async fn cloned_runtime_shares_state_and_read_storage_without_a_shell() {
         let root = std::env::temp_dir().join(format!("pilo-runtime-handle-{}", std::process::id()));
         let paths = HostPaths::new(root.clone(), root.join("resources")).unwrap();
-        let runtime = Runtime::new(paths);
+        let runtime = Runtime::new(paths).unwrap();
         let cloned = runtime.clone();
         assert!(Arc::ptr_eq(&runtime.0, &cloned.0));
         assert!(session_read_states(&runtime).await.unwrap().is_empty());
@@ -335,7 +344,9 @@ mod tests {
             .events
             .send(super::super::events::RuntimeEventEnvelope::global(
                 super::super::events::RuntimeEvent::PreferencesChanged {
-                    settings: super::super::preferences::preferences_get(&runtime).unwrap(),
+                    settings: super::super::preferences::preferences_get(&runtime)
+                        .await
+                        .unwrap(),
                 },
             ));
         let Some(super::super::events::EventBatch::Events(events)) = stream.try_next_batch(16)

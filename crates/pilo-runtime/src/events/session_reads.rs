@@ -48,7 +48,7 @@ mod tests {
             storage::now_ms()
         ));
         let paths = HostPaths::new(root.clone(), root.join("resources")).unwrap();
-        let runtime = Runtime::new(paths);
+        let runtime = Runtime::new(paths).unwrap();
         runtime.db.write_blocking(|db| {
         storage::ensure_local_connection(db)?;
         db.execute_batch(

@@ -17,11 +17,11 @@ pub struct WslConnectionInfo {
     pub project_count: u64,
 }
 
-pub fn wsl_connection_list(runtime: &Runtime) -> Result<Vec<WslConnectionInfo>, String> {
-    runtime.db.read_blocking(list)
+pub async fn wsl_connection_list(runtime: &Runtime) -> Result<Vec<WslConnectionInfo>, String> {
+    runtime.db.read(list).await
 }
 
-pub(crate) fn list(db: &rusqlite::Connection) -> Result<Vec<WslConnectionInfo>, String> {
+fn list(db: &rusqlite::Connection) -> Result<Vec<WslConnectionInfo>, String> {
     storage::list_connections(db)?
         .into_iter()
         .filter(|connection| matches!(connection.kind, ConnectionKind::Wsl { .. }))

@@ -11,15 +11,6 @@ use super::{
 
 use super::{pi_workspace, server_client::ServerManager};
 
-pub(crate) fn load_model_scope(
-    runtime: &Runtime,
-    project_id: &str,
-) -> Result<pilo_domain::ProjectModelScope, String> {
-    runtime
-        .db
-        .read_blocking(|db| storage::get_project_model_scope(db, project_id))
-}
-
 pub(crate) fn save_model_scope(
     db: &SqliteConnection,
     events: &RuntimeEventBus,
@@ -39,8 +30,8 @@ pub(crate) fn save_model_scope(
     Ok(scope)
 }
 
-pub fn list(runtime: &Runtime) -> Result<Vec<Project>, String> {
-    runtime.db.write_blocking(|db| list_with_connection(db))
+pub async fn list(runtime: &Runtime) -> Result<Vec<Project>, String> {
+    runtime.db.write(|db| list_with_connection(db)).await
 }
 
 pub(crate) fn list_with_connection(db: &SqliteConnection) -> Result<Vec<Project>, String> {
@@ -184,12 +175,15 @@ pub(crate) async fn add(
         .await
 }
 
-pub(crate) fn touch(runtime: &Runtime, id: &str) -> Result<Project, String> {
-    runtime.db.write_blocking(|db| {
-        get_with_connection(db, id)?;
-        storage::touch_project(db, id, storage::now_ms())?;
-        get_with_connection(db, id)
-    })
+pub(crate) async fn touch(runtime: &Runtime, id: String) -> Result<Project, String> {
+    runtime
+        .db
+        .write(move |db| {
+            get_with_connection(db, &id)?;
+            storage::touch_project(db, &id, storage::now_ms())?;
+            get_with_connection(db, &id)
+        })
+        .await
 }
 
 pub(crate) async fn remove(runtime: &Runtime, id: &str) -> Result<Vec<Project>, String> {
@@ -214,20 +208,24 @@ pub(crate) async fn remove(runtime: &Runtime, id: &str) -> Result<Vec<Project>, 
     runtime.db.read(storage::list_projects).await
 }
 
-pub(crate) fn reorder(
+pub(crate) async fn reorder(
     runtime: &Runtime,
-    connection_id: &str,
-    project_ids: &[String],
+    connection_id: String,
+    mut project_ids: Vec<String>,
 ) -> Result<Vec<Project>, String> {
-    runtime.db.write_blocking(|db| {
-        let default_id = Project::default_workspace_id(connection_id);
-        let mut ordered = project_ids.to_vec();
-        if !ordered.contains(&default_id) && storage::get_project(db, &default_id)?.is_some() {
-            ordered.insert(0, default_id);
-        }
-        storage::reorder_projects(db, connection_id, &ordered)?;
-        storage::list_projects(db)
-    })
+    runtime
+        .db
+        .write(move |db| {
+            let default_id = Project::default_workspace_id(&connection_id);
+            if !project_ids.contains(&default_id)
+                && storage::get_project(db, &default_id)?.is_some()
+            {
+                project_ids.insert(0, default_id);
+            }
+            storage::reorder_projects(db, &connection_id, &project_ids)?;
+            storage::list_projects(db)
+        })
+        .await
 }
 
 pub(crate) async fn resolve_connection(
@@ -286,14 +284,18 @@ mod tests {
             std::env::temp_dir().join(format!("pilo-runtime-projects-{}", std::process::id()));
         let runtime = Runtime::new(
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
-        );
-        let projects = super::super::project_api::project_list(&runtime).unwrap();
+        )
+        .unwrap();
+        let projects = super::super::project_api::project_list(&runtime)
+            .await
+            .unwrap();
         assert_eq!(projects.len(), 1);
         let id = projects[0].id.clone();
         assert!(get_async(&runtime, "missing").await.is_err());
         assert_eq!(get_async(&runtime, &id).await.unwrap().id, id);
         assert!(
             super::super::project_api::project_model_cache_list(&runtime)
+                .await
                 .unwrap()
                 .is_empty()
         );
@@ -302,27 +304,33 @@ mod tests {
             id.clone(),
             Some(Vec::new()),
         )
+        .await
         .unwrap();
         assert_eq!(
             serde_json::to_value(
-                super::super::project_api::project_model_scope_get(&runtime, id.clone()).unwrap()
+                super::super::project_api::project_model_scope_get(&runtime, id.clone())
+                    .await
+                    .unwrap()
             )
             .unwrap(),
             serde_json::to_value(scope).unwrap()
         );
         assert_eq!(
             super::super::project_api::project_touch(&runtime, id.clone())
+                .await
                 .unwrap()
                 .id,
             id
         );
         assert_eq!(
             super::super::project_api::project_reorder(&runtime, "local".into(), vec![id])
+                .await
                 .unwrap()
                 .len(),
             1
         );
         assert!(runtime.shell().is_err());
+        drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

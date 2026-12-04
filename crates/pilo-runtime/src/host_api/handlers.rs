@@ -80,7 +80,7 @@ register! {
         json(())
     }
     "project.list": Chat Json |rt, _who| () {
-        json(rt.db.write(|db| project::list_with_connection(db)).await.map_err(HostApiError::internal)?)
+        json(project_api::project_list(rt).await.map_err(HostApiError::internal)?)
     }
     "project.add": Chat Json |rt, _who| (connection_id: String, path: String) {
         json(project_api::project_add(rt, connection_id, path).await.map_err(HostApiError::invalid)?)
@@ -137,7 +137,7 @@ register! {
         json(rt.db.write(|db| list_connections(db)).await.map_err(HostApiError::internal)?)
     }
     "connection.local.get": Chat Json |rt, _who| () {
-        json(rt.db.write(|db| storage::ensure_local_connection(db)).await.map_err(HostApiError::internal)?)
+        json(connections::local_connection_get(rt).await.map_err(HostApiError::internal)?)
     }
     "connection.health": Chat Json |rt, _who| (id: String) {
         json(connections::connection_health_get(rt, id).await.map_err(HostApiError::internal)?)
@@ -146,10 +146,10 @@ register! {
         json(connections::connection_models_get(rt, connection_id).await.map_err(HostApiError::invalid)?)
     }
     "connection.namingModels.list": Chat Json |rt, _who| () {
-        json(rt.db.read(storage::list_connection_naming_models).await.map_err(HostApiError::internal)?)
+        json(connections::connection_naming_model_list(rt).await.map_err(HostApiError::internal)?)
     }
     "connection.namingModels.set": Admin Json |rt, _who| (connection_id: String, provider: Option<String>, model_id: Option<String>) {
-        json(rt.db.write(move |db| connections::set_naming_model(db, connection_id, provider, model_id)).await.map_err(HostApiError::internal)?)
+        json(connections::connection_naming_model_set(rt, connection_id, provider, model_id).await.map_err(HostApiError::internal)?)
     }
     "connection.readDir": Chat Json |rt, _who| (connection_id: String, path: String) {
         json(project_api::connection_fs_read_dir(rt, connection_id, path).await.map_err(HostApiError::invalid)?)
@@ -202,7 +202,7 @@ register! {
         json(wsl::wsl_list_distributions(rt).await.map_err(|err| HostApiError::invalid(err.to_string()))?)
     }
     "connection.wsl.list": Chat Json |rt, _who| () {
-        json(rt.db.read(wsl::list).await.map_err(HostApiError::internal)?)
+        json(wsl::wsl_connection_list(rt).await.map_err(HostApiError::internal)?)
     }
     "connection.wsl.save": Admin Json |rt, _who| (connection: Connection) {
         json(wsl::wsl_connection_save(rt, connection).await.map_err(HostApiError::internal)?)
@@ -258,11 +258,10 @@ register! {
     }
 
     "preferences.get": Chat Json |rt, _who| () {
-        json(rt.db.read(storage::get_preferences).await.map_err(HostApiError::internal)?)
+        json(preferences::preferences_get(rt).await.map_err(HostApiError::internal)?)
     }
     "preferences.patch": Chat Json |rt, _who| (patch: Map<String, Value>, initial: Option<bool>) {
-        let events = rt.events.clone();
-        json(rt.db.write(move |db| preferences::save(db, &events, patch, initial.unwrap_or(false))).await.map_err(HostApiError::invalid)?)
+        json(preferences::preferences_patch(rt, patch, initial).await.map_err(HostApiError::invalid)?)
     }
     "theme.get": Chat Json |rt, _who| () {
         json(appearance::theme_settings_get(rt).await.map_err(HostApiError::internal)?)
@@ -271,7 +270,7 @@ register! {
         json(appearance::theme_settings_set(rt, update).await.map_err(HostApiError::invalid)?)
     }
     "models.get": Chat Json |rt, _who| (project_id: String) {
-        json(rt.db.read(move |db| storage::get_project_model_cache(db, &project_id)).await.map_err(HostApiError::internal)?)
+        json(project_api::project_model_cache_get(rt, project_id).await.map_err(HostApiError::internal)?)
     }
     "models.available": Chat Json |rt, _who| (project_id: String) {
         let models = project_api::project_models_available(rt, &project_id).await.map_err(HostApiError::invalid)?;
@@ -282,18 +281,16 @@ register! {
         json(save_model_cache(rt, cache, from_device).await?)
     }
     "models.scope.get": Chat Json |rt, _who| (project_id: String) {
-        json(rt.db.read(move |db| storage::get_project_model_scope(db, &project_id)).await.map_err(HostApiError::invalid)?)
+        json(project_api::project_model_scope_get(rt, project_id).await.map_err(HostApiError::invalid)?)
     }
     "models.scope.set": Chat Json |rt, _who| (project_id: String, models: Option<Vec<ProjectScopedModel>>) {
-        let events = rt.events.clone();
-        json(rt.db.write(move |db| project::save_model_scope(db, &events, &project_id, models)).await.map_err(HostApiError::invalid)?)
+        json(project_api::project_model_scope_set(rt, project_id, models).await.map_err(HostApiError::invalid)?)
     }
     "nextPrompt.settings.get": Chat Json |rt, _who| (connection_id: String) {
-        json(rt.db.read(move |db| storage::get_next_prompt_settings(db, &connection_id)).await.map_err(HostApiError::invalid)?)
+        json(next_prompt::next_prompt_settings_get(rt, connection_id).await.map_err(HostApiError::invalid)?)
     }
     "nextPrompt.settings.set": Chat Json |rt, _who| (connection_id: String, enabled: bool, model: Option<NextPromptModel>) {
-        let events = rt.events.clone();
-        json(rt.db.write(move |db| next_prompt::save(db, &events, &connection_id, enabled, model)).await.map_err(HostApiError::invalid)?)
+        json(next_prompt::next_prompt_settings_set(rt, connection_id, enabled, model).await.map_err(HostApiError::invalid)?)
     }
     "nextPrompt.request": Chat Json |rt, _who| (request: NextPromptRequest) {
         json(next_prompt::next_prompt_request(rt, request).await.map_err(HostApiError::invalid)?)
@@ -305,17 +302,16 @@ register! {
         json(next_prompt::next_prompt_dismiss(rt, project_id, session_id, request_id).await.map_err(HostApiError::invalid)?)
     }
     "promptEnhancement.settings.get": Chat Json |rt, _who| (connection_id: String) {
-        json(rt.db.read(move |db| storage::get_prompt_enhancement_settings(db, &connection_id)).await.map_err(HostApiError::invalid)?)
+        json(prompt_enhancement::prompt_enhancement_settings_get(rt, connection_id).await.map_err(HostApiError::invalid)?)
     }
     "promptEnhancement.settings.set": Chat Json |rt, _who| (connection_id: String, enabled: bool, model: Option<PromptEnhancementModel>) {
-        let events = rt.events.clone();
-        json(rt.db.write(move |db| prompt_enhancement::save(db, &events, &connection_id, enabled, model)).await.map_err(HostApiError::invalid)?)
+        json(prompt_enhancement::prompt_enhancement_settings_set(rt, connection_id, enabled, model).await.map_err(HostApiError::invalid)?)
     }
     "promptEnhancement.enhance": Chat Json |rt, _who| (project_id: String, draft: String, model: Option<PromptEnhancementModel>) {
         json(prompt_enhancement::prompt_enhance(rt, project_id, draft, model).await.map_err(HostApiError::invalid)?)
     }
     "cacheKeepAlive.settings.list": Chat Json |rt, _who| (connection_id: String) {
-        json(rt.db.read(move |db| storage::list_cache_keep_alive_settings(db, &connection_id)).await.map_err(HostApiError::invalid)?)
+        json(cache_keep_alive::cache_keep_alive_settings_list(rt, connection_id).await.map_err(HostApiError::invalid)?)
     }
     "cacheKeepAlive.settings.set": Chat Json |rt, _who| (settings: CacheKeepAliveSettings) {
         json(cache_keep_alive::cache_keep_alive_settings_set(rt, settings).await.map_err(HostApiError::invalid)?)
@@ -329,7 +325,7 @@ register! {
             project::get_async(rt, &project_id).await.map_err(HostApiError::not_found)?;
         }
         let sessions = if cached.unwrap_or(false) {
-            rt.db.read(move |db| storage::list_sessions(db, &project_id)).await.map_err(HostApiError::internal)?
+            session_api::session_list(rt, project_id).await.map_err(HostApiError::internal)?
         } else if unwatched_only.unwrap_or(false) {
             session_api::session_refresh_unwatched(rt, project_id).await.map_err(HostApiError::internal)?
         } else {
@@ -367,7 +363,7 @@ register! {
         json(session_api::session_delete(rt, project_id, session_path).await.map_err(HostApiError::invalid)?)
     }
     "session.uiState.set": Chat Json |rt, _who| (project_id: Option<String>, session_path: String, update: SessionUiStateUpdate) {
-        json(session_api::session_update_ui_state_async(rt, session_path, update, project_id).await.map_err(HostApiError::invalid)?)
+        json(session_api::session_update_ui_state(rt, session_path, update, project_id).await.map_err(HostApiError::invalid)?)
     }
     "session.resolve": Admin Json |rt, _who| (project_id: String, session_id: String) {
         json(session_ops::get(rt, &project_id, &session_id).await?)
@@ -489,10 +485,7 @@ async fn save_model_cache(
         cache.refreshed_at_ms = storage::now_ms();
     }
     rt.db
-        .write(move |db| {
-            storage::upsert_project_model_cache(db, &cache)?;
-            Ok(cache)
-        })
+        .write(move |db| project_api::save_model_cache(db, cache))
         .await
         .map_err(HostApiError::internal)
 }

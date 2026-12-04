@@ -158,10 +158,10 @@ impl Pilo {
         #[cfg(debug_assertions)]
         let runtime = match crate::test_fixtures::database(&data_dir) {
             Some(database) => Runtime::with_test_database(paths, database),
-            None => Runtime::new(paths),
+            None => Runtime::new(paths)?,
         };
         #[cfg(not(debug_assertions))]
-        let runtime = Runtime::new(paths);
+        let runtime = Runtime::new(paths)?;
         let database = runtime.database().clone();
         let runtime = runtime
             .with_shell(Arc::new(NshHostShell {

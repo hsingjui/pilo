@@ -246,9 +246,9 @@ mod tests {
     }
 
     async fn assert_workspace_adapters(project: &Project, expected_path: &str) {
-        // Workspace adapters must not need a database or touch this directory.
+        // Workspace adapters must not touch this directory.
         let paths = HostPaths::for_test("unused-pi-workspace-test".into());
-        let db = storage::Database::deferred(paths.clone());
+        let db = storage::Database::open_in_memory().unwrap();
         let mut expected = project.clone();
         expected.path = expected_path.to_owned();
         expected.metadata.cwd = expected_path.to_owned();

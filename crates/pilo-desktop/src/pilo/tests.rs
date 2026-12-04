@@ -58,15 +58,16 @@ fn bootstrap_reads_existing_projects_and_shutdown_closes_the_handle() {
 }
 
 #[test]
-fn bootstrap_surfaces_database_errors() {
+fn construction_surfaces_database_errors_and_can_retry() {
     let data = tempfile::tempdir().unwrap();
     let database = data.path().join("pilo.sqlite3");
     std::fs::create_dir(&database).unwrap();
-    let pilo = Pilo::new(Some(data.path().to_str().unwrap().into()), None).unwrap();
+    let data_dir = data.path().to_str().unwrap().to_owned();
+    let result = Pilo::new(Some(data_dir.clone()), None);
+    assert!(matches!(result, Err(error) if error.contains("failed to open Pilo SQLite index")));
+    std::fs::remove_dir(database).unwrap();
+    let pilo = Pilo::new(Some(data_dir), None).unwrap();
     pilo.executor.block_on(async {
-        let result = load_bootstrap(pilo.host.clone()).await;
-        assert!(matches!(result, Err(error) if error.contains("failed to open Pilo SQLite index")));
-        std::fs::remove_dir(database).unwrap();
         assert!(load_bootstrap(pilo.host.clone()).await.is_ok());
         stop_host(pilo.host.clone()).await;
     });
@@ -148,6 +149,7 @@ fn event_batch_reports_gap_then_preserves_later_events() {
                     .collect(),
                 None,
             )
+            .await
             .unwrap();
         }
         assert_eq!(

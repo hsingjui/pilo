@@ -9,7 +9,8 @@ async fn gateway_enforces_configured_origins_and_never_rate_limits_device_tokens
         std::process::id(),
         storage::now_ms()
     ));
-    let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
     runtime.remote.start(&runtime, 0).await.unwrap();
     let port = runtime.remote.snapshot(&runtime).await.unwrap().port;
     let request = |path, headers: &str| {
@@ -116,7 +117,8 @@ async fn disabling_gateway_cancels_an_in_flight_http_call() {
         std::process::id(),
         storage::now_ms()
     ));
-    let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
     runtime.remote.start(&runtime, 0).await.unwrap();
     let port = runtime.remote.snapshot(&runtime).await.unwrap().port;
     let socket = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -172,7 +174,8 @@ async fn paired_device_survives_restart_and_revocation_invalidates_cache() {
         std::process::id(),
         storage::now_ms()
     ));
-    let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
     runtime.remote.start(&runtime, 0).await.unwrap();
     runtime.remote.regenerate_pairing(&runtime).await.unwrap();
     let (pairing, generation) = {
@@ -246,7 +249,8 @@ async fn live_websocket_closes_on_revocation() {
         std::process::id(),
         storage::now_ms()
     ));
-    let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
     runtime.remote.start(&runtime, 0).await.unwrap();
     let port = runtime.remote.snapshot(&runtime).await.unwrap().port;
     let paired = super::super::auth::create_device(None, "127.0.0.1").unwrap();
@@ -332,7 +336,8 @@ async fn dropping_runtime_stops_remote_listener_without_shutdown() {
         std::process::id(),
         super::storage::now_ms()
     ));
-    let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
     runtime.remote.start(&runtime, 0).await.unwrap();
     let task = {
         let inner = runtime.remote.inner.lock().await;
@@ -359,7 +364,8 @@ async fn changing_addresses_regenerates_the_pairing_link() {
         std::process::id(),
         storage::now_ms()
     ));
-    let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
     runtime.remote.start(&runtime, 0).await.unwrap();
     let previous = runtime.remote.regenerate_pairing(&runtime).await.unwrap();
     let state = runtime

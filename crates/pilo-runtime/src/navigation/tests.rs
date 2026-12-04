@@ -11,7 +11,8 @@ fn runtime(name: &str) -> (Runtime, PathBuf) {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&root);
-    let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+    let runtime =
+        Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
     (runtime, root)
 }
 
@@ -189,7 +190,7 @@ async fn saved_cli_session_ids_resolve_after_runtime_restart() {
     add_session(&runtime, "beta", "pi-id");
     let paths = runtime.paths.clone();
     drop(runtime);
-    let runtime = Runtime::new(paths);
+    let runtime = Runtime::new(paths).unwrap();
 
     for id in [ALIAS, "pi-id"] {
         let target = session_ops::resolve(&runtime, "alpha", id).await.unwrap();

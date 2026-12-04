@@ -19,8 +19,8 @@ use super::{
     storage,
 };
 
-pub fn project_list(runtime: &Runtime) -> Result<Vec<Project>, String> {
-    project::list(runtime)
+pub async fn project_list(runtime: &Runtime) -> Result<Vec<Project>, String> {
+    project::list(runtime).await
 }
 
 pub async fn project_open_in_app(
@@ -43,30 +43,36 @@ pub async fn project_file_link_open(
     super::file_links::open_file_link(runtime, &project, &url, preview).await
 }
 
-pub fn project_model_scope_get(
+pub async fn project_model_scope_get(
     runtime: &Runtime,
     project_id: String,
 ) -> Result<pilo_domain::ProjectModelScope, String> {
-    project::load_model_scope(runtime, &project_id)
+    runtime
+        .db
+        .read(move |db| storage::get_project_model_scope(db, &project_id))
+        .await
 }
 
-pub fn project_model_scope_set(
+pub async fn project_model_scope_set(
     runtime: &Runtime,
     project_id: String,
     models: Option<Vec<pilo_domain::ProjectScopedModel>>,
 ) -> Result<pilo_domain::ProjectModelScope, String> {
+    let events = runtime.events.clone();
     runtime
         .db
-        .write_blocking(|db| project::save_model_scope(db, &runtime.events, &project_id, models))
+        .write(move |db| project::save_model_scope(db, &events, &project_id, models))
+        .await
 }
 
-pub fn project_model_cache_get(
+pub async fn project_model_cache_get(
     runtime: &Runtime,
-    project_id: &str,
+    project_id: String,
 ) -> Result<Option<ProjectModelCache>, String> {
     runtime
         .db
-        .read_blocking(|db| storage::get_project_model_cache(db, project_id))
+        .read(move |db| storage::get_project_model_cache(db, &project_id))
+        .await
 }
 
 /// Reads Pi's current catalog in the project's runtime without creating a chat.
@@ -133,13 +139,13 @@ pub(crate) async fn project_models_available(
     .map_err(|_| "Project model catalog timed out".to_owned())?
 }
 
-pub fn project_model_cache_list(runtime: &Runtime) -> Result<Vec<ProjectModelCache>, String> {
-    runtime.db.read_blocking(storage::list_project_model_cache)
+pub async fn project_model_cache_list(runtime: &Runtime) -> Result<Vec<ProjectModelCache>, String> {
+    runtime.db.read(storage::list_project_model_cache).await
 }
 
 // Keep the runtime arguments aligned with the existing command surface.
 #[allow(clippy::too_many_arguments)]
-pub fn project_model_cache_set(
+pub async fn project_model_cache_set(
     runtime: &Runtime,
     project_id: String,
     models: Vec<serde_json::Value>,
@@ -158,7 +164,15 @@ pub fn project_model_cache_set(
     };
     runtime
         .db
-        .write_blocking(|db| storage::upsert_project_model_cache(db, &cache))?;
+        .write(move |db| save_model_cache(db, cache))
+        .await
+}
+
+pub(crate) fn save_model_cache(
+    db: &rusqlite::Connection,
+    cache: ProjectModelCache,
+) -> Result<ProjectModelCache, String> {
+    storage::upsert_project_model_cache(db, &cache)?;
     Ok(cache)
 }
 
@@ -175,16 +189,16 @@ pub async fn project_add(
     Ok(project)
 }
 
-pub fn project_touch(runtime: &Runtime, id: String) -> Result<Project, String> {
-    project::touch(runtime, &id)
+pub async fn project_touch(runtime: &Runtime, id: String) -> Result<Project, String> {
+    project::touch(runtime, id).await
 }
 
-pub fn project_reorder(
+pub async fn project_reorder(
     runtime: &Runtime,
     connection_id: String,
     project_ids: Vec<String>,
 ) -> Result<Vec<Project>, String> {
-    project::reorder(runtime, &connection_id, &project_ids)
+    project::reorder(runtime, connection_id, project_ids).await
 }
 
 pub async fn project_remove(runtime: &Runtime, id: String) -> Result<Vec<Project>, String> {

@@ -14,13 +14,7 @@ use super::schema::initialize_schema;
 const MAX_READERS: usize = 4;
 
 #[derive(Clone)]
-pub struct Database(Arc<DatabaseState>);
-
-struct DatabaseState {
-    paths: Option<HostPaths>,
-    pool: OnceLock<Arc<Pool>>,
-    opening: Mutex<()>,
-}
+pub struct Database(Arc<Pool>);
 
 struct Pool {
     writer: Mutex<Connection>,
@@ -51,38 +45,11 @@ impl Drop for Reader<'_> {
 
 impl Database {
     pub fn open(paths: &HostPaths) -> Result<Self, String> {
-        let database = Self::deferred(paths.clone());
-        database.pool()?;
-        Ok(database)
+        Pool::for_path(paths.database_path()?).map(Self)
     }
 
     pub fn open_in_memory() -> Result<Self, String> {
-        Ok(Self(Arc::new(DatabaseState {
-            paths: None,
-            pool: OnceLock::from(Arc::new(Pool::open(None)?)),
-            opening: Mutex::new(()),
-        })))
-    }
-
-    pub(crate) fn deferred(paths: HostPaths) -> Self {
-        Self(Arc::new(DatabaseState {
-            paths: Some(paths),
-            pool: OnceLock::new(),
-            opening: Mutex::new(()),
-        }))
-    }
-
-    fn pool(&self) -> Result<&Pool, String> {
-        if let Some(pool) = self.0.pool.get() {
-            return Ok(pool);
-        }
-        let _opening = lock(&self.0.opening);
-        if let Some(pool) = self.0.pool.get() {
-            return Ok(pool);
-        }
-        let path = self.0.paths.as_ref().unwrap().database_path()?;
-        let pool = Pool::for_path(path)?;
-        Ok(self.0.pool.get_or_init(|| pool))
+        Ok(Self(Arc::new(Pool::open(None)?)))
     }
 
     pub async fn read<T: Send + 'static>(
@@ -90,9 +57,7 @@ impl Database {
         f: impl FnOnce(&Connection) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         #[cfg(debug_assertions)]
-        if let Some(pool) = self.0.pool.get() {
-            pool.assert_not_entered();
-        }
+        self.0.assert_not_entered();
         let db = self.clone();
         tokio::task::spawn_blocking(move || db.read_blocking(f))
             .await
@@ -104,9 +69,7 @@ impl Database {
         f: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         #[cfg(debug_assertions)]
-        if let Some(pool) = self.0.pool.get() {
-            pool.assert_not_entered();
-        }
+        self.0.assert_not_entered();
         let db = self.clone();
         tokio::task::spawn_blocking(move || db.write_blocking(f))
             .await
@@ -117,7 +80,7 @@ impl Database {
         &self,
         f: impl FnOnce(&Connection) -> Result<T, String>,
     ) -> Result<T, String> {
-        let pool = self.pool()?;
+        let pool = &self.0;
         #[cfg(debug_assertions)]
         let _entered = pool.enter();
         if let Some(path) = &pool.path {
@@ -136,7 +99,7 @@ impl Database {
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T, String>,
     ) -> Result<T, String> {
-        let pool = self.pool()?;
+        let pool = &self.0;
         #[cfg(debug_assertions)]
         let _entered = pool.enter();
         f(&mut lock(&pool.writer))
@@ -291,10 +254,7 @@ mod tests {
         let paths = HostPaths::new(root.clone(), root.clone()).unwrap();
         let db = Database::open(&paths).unwrap();
         let second = Database::open(&paths).unwrap();
-        assert!(Arc::ptr_eq(
-            db.0.pool.get().unwrap(),
-            second.0.pool.get().unwrap()
-        ));
+        assert!(Arc::ptr_eq(&db.0, &second.0));
         db.write(|db| {
             db.execute_batch("CREATE TABLE pool_test (id INTEGER PRIMARY KEY)")
                 .map_err(|error| error.to_string())
@@ -340,8 +300,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let pool = db.pool().unwrap();
-        let readers = lock(&pool.readers);
+        let readers = lock(&db.0.readers);
         assert!((1..=MAX_READERS).contains(&readers.total));
         assert_eq!(readers.total, readers.idle.len());
         drop(readers);

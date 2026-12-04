@@ -105,7 +105,7 @@ pub(crate) fn validate_shortcuts(values: &Map<String, Value>, global: &str) -> R
     Ok(())
 }
 
-pub(crate) fn save(
+fn save(
     db: &mut rusqlite::Connection,
     events: &RuntimeEventBus,
     mut patch: Map<String, Value>,
@@ -136,18 +136,20 @@ pub(crate) fn save(
     Ok(snapshot)
 }
 
-pub fn preferences_get(runtime: &Runtime) -> Result<PreferencesSnapshot, String> {
-    runtime.db.read_blocking(storage::get_preferences)
+pub async fn preferences_get(runtime: &Runtime) -> Result<PreferencesSnapshot, String> {
+    runtime.db.read(storage::get_preferences).await
 }
 
-pub fn preferences_patch(
+pub async fn preferences_patch(
     runtime: &Runtime,
     patch: Map<String, Value>,
     initial: Option<bool>,
 ) -> Result<PreferencesSnapshot, String> {
+    let events = runtime.events.clone();
     runtime
         .db
-        .write_blocking(|db| save(db, &runtime.events, patch, initial.unwrap_or(false)))
+        .write(move |db| save(db, &events, patch, initial.unwrap_or(false)))
+        .await
 }
 
 #[cfg(test)]
@@ -164,12 +166,13 @@ mod runtime_tests {
     async fn runtime_settings_functions_persist_and_validate_without_a_shell() {
         let root =
             std::env::temp_dir().join(format!("pilo-runtime-settings-{}", std::process::id()));
-        let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
+        let runtime =
+            Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap()).unwrap();
         let mut stream = runtime.subscribe_events(EventQueueLimits {
             max_events: 32,
             max_bytes: 256 * 1024,
         });
-        let initial = preferences_get(&runtime).unwrap();
+        let initial = preferences_get(&runtime).await.unwrap();
         assert_eq!(initial.values["compactOutput"], false);
         assert_eq!(initial.values["pageFontFamily"], "system-sans");
         assert_eq!(initial.values["readingFontFamily"], "system-sans");
@@ -186,12 +189,13 @@ mod runtime_tests {
             .clone(),
             None,
         )
+        .await
         .unwrap();
         assert_eq!(fonts.values["pageFontFamily"], "system-sans");
         assert_eq!(fonts.values["readingFontFamily"], "Inter");
         assert_eq!(fonts.values["codeFontFamily"], "JetBrains Mono");
         assert_eq!(fonts.values["terminalFontFamily"], "system-mono");
-        assert_eq!(preferences_get(&runtime).unwrap(), fonts);
+        assert_eq!(preferences_get(&runtime).await.unwrap(), fonts);
         let settings = preferences_patch(
             &runtime,
             json!({"desktopNotifications": false, "compactOutput": true})
@@ -200,9 +204,10 @@ mod runtime_tests {
                 .clone(),
             None,
         )
+        .await
         .unwrap();
         assert!(settings.revision > initial.revision);
-        let reloaded = preferences_get(&runtime).unwrap();
+        let reloaded = preferences_get(&runtime).await.unwrap();
         assert_eq!(reloaded.values["desktopNotifications"], false);
         assert_eq!(reloaded.values["compactOutput"], true);
         assert!(
@@ -211,24 +216,29 @@ mod runtime_tests {
                 json!({"unknown": true}).as_object().unwrap().clone(),
                 None
             )
+            .await
             .is_err()
         );
         runtime
             .db
-            .write_blocking(|db| storage::ensure_local_connection(db))
+            .write(|db| storage::ensure_local_connection(db))
+            .await
             .unwrap();
         assert!(
             cache_keep_alive::cache_keep_alive_settings_list(&runtime, "local".into())
+                .await
                 .unwrap()
                 .is_empty()
         );
         assert!(
             !next_prompt::next_prompt_settings_set(&runtime, "local".into(), false, None)
+                .await
                 .unwrap()
                 .enabled
         );
         assert_eq!(
             next_prompt::next_prompt_settings_get(&runtime, "local".into())
+                .await
                 .unwrap()
                 .model,
             None
@@ -240,11 +250,13 @@ mod runtime_tests {
                 false,
                 None
             )
+            .await
             .unwrap()
             .enabled
         );
         assert_eq!(
             prompt_enhancement::prompt_enhancement_settings_get(&runtime, "local".into())
+                .await
                 .unwrap()
                 .model,
             None
