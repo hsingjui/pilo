@@ -60,6 +60,7 @@ pub(super) fn sink(local: bool) -> ChatEventSink {
         pending_prompt_id: Arc::new(StdMutex::new(None)),
         closed: Arc::new(AtomicBool::new(false)),
         queues: Arc::default(),
+        run_config_runtime: None,
     }
 }
 

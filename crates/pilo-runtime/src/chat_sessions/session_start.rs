@@ -132,6 +132,10 @@ impl ChatSessions {
                 pending_prompt_id: Arc::clone(&process.pending_prompt_id),
                 closed: Arc::clone(&process.closed),
                 queues: Arc::clone(&self.queues),
+                run_config_runtime: servers
+                    .host_runtime()
+                    .ok()
+                    .map(|runtime| runtime.downgrade()),
             },
         };
         let options = PiLaunchOptions {
@@ -417,7 +421,7 @@ impl ChatSessions {
             .spawn_if_needed(
                 &process,
                 &mut session,
-                servers,
+                Arc::clone(&servers),
                 events,
                 &project,
                 &session_key,
@@ -464,10 +468,21 @@ impl ChatSessions {
         process.prepared.store(true, Ordering::Release);
         process.initialized.store(true, Ordering::Release);
         let snapshot = session.snapshot();
+        let probe = session
+            .builtin_extensions()
+            .contains(&pilo_protocol::BuiltinExtension::ModelCatalog);
+        let stream_id = session.stream_id().map(str::to_owned);
+        drop(session);
+        if !probe
+            && let Ok(runtime) = servers.host_runtime()
+            && let Err(error) = super::run_config::initialized(&runtime, &session_key).await
+        {
+            log::warn!(target: "chat", "could not load run config for {session_key}: {error}");
+        }
         runtime_trace(
             "chat.ensure.end",
             Some(&session_key),
-            session.stream_id(),
+            stream_id.as_deref(),
             json!({ "ok": true, "cached": false, "generation": snapshot.generation }),
         );
         Ok(snapshot)

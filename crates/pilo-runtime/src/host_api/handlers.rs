@@ -477,6 +477,13 @@ register! {
     "chat.queue.get": Chat Json |rt, _who| (session_key: String) {
         json(chat_queue::get(rt, &session_key))
     }
+    "chat.runConfig.set": Chat Json |rt, _who| (session_key: String, partial: Value) {
+        let partial = serde_json::from_value(partial).map_err(|error| HostApiError::invalid(error.to_string()))?;
+        json(crate::chat_sessions::run_config::set(rt, session_key, partial).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.runConfig.get": Chat Json |rt, _who| (session_key: String) {
+        json(crate::chat_sessions::run_config::get(rt, &session_key).await.map_err(HostApiError::invalid)?)
+    }
     "session.sync": Chat Json |rt, _who| (session_key: String, since: u64, wait_ms: Option<u64>) {
         json(chat_queue::sync(rt, &session_key, since, wait_ms).await)
     }
