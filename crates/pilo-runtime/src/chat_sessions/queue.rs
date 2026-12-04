@@ -1481,6 +1481,115 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_file_keeps_its_new_queue_after_a_restart() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        let saved = db
+            .read_blocking(|db| storage::get_session(db, "/s.jsonl", Some("p")))
+            .unwrap()
+            .unwrap();
+        remove_saved_session(&db);
+
+        let restarted = ChatQueues::default();
+        restarted.initialize(db.clone(), RuntimeEventBus::for_host());
+        db.write_blocking(|db| storage::upsert_session(db, &saved))
+            .unwrap();
+        rt.block_on(async {
+            let key = r#"["p","/s.jsonl"]"#;
+            restarted.revive(key);
+            let instance = enqueue_pending(&restarted, key, "restored");
+            wait_for_write(&instance, 1).await;
+            let after_write = ChatQueues::default();
+            after_write.initialize(db, RuntimeEventBus::for_host());
+            assert_eq!(
+                after_write.snapshot(key).0.len(),
+                1,
+                "a restored file lost its new queue across restart"
+            );
+        });
+    }
+
+    #[test]
+    fn a_revived_instance_cannot_lift_a_later_tombstone() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        let saved = db
+            .read_blocking(|db| storage::get_session(db, "/s.jsonl", Some("p")))
+            .unwrap()
+            .unwrap();
+        let queues = ChatQueues::default();
+        queues.initialize(db.clone(), RuntimeEventBus::for_host());
+        let removed = remove_saved_session(&db);
+        queues.forget_session("p", &removed.iter().map(String::as_str).collect::<Vec<_>>());
+        db.write_blocking(|db| storage::upsert_session(db, &saved))
+            .unwrap();
+        rt.block_on(async {
+            let key = r#"["p","/s.jsonl"]"#;
+            queues.revive(key);
+            let instance = enqueue_pending(&queues, key, "first");
+            wait_for_write(&instance, 1).await;
+            assert_eq!(
+                db.read(storage::list_session_queues).await.unwrap().len(),
+                1
+            );
+            let same_instance = enqueue_pending(&queues, key, "late");
+            assert!(Arc::ptr_eq(&instance, &same_instance));
+            remove_saved_session(&db);
+            // The index transaction has committed; its asynchronous caller has not forgotten the instance yet.
+            wait_for_write(&instance, 2).await;
+            let restarted = ChatQueues::default();
+            restarted.initialize(db, RuntimeEventBus::for_host());
+            assert!(
+                restarted.snapshot(key).0.is_empty(),
+                "an already-revived instance removed the next deletion's tombstone"
+            );
+        });
+    }
+
+    fn remove_saved_session(db: &Database) -> Vec<String> {
+        db.write_blocking(|db| {
+            let tx = db.transaction().map_err(|error| error.to_string())?;
+            let (count, removed) = storage::remove_missing_sessions(&tx, "p", &[])?;
+            assert_eq!(count, 1);
+            tx.commit().map_err(|error| error.to_string())?;
+            Ok(removed)
+        })
+        .unwrap()
+    }
+
+    fn enqueue_pending(queues: &ChatQueues, key: &str, text: &str) -> Arc<SessionInstance> {
+        let instance = queues.instance(key).unwrap();
+        queues
+            .try_update_instance(&instance, |queue| {
+                queue.push(
+                    entry(text, QueueKind::FollowUp, text, QueueEntryState::Pending),
+                    text.into(),
+                );
+                (true, ())
+            })
+            .unwrap();
+        instance
+    }
+
+    async fn wait_for_write(instance: &SessionInstance, version: u64) {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while instance.stored.lock().unwrap().written < version {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the queue persistence attempt did not finish");
+    }
+
+    #[test]
     fn a_rebuild_does_not_resend_unconfirmed_entries() {
         let mut queue = SessionQueue::default();
         queue.push(
