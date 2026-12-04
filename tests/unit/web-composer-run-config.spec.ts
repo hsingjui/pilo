@@ -45,7 +45,7 @@ async function setup(
 	};
 	let streamListener: ((message: SessionStreamMessage) => void) | undefined;
 	let eventListener: PiloClientEventOptions["onMessage"] | undefined;
-	let syncResult: SessionSyncResult | undefined;
+	let syncResult: SessionSyncResult | Promise<SessionSyncResult> | undefined;
 	const transport: HostTransport = {
 		async call<T>(method: string, params: unknown): Promise<T> {
 			calls.push({ method, params });
@@ -136,7 +136,7 @@ async function setup(
 			streamListener?.(message);
 		},
 		emitEventBatch: eventListener,
-		setSyncResult(result: SessionSyncResult) {
+		setSyncResult(result: SessionSyncResult | Promise<SessionSyncResult>) {
 			syncResult = result;
 		},
 	};
@@ -240,6 +240,39 @@ test("a failed sync on a version gap does not interrupt later live patches", asy
 			method: "session.sync",
 			params: { sessionKey: target.sessionKey, since: 0 },
 		},
+	]);
+});
+
+test("a gap during sync is recovered if the first reply does not cover it", async (t) => {
+	const { calls, emit, runConfig, setSyncResult } = await setup(t);
+	const first = Promise.withResolvers<SessionSyncResult>();
+	setSyncResult(first.promise);
+	const sessionKey = target.sessionKey;
+	const queuePatch = {
+		type: "session.patch",
+		sessionKey,
+		kind: "queue",
+		body: {},
+	} as const;
+	emit({ ...queuePatch, version: 2 });
+	emit({ ...queuePatch, version: 4 });
+	setSyncResult({
+		type: "session.patch",
+		patches: [
+			{ ...queuePatch, version: 2 },
+			{ sessionKey, version: 3, kind: "run_config", body: peerConfig(1) },
+			{ ...queuePatch, version: 4 },
+		],
+	});
+	first.resolve({
+		type: "session.patch",
+		patches: [{ ...queuePatch, version: 2 }],
+	});
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	assert.equal(runConfig.state()?.model?.id, "peer-model");
+	assert.deepEqual(calls, [
+		{ method: "session.sync", params: { sessionKey, since: 0 } },
+		{ method: "session.sync", params: { sessionKey, since: 2 } },
 	]);
 });
 
