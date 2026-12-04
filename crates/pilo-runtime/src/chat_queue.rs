@@ -686,6 +686,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queue_work_waiting_at_shutdown_changes_nothing() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = r#"["p","s"]"#;
+        let gate = runtime.chat_sessions.queues().gate(key);
+        let guard = gate.lock().await;
+        let mut request = Box::pin(enqueue(
+            &runtime,
+            key.into(),
+            "follow_up".into(),
+            json!({"text": "stale"}),
+            "request".into(),
+            "device".into(),
+        ));
+        poll_pending(request.as_mut()).await;
+        runtime.shutdown().await;
+        drop(guard);
+        assert!(request.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn queue_work_for_a_deleted_session_never_reaches_its_successor() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = r#"["p","s"]"#;
+        let queues = runtime.chat_sessions.queues();
+        let gate = queues.gate(key);
+        let guard = gate.lock().await;
+        let mut request = Box::pin(enqueue(
+            &runtime,
+            key.into(),
+            "follow_up".into(),
+            json!({"text": "old instance"}),
+            "request".into(),
+            "device".into(),
+        ));
+        poll_pending(request.as_mut()).await;
+        tokio::task::yield_now().await;
+        queues.forget_session("p", &["s"]);
+        queues.revive(key);
+        drop(guard);
+        assert!(request.await.is_err());
+        assert!(queues.read(key, |queue| queue.entries().is_empty()));
+    }
+
+    #[tokio::test]
     async fn a_late_request_does_not_revive_a_deleted_session() {
         let runtime = Runtime::in_memory_for_test();
         let key = r#"["p","/deleted.jsonl"]"#;

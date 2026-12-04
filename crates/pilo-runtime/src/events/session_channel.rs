@@ -401,6 +401,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_channel_recreated_during_deletion_never_reuses_versions() {
+        let channels = SessionChannels::default();
+        let old = channels.channel("s");
+        let old_version = old.publish(PatchKind::Queue, json!("old")).version;
+        let ring = old.lock_ring();
+        let new = std::thread::scope(|scope| {
+            scope.spawn(|| channels.remove_matching(|key| key == "s"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while channels.get("s").is_some() && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            let recreated = channels
+                .get("s")
+                .is_none()
+                .then(|| channels.publish("s", PatchKind::Queue, json!("new")));
+            drop(ring);
+            recreated
+        })
+        .expect("deletion should unlink the channel");
+        assert!(new.version > old_version, "reused version {}", new.version);
+    }
+
+    #[test]
+    fn an_unread_desktop_feed_stays_within_its_byte_budget() {
+        let channels = SessionChannels::default();
+        let mut desktop = channels.subscribe_all();
+        for _ in 0..5 {
+            channels.publish(
+                "s",
+                PatchKind::Queue,
+                json!({"entries": ["x".repeat(4 * 1024 * 1024)]}),
+            );
+        }
+        let mut retained = 0;
+        while let Ok(patch) = desktop.try_recv() {
+            assert!(patch.truncated && patch.body.is_null());
+            retained += patch.bytes();
+        }
+        assert!(retained <= 16 * 1024 * 1024, "retained {retained} bytes");
+    }
+
+    #[test]
     fn a_plain_reader_does_not_keep_an_idle_channel() {
         let channels = SessionChannels::default();
         let lease = channels.lease("s");

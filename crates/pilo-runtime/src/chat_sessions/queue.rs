@@ -1210,6 +1210,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_old_instances_cleanup_keeps_the_new_instances_rows() {
+        const KEY: &str = r#"["p","/s.jsonl"]"#;
+        let database = Database::open_in_memory().unwrap();
+        database
+            .write_blocking(|db| {
+                db.execute_batch(
+                    "INSERT INTO connections(id,name,kind_json,updated_at_ms)
+                       VALUES('local','Local','{\"type\":\"local\"}',0);
+                     INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+                       VALUES('p','local','P','/p','{}',0,0);
+                     CREATE TABLE removed_queue_rows(id TEXT);
+                     CREATE TRIGGER audit_queue_delete AFTER DELETE ON session_queue
+                       BEGIN INSERT INTO removed_queue_rows VALUES (old.entry_id); END;",
+                )
+                .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        let queues = ChatQueues::default();
+        queues
+            .store
+            .set((database.clone(), RuntimeEventBus::for_host()))
+            .ok();
+        // The old instance's cleanup stays queued until this test yields.
+        queues.forget_session("p", &["/s.jsonl"]);
+        queues.revive(KEY);
+        let new = queues.instance(KEY).unwrap();
+        database
+            .write_blocking(|db| {
+                let tx = db.transaction().map_err(|error| error.to_string())?;
+                let row = entry_row(&entry(
+                    "new",
+                    QueueKind::FollowUp,
+                    "new",
+                    QueueEntryState::Pending,
+                ));
+                storage::replace_session_queue(&tx, "p", KEY, new.id, &[row])?;
+                tx.commit().map_err(|error| error.to_string())
+            })
+            .unwrap();
+        let deleted = tokio::time::timeout(std::time::Duration::from_millis(300), async {
+            loop {
+                let count = database
+                    .read(|db| {
+                        db.query_row(
+                            "SELECT count(*) FROM removed_queue_rows WHERE id='new'",
+                            [],
+                            |row| row.get::<_, u64>(0),
+                        )
+                        .map_err(|error| error.to_string())
+                    })
+                    .await
+                    .unwrap();
+                if count != 0 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(
+            deleted.is_err(),
+            "old cleanup removed the new instance's row"
+        );
+    }
+
+    #[tokio::test]
     async fn get_matches_its_version_between_a_change_and_its_patch() {
         let queues = ChatQueues::default();
         let events = RuntimeEventBus::for_host();
