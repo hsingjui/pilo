@@ -752,6 +752,21 @@ pub const CHAT_QUEUE_GET: Method = Method {
     ],
 };
 
+pub const CHAT_RUN_CONFIG_SET: Method = Method {
+    name: "chat.runConfig.set",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+        Param { name: "partial", ty: "Value", optional: false },
+    ],
+};
+
+pub const CHAT_RUN_CONFIG_GET: Method = Method {
+    name: "chat.runConfig.get",
+    params: &[
+        Param { name: "sessionKey", ty: "String", optional: false },
+    ],
+};
+
 pub const SESSION_SYNC: Method = Method {
     name: "session.sync",
     params: &[

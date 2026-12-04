@@ -4,6 +4,7 @@ mod event_sink;
 mod idle_cache;
 mod project_lifecycle;
 pub(crate) mod queue;
+pub(crate) mod run_config;
 mod session_control;
 mod session_start;
 mod transcript;
@@ -113,6 +114,7 @@ struct ChatRegistry {
     idle_since: HashMap<String, (u64, std::time::Instant)>,
     session_file_gates: HashMap<String, Weak<RwLock<()>>>,
     cli_create_gates: HashMap<String, Weak<Mutex<()>>>,
+    run_config_gates: HashMap<String, Weak<Mutex<()>>>,
 }
 
 /// A project that takes no new chats. Re-adding may only reopen a `Closed` one.

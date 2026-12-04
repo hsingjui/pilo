@@ -38,6 +38,19 @@ pub async fn chat_session_send_rpc(
     command: Value,
 ) -> Result<(), String> {
     let _policy = runtime.pi_resource_policy.read().await;
+    let _config = if matches!(
+        command["type"].as_str(),
+        Some("prompt" | "steer" | "follow_up" | "compact")
+    ) {
+        let guard = super::chat_sessions::run_config::gate(runtime, &session_key)
+            .await
+            .lock_owned()
+            .await;
+        super::chat_sessions::run_config::before_prompt(runtime, &session_key).await?;
+        Some(guard)
+    } else {
+        None
+    };
     runtime
         .chat_sessions
         .send(&runtime.db, &session_key, command)

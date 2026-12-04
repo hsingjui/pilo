@@ -35,6 +35,7 @@ pub(super) struct ChatEventSink {
     pub(super) pending_prompt_id: Arc<StdMutex<Option<String>>>,
     pub(super) closed: Arc<AtomicBool>,
     pub(super) queues: Arc<super::queue::ChatQueues>,
+    pub(super) run_config_runtime: Option<crate::handle::WeakRuntime>,
 }
 
 impl RuntimeEventSink for ChatEventSink {
@@ -73,6 +74,8 @@ impl ChatEventSink {
         if self.closed.load(Ordering::Acquire) {
             return;
         }
+        let was_busy =
+            self.active_turn.load(Ordering::Acquire) || self.compacting.load(Ordering::Acquire);
         match &event {
             RuntimeEvent::ProcessState {
                 state: PiProcessState::Failed | PiProcessState::Stopped,
@@ -235,6 +238,16 @@ impl ChatEventSink {
                     .record_session_completion(self.project_id.clone(), path);
             }
         }
+        let became_idle = was_busy
+            && !self.active_turn.load(Ordering::Acquire)
+            && !self.compacting.load(Ordering::Acquire);
+        let stopped = matches!(
+            &event,
+            RuntimeEvent::ProcessState {
+                state: PiProcessState::Failed | PiProcessState::Stopped,
+                ..
+            }
+        );
         let mut envelope =
             RuntimeEventEnvelope::session(self.session_key.clone(), self.project_id.clone(), event);
         envelope.timestamp_ms = timestamp_ms;
@@ -244,6 +257,24 @@ impl ChatEventSink {
             || !self.closed.load(Ordering::Acquire),
             |event| self.turn.observe(&self.events, event),
         );
+        if let Some(runtime) = self.run_config_runtime.clone()
+            && (stopped
+                || (became_idle && super::run_config::pending(&self.events, &self.session_key)))
+        {
+            let key = self.session_key.clone();
+            let closed = Arc::clone(&self.closed);
+            tokio::spawn(async move {
+                if !closed.load(Ordering::Acquire)
+                    && let Ok(runtime) = runtime.upgrade()
+                {
+                    if stopped {
+                        super::run_config::on_stop(&runtime, &key).await;
+                    } else {
+                        super::run_config::on_idle(&runtime, &key).await;
+                    }
+                }
+            });
+        }
     }
 
     fn observe_session_path(&self, data: &Value) {
@@ -272,16 +303,42 @@ impl ChatEventSink {
             let db = db.clone();
             let sink = self.clone();
             tokio::spawn(async move {
+                let runtime = sink
+                    .run_config_runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.upgrade().ok());
+                let _guard = match runtime {
+                    Some(runtime) => Some(
+                        super::run_config::gate(&runtime, &sink.session_key)
+                            .await
+                            .lock_owned()
+                            .await,
+                    ),
+                    None => None,
+                };
                 if let Err(error) = db
                     .write(move |db| {
                         let mut path = sink.session_path.lock().unwrap_or_else(|e| e.into_inner());
-                        if path.is_none()
-                            && !sink.closed.load(Ordering::Acquire)
-                            && storage::bind_draft(db, &binding)?
-                        {
-                            *path = Some(binding.session_path.clone());
-                            draft::publish(&sink.events, &binding);
+                        if path.is_some() || sink.closed.load(Ordering::Acquire) {
+                            return Ok(());
                         }
+                        let tx = db.transaction().map_err(|error| error.to_string())?;
+                        if !storage::bind_draft(&tx, &binding)? {
+                            return Ok(());
+                        }
+                        if let Some(intent) =
+                            super::run_config::desired(&sink.events, &sink.session_key)
+                        {
+                            storage::save_run_config(
+                                &tx,
+                                &sink.project_id,
+                                &binding.session_path,
+                                &intent,
+                            )?;
+                        }
+                        tx.commit().map_err(|error| error.to_string())?;
+                        *path = Some(binding.session_path.clone());
+                        draft::publish(&sink.events, &binding);
                         Ok(())
                     })
                     .await
@@ -348,6 +405,7 @@ mod tests {
             pending_prompt_id: Arc::default(),
             closed: Arc::default(),
             queues: Arc::default(),
+            run_config_runtime: None,
         };
         let key = &sink.session_key;
         let queues = &sink.queues;
@@ -392,6 +450,7 @@ mod tests {
             pending_prompt_id: Arc::new(StdMutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
             queues: Arc::default(),
+            run_config_runtime: None,
         };
         sink.send(RuntimeEvent::CompactionStart {
             generation: 1,
@@ -438,6 +497,7 @@ mod tests {
             pending_prompt_id: Arc::new(StdMutex::new(Some("pilo-prompt-1".to_owned()))),
             closed: Arc::new(AtomicBool::new(false)),
             queues: Arc::default(),
+            run_config_runtime: None,
         };
         // A rejection for another prompt must not clear a running turn.
         sink.send(RuntimeEvent::RpcMessage {
@@ -503,6 +563,7 @@ mod tests {
             pending_prompt_id: Arc::new(StdMutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
             queues: Arc::default(),
+            run_config_runtime: None,
         };
 
         sink.send(RuntimeEvent::RuntimeLog {
