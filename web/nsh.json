@@ -17,7 +17,9 @@
 	},
 	"resolve": {
 		"alias": {
-			"@shared": "../shared"
+			"@shared": "../shared",
+			"@pilo-i18n-catalog": "../shared/i18n/locale-catalog-lazy.ts",
+			"@pilo-builtin-themes": "./builtin-themes-lazy.ts"
 		}
 	}
 }

@@ -29,14 +29,15 @@ import {
 	type ThemeCssVars,
 	validateCustomThemeTokens,
 } from "@shared/theme-tokens";
-import claude from "../../theme/claude-theme.json";
-import ember from "../../theme/ember-theme.json";
-import grove from "../../theme/grove-theme.json";
-import iris from "../../theme/iris-theme.json";
-import ocean from "../../theme/ocean-theme.json";
+import {
+	BUILTIN_THEMES,
+	DEFAULT_THEME,
+	getBuiltinTheme,
+	loadBuiltinTheme,
+	type GeneratedTheme,
+} from "@pilo-builtin-themes";
 import type { AppState } from "../state/app-state";
-import lody from "../../theme/theme.json";
-import { setStyleTheme, type StyleVariables } from "../ui/theme-style";
+import { setStyleTheme } from "../ui/theme-style";
 import { appLocale, setAppLocale } from "./i18n";
 
 // nsh omits system-ui fonts from the generated tokens, but themes can set them at runtime.
@@ -47,19 +48,7 @@ declare module "nsh" {
 	}
 }
 
-export type GeneratedTheme = {
-	cssVars: ThemeCssVars;
-	styleVars: StyleVariables;
-};
-
-export const BUILTIN_THEMES: Record<BuiltinThemeFamily, GeneratedTheme> = {
-	lody,
-	claude,
-	grove,
-	ocean,
-	ember,
-	iris,
-};
+export { BUILTIN_THEMES, type GeneratedTheme };
 
 function readThemeColor(
 	cssVars: ThemeCssVars,
@@ -85,10 +74,10 @@ export function themePreviewColors(
 	};
 }
 
-const catalog = createThemeTokenCatalog(lody.cssVars);
+const catalog = createThemeTokenCatalog(DEFAULT_THEME.cssVars);
 export const MIN_UI_FONT_SIZE = 14;
 export const MAX_UI_FONT_SIZE = 20;
-const uiTextTokens = Object.entries(lody.cssVars.theme)
+const uiTextTokens = Object.entries(DEFAULT_THEME.cssVars.theme)
 	.filter(([name]) => name.startsWith("pilo-ui-text-"))
 	.map(([name, size]) => [name, Number.parseFloat(size)] as const);
 
@@ -110,7 +99,9 @@ function uiTextSizes(scale: number) {
 }
 
 // nsh 0.6.1 keeps only the first family when parsing font tokens.
-export const displayFontFamily = signal(lody.cssVars.theme["font-display"]);
+export const displayFontFamily = signal<string>(
+	DEFAULT_THEME.cssVars.theme["font-display"],
+);
 
 /** What the first frame needs of the theme, before the Host answers. */
 export type StartupTheme = Pick<
@@ -119,18 +110,40 @@ export type StartupTheme = Pick<
 >;
 const STARTUP_THEME_KEY = "pilo.startupTheme";
 
-/**
- * Shows the theme the last run saved, so a launch or reload does not flash
- * the default theme before the Host's settings arrive.
- */
-export async function showStartupTheme(options?: {
-	schemeOverride?: Theme;
-	uiTextScale?: number;
-	codeFontSize?: number;
-}): Promise<StartupTheme | null> {
-	const saved = parseStartupTheme(
-		await Storage.getItem(STARTUP_THEME_KEY).catch(() => null),
-	);
+function readBrowserStartupThemeSync(): string | null {
+	try {
+		const storage = (
+			globalThis as {
+				localStorage?: { getItem(key: string): string | null };
+			}
+		).localStorage;
+		return storage?.getItem(STARTUP_THEME_KEY) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function writeBrowserStartupThemeSync(value: string): void {
+	try {
+		const storage = (
+			globalThis as {
+				localStorage?: { setItem(key: string, value: string): void };
+			}
+		).localStorage;
+		storage?.setItem(STARTUP_THEME_KEY, value);
+	} catch {
+		// Ignore storage write failures in private/sandboxed browsing contexts.
+	}
+}
+
+function applyStartupThemeValue(
+	saved: StartupTheme | null,
+	options?: {
+		schemeOverride?: Theme;
+		uiTextScale?: number;
+		codeFontSize?: number;
+	},
+): StartupTheme | null {
 	const override = options?.schemeOverride;
 	const uiScale =
 		options?.uiTextScale ?? desktopUiTextScale(DEFAULT_UI_FONT_SIZE);
@@ -157,6 +170,35 @@ export async function showStartupTheme(options?: {
 		setColorScheme(override);
 	}
 	return saved;
+}
+
+/**
+ * Synchronously applies the last saved startup theme from browser `localStorage`
+ * when available, avoiding an async WASM Storage round-trip on Web cold start.
+ */
+export function showStartupThemeSync(options?: {
+	schemeOverride?: Theme;
+	uiTextScale?: number;
+	codeFontSize?: number;
+}): StartupTheme | null {
+	const saved = parseStartupTheme(readBrowserStartupThemeSync());
+	return applyStartupThemeValue(saved, options);
+}
+
+/**
+ * Shows the theme the last run saved, so a launch or reload does not flash
+ * the default theme before the Host's settings arrive.
+ */
+export async function showStartupTheme(options?: {
+	schemeOverride?: Theme;
+	uiTextScale?: number;
+	codeFontSize?: number;
+}): Promise<StartupTheme | null> {
+	const syncRaw = readBrowserStartupThemeSync();
+	const raw =
+		syncRaw ?? (await Storage.getItem(STARTUP_THEME_KEY).catch(() => null));
+	if (syncRaw === null && raw) writeBrowserStartupThemeSync(raw);
+	return applyStartupThemeValue(parseStartupTheme(raw), options);
 }
 
 function parseStartupTheme(stored: string | null): StartupTheme | null {
@@ -241,6 +283,7 @@ export function followSavedAppearance(
 	effect(() => {
 		const saved = startupTheme();
 		if (!saved) return;
+		writeBrowserStartupThemeSync(saved);
 		void Storage.setItem(STARTUP_THEME_KEY, saved).catch((error: unknown) => {
 			console.warn("Failed to save the startup theme", error);
 		});
@@ -272,6 +315,7 @@ export function followSavedAppearance(
 }
 
 let lastThemeKey: string | null = null;
+let themeRequestSeq = 0;
 
 function showTheme(
 	settings: StartupTheme | null,
@@ -280,9 +324,13 @@ function showTheme(
 	codeSize: number | undefined,
 	uiScale: number,
 ) {
+	const family = settings?.themeFamily ?? "lody";
+	const builtIn = isBuiltinThemeFamily(family) ? getBuiltinTheme(family) : null;
+	const pendingBuiltin = isBuiltinThemeFamily(family) && builtIn === null;
 	const key = JSON.stringify([
 		settings?.theme ?? "system",
-		settings?.themeFamily ?? "lody",
+		family,
+		pendingBuiltin ? "pending" : "ready",
 		settings?.themeFamily === "custom"
 			? (settings.themeCustomTokens ?? null)
 			: null,
@@ -293,9 +341,14 @@ function showTheme(
 	]);
 	if (key === lastThemeKey) return;
 	lastThemeKey = key;
+	const seq = ++themeRequestSeq;
 	setColorScheme(settings?.theme ?? "system");
-	const family = settings?.themeFamily ?? "lody";
-	const builtIn = isBuiltinThemeFamily(family) ? BUILTIN_THEMES[family] : null;
+	if (pendingBuiltin && isBuiltinThemeFamily(family)) {
+		void loadBuiltinTheme(family).then((loaded) => {
+			if (!loaded || seq !== themeRequestSeq) return;
+			showTheme(settings, pageSans, codeMono, codeSize, uiScale);
+		});
+	}
 	setStyleTheme(builtIn && family !== "lody" ? builtIn.styleVars : null);
 	const vars = builtIn
 		? builtinTheme(builtIn, pageSans)
@@ -335,8 +388,8 @@ function lodyTheme(
 	pageSans: string,
 ): ThemeCssVars {
 	const base = {
-		...lody.cssVars,
-		theme: { ...lody.cssVars.theme, "font-display": pageSans },
+		...DEFAULT_THEME.cssVars,
+		theme: { ...DEFAULT_THEME.cssVars.theme, "font-display": pageSans },
 	};
 	if (settings?.themeFamily !== "custom") return base;
 	const custom = validateCustomThemeTokens(

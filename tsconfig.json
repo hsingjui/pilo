@@ -8,7 +8,9 @@
 			"nsh/*": ["./.nsh/types/nsh/*.d.ts"],
 			"app/*": ["./.nsh/types/app/*.d.ts"],
 			"process": ["./.nsh/types/process.d.ts"],
-			"@shared/*": ["./shared/*"]
+			"@shared/*": ["./shared/*"],
+			"@pilo-i18n-catalog": ["./shared/i18n/locale-catalog.ts"],
+			"@pilo-builtin-themes": ["./app/shell/builtin-themes.ts"]
 		}
 	},
 	"include": [

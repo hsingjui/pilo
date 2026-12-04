@@ -17,7 +17,9 @@ const isFile = (path) => {
 
 export async function resolve(specifier, context, nextResolve) {
 	let base;
-	if (specifier.startsWith("@shared/")) {
+	if (specifier === "@pilo-i18n-catalog") {
+		base = new URL("i18n/locale-catalog.ts", SHARED);
+	} else if (specifier.startsWith("@shared/")) {
 		base = new URL(specifier.slice("@shared/".length), SHARED);
 	} else if (specifier.startsWith(".")) {
 		base = new URL(specifier, context.parentURL);

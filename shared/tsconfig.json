@@ -14,7 +14,8 @@
 		"noUnusedLocals": true,
 		"noUnusedParameters": true,
 		"paths": {
-			"@shared/*": ["./*"]
+			"@shared/*": ["./*"],
+			"@pilo-i18n-catalog": ["./i18n/locale-catalog.ts"]
 		}
 	},
 	"include": ["**/*.ts", "**/*.json"]

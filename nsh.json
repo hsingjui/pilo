@@ -57,7 +57,9 @@
 	"rust": "crates/pilo-desktop",
 	"resolve": {
 		"alias": {
-			"@shared": "./shared"
+			"@shared": "./shared",
+			"@pilo-i18n-catalog": "./shared/i18n/locale-catalog.ts",
+			"@pilo-builtin-themes": "./app/shell/builtin-themes.ts"
 		}
 	}
 }
