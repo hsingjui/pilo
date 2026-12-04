@@ -393,3 +393,61 @@ test("expired stored token falls through to pair and target page shows Continue 
 		assert.equal(navigated[0], "http://192.168.1.5:47653/pair");
 	});
 });
+
+test("same-tab hashchange on mounted /pair scrubs secret and completes pairing", async () => {
+	await withDom(async ({ root, window }) => {
+		const storage = createMemoryStorage();
+		const replacedUrls: string[] = [];
+		const pairedTokens: string[] = [];
+
+		const info: RemotePairingInfo = {
+			expiresAtMs: Date.now() + 60_000,
+			remainingUses: 1,
+			addresses: [
+				{
+					id: "lan-1",
+					baseUrl: "https://mac.local",
+					name: "LAN",
+					issued: false,
+				},
+			],
+		};
+
+		await act(async () => {
+			root.render(
+				React.createElement(RemotePairingPage, {
+					onPaired: (tok) => pairedTokens.push(tok),
+					overrides: {
+						origin: "https://mac.local",
+						storage,
+						randomBytes: deterministicBytes,
+						replaceUrl: (url) => {
+							replacedUrls.push(url);
+							window.history.replaceState(null, "", url);
+						},
+						getPairingInfo: async () => info,
+						pair: async () => ({
+							token: "tok-hashchange",
+							expiresAtMs: Date.now() + 3600_000,
+						}),
+						loadToken: async () => null,
+						saveToken: async () => undefined,
+						verifyToken: async () => undefined,
+					},
+				}),
+			);
+			await flushAsync();
+		});
+
+		assert.deepEqual(pairedTokens, []);
+
+		await act(async () => {
+			window.location.hash = `#pair=${VALID_SECRET}`;
+			window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+			await flushAsync();
+		});
+
+		assert.equal(replacedUrls[0], "https://mac.local/pair");
+		assert.deepEqual(pairedTokens, ["tok-hashchange"]);
+	});
+});
