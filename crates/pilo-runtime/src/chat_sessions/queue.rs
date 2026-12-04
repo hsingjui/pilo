@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    events::{PatchKind, RuntimeEventBus},
+    events::{PatchKind, RuntimeEvent, RuntimeEventBus, RuntimeEventEnvelope},
     storage::{self, Database, QueueEntryRow},
 };
 
@@ -471,13 +471,23 @@ impl ChatQueues {
             .unwrap_or_default();
         let body = json!({ "entries": entries });
         let rows: Vec<_> = entries.iter().map(entry_row).collect();
-        let version = events
+        let patch = events
             .sessions()
             .channel(session_key)
-            .publish(PatchKind::Queue, body)
-            .version;
+            .publish(PatchKind::Queue, body);
+        if let Some(project_id) = project_of(session_key) {
+            events.send(RuntimeEventEnvelope::session(
+                session_key.to_owned(),
+                project_id,
+                RuntimeEvent::SessionPatch {
+                    version: patch.version,
+                    kind: patch.kind,
+                    body: patch.body.clone(),
+                },
+            ));
+        }
         drop(sessions);
-        self.persist(database, session_key, version, rows);
+        self.persist(database, session_key, patch.version, rows);
     }
 
     fn persist(

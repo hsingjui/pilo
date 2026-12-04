@@ -430,7 +430,8 @@ impl RuntimeEventBus {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             queue.latest_sequence = sequence;
             queue.observe_chat_queue(&sequenced);
-            if queue.enabled {
+            let for_web = !matches!(sequenced.event.event, RuntimeEvent::SessionPatch { .. });
+            if queue.enabled && for_web {
                 // Events above the replay limit leave a gap; the live queue has its own limit.
                 if bytes > WEB_EVENT_REPLAY_MAX_BYTES {
                     replay.clear();

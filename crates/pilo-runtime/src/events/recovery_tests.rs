@@ -21,7 +21,8 @@ fn recovery_class(event: &RuntimeEvent) -> RecoveryClass {
         | RuntimeEvent::SessionTurnCompleted { .. }
         | RuntimeEvent::SessionsIndexed { .. }
         | RuntimeEvent::SessionIndexError { .. } => RecoveryClass::InvalidateOnly,
-        RuntimeEvent::ProcessState { .. }
+        RuntimeEvent::SessionPatch { .. }
+        | RuntimeEvent::ProcessState { .. }
         | RuntimeEvent::RpcMessage { .. }
         | RuntimeEvent::UserMessageStart { .. }
         | RuntimeEvent::AssistantMessageStart { .. }

@@ -1,4 +1,8 @@
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     extract::{
@@ -9,11 +13,14 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::{
+    sync::{broadcast, mpsc},
+    task::AbortHandle,
+};
 
 use crate::{
     TERMINAL_QUEUE_MAX_BYTES, TerminalEvent,
-    events::RuntimeEventBus,
+    events::{RuntimeEventBus, SessionChannel, SessionPatch, SyncResult},
     host_api::{ErrorCode, HostApiError},
     storage,
     terminal::{TerminalAccessError, TerminalManager, TerminalOwner},
@@ -95,6 +102,96 @@ pub(in crate::remote::api) async fn events(
         .on_upgrade(move |socket| event_socket_v2(socket, state, auth_session, query.after))
 }
 
+const SESSION_MESSAGE_CAPACITY: usize = 64;
+
+/// One forwarding task per subscribed session; dropping the set stops them.
+#[derive(Default)]
+struct SessionSubscriptions(HashMap<String, AbortHandle>);
+
+impl SessionSubscriptions {
+    fn subscribe(
+        &mut self,
+        channel: Arc<SessionChannel>,
+        session_key: &str,
+        since: u64,
+        sender: mpsc::Sender<Value>,
+    ) {
+        let task = tokio::spawn(forward_session(channel, since, sender));
+        if let Some(previous) = self.0.insert(session_key.to_owned(), task.abort_handle()) {
+            previous.abort();
+        }
+    }
+
+    fn unsubscribe(&mut self, session_key: &str) {
+        if let Some(task) = self.0.remove(session_key) {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for SessionSubscriptions {
+    fn drop(&mut self) {
+        for task in self.0.values() {
+            task.abort();
+        }
+    }
+}
+
+fn patch_message(patch: &SessionPatch) -> Value {
+    let mut message = json!(patch);
+    message["type"] = json!("session.patch");
+    message
+}
+
+/// Sends the session's catch-up result, then its live patches in version
+/// order; a reader that falls behind the live channel resyncs from the ring.
+async fn forward_session(channel: Arc<SessionChannel>, since: u64, sender: mpsc::Sender<Value>) {
+    let (initial, mut live) = channel.subscribe(since);
+    let mut applied = since;
+    let mut pending = Some(initial);
+    loop {
+        if let Some(result) = pending.take() {
+            let messages = match result {
+                SyncResult::Patches(patches) => {
+                    let fresh: Vec<_> = patches
+                        .iter()
+                        .filter(|patch| patch.version > applied)
+                        .map(|patch| patch_message(patch))
+                        .collect();
+                    applied = patches
+                        .last()
+                        .map_or(applied, |patch| patch.version.max(applied));
+                    fresh
+                }
+                SyncResult::Snapshot(snapshot) => {
+                    applied = snapshot.version;
+                    let mut message = json!(snapshot);
+                    message["type"] = json!("session.snapshot");
+                    vec![message]
+                }
+            };
+            for message in messages {
+                if sender.send(message).await.is_err() {
+                    return;
+                }
+            }
+        }
+        match live.recv().await {
+            Ok(patch) if patch.version <= applied => {}
+            Ok(patch) if patch.version == applied + 1 => {
+                applied = patch.version;
+                if sender.send(patch_message(&patch)).await.is_err() {
+                    return;
+                }
+            }
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                pending = Some(channel.sync(applied));
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
 async fn event_socket_v2(
     mut socket: WebSocket,
     state: RemoteHttpState,
@@ -113,6 +210,8 @@ async fn event_socket_v2(
     drop(state);
 
     let mut ws_guard = DeviceWsGuard::new(terminals.clone(), auth_session.device.id.clone());
+    let (session_sender, mut session_messages) = mpsc::channel(SESSION_MESSAGE_CAPACITY);
+    let mut session_subscriptions = SessionSubscriptions::default();
     let host_id = {
         match database
             .write(|db| storage::get_or_create_host_id(db))
@@ -262,6 +361,22 @@ async fn event_socket_v2(
                                     }
                                 }
                             }
+                            Some("session.subscribe") => {
+                                if let Some(session_key) = message.get("sessionKey").and_then(Value::as_str) {
+                                    let since = message.get("since").and_then(Value::as_u64).unwrap_or(0);
+                                    session_subscriptions.subscribe(
+                                        events.sessions().channel(session_key),
+                                        session_key,
+                                        since,
+                                        session_sender.clone(),
+                                    );
+                                }
+                            }
+                            Some("session.unsubscribe") => {
+                                if let Some(session_key) = message.get("sessionKey").and_then(Value::as_str) {
+                                    session_subscriptions.unsubscribe(session_key);
+                                }
+                            }
                             Some("terminal.unsubscribe") => {
                                 if let Some(terminal_id) = message.get("terminalId").and_then(Value::as_str) {
                                     ws_guard.unsubscribe(terminal_id);
@@ -271,6 +386,11 @@ async fn event_socket_v2(
                         }
                     }
                     _ => {}
+                }
+            }
+            Some(message) = session_messages.recv() => {
+                if send_ws_json(&mut socket, &message).await.is_err() {
+                    break "session patch send failed";
                 }
             }
             term_batch = terminal_events.next_batch(WS_TERMINAL_BATCH_MAX_EVENTS) => {
