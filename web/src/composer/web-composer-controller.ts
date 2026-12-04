@@ -2,7 +2,7 @@ import { type Accessor, signal } from "@pilo-reactive";
 
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type { HostClient } from "@shared/api/host-client";
-import type { ChatQueueKind } from "@shared/api/host-methods";
+import { HostApiError, type ChatQueueKind } from "@shared/api/host-methods";
 import { chatRuntimeBusy } from "@shared/chat/chat-session-runtime-model";
 import {
 	type ChatImageAttachment,
@@ -11,7 +11,6 @@ import {
 } from "@shared/chat/chat-submission";
 import { randomId } from "@shared/random-id";
 
-import { requestPiRpcOutcome } from "../../../app/client/chat-rpc";
 import { t } from "../../../app/shell/i18n";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type {
@@ -397,19 +396,19 @@ export class WebComposerController implements HostQueueDraftRestorer {
 						}
 					: {}),
 			};
-			const outcome = await requestPiRpcOutcome(
-				this.client,
-				target.sessionKey,
-				command,
-				undefined,
-				undefined,
-				undefined,
-				clientRequestId,
-			);
-			if (outcome.type === "reply" && outcome.reply.success === false) {
-				throw new Error(outcome.reply.error || t("common.unknownError"));
-			}
-			if (outcome.type === "unconfirmed") {
+			try {
+				await this.client.sendChatRpc(
+					target.sessionKey,
+					command,
+					clientRequestId,
+				);
+			} catch (error) {
+				if (
+					error instanceof HostApiError &&
+					(error.code === "conflict" || error.code === "invalid_params")
+				) {
+					throw error;
+				}
 				this.current.update((s) => ({
 					...s,
 					status: t("chat.promptUnconfirmed"),
