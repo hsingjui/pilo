@@ -16,7 +16,10 @@ import {
 	createChatSubmission,
 	type ChatSubmission,
 } from "../../shared/chat/chat-submission.ts";
+import { setTranslationLocale } from "../../shared/i18n/translate.ts";
 import {
+	formatPendingQueueError,
+	formatPendingQueueHeader,
 	HostChatQueueStore,
 	type HostQueueClient,
 } from "../../web/src/remote/host-chat-queue.ts";
@@ -288,4 +291,22 @@ test("HostChatQueueStore enqueue sends clientRequestId and clearForStop restores
 	assert.equal(restoredDrafts[0].text, "follow-up prompt");
 
 	store.dispose();
+});
+
+test("PendingQueuePanel header pluralizes count via i18n and masks raw Host session-key errors", () => {
+	setTranslationLocale("en-US");
+	assert.equal(formatPendingQueueHeader(1), "1 pending message");
+	assert.equal(formatPendingQueueHeader(2), "2 pending messages");
+
+	const formattedError = formatPendingQueueError(
+		'session \'["project:local:/tmp/demo","review-session-1"]\' is not running',
+	);
+	assert.ok(!formattedError.includes("project:local:"));
+	assert.ok(!formattedError.includes("review-session-1"));
+	assert.ok(formattedError.length > 0);
+	assert.equal(formatPendingQueueError("   "), "Request failed");
+
+	setTranslationLocale("zh-CN");
+	assert.equal(formatPendingQueueHeader(1), "1 条待处理消息");
+	setTranslationLocale("en-US");
 });

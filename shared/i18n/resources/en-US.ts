@@ -777,6 +777,8 @@ const enUS = {
 		messageNavigation: "Message navigation",
 		scrollLatest: "Scroll to latest message",
 		pendingMessages: "Pending messages",
+		pendingMessageCount_one: "{{count}} pending message",
+		pendingMessageCount_other: "{{count}} pending messages",
 		retrieveEdit: "Retrieve for editing",
 		removeQueuedMessage: "Remove from queue",
 		queuedMessageRemoved: "Removed from pending messages",
