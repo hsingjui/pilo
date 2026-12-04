@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use pilo_protocol::MAX_BINARY_PAYLOAD_BYTES;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -43,7 +44,7 @@ pub(super) async fn acquire_cold_load() -> Result<Arc<tokio::sync::OwnedSemaphor
 }
 
 #[derive(Clone, Copy)]
-enum HistorySource<'a> {
+pub(super) enum HistorySource<'a> {
     Project(&'a ServerManager, &'a Project),
     Chat(&'a ServerClient, Option<&'a RemoteTranscriptBase>),
 }
@@ -56,7 +57,7 @@ impl HistorySource<'_> {
         }
     }
 
-    async fn chunk(
+    pub(super) async fn chunk(
         self,
         path: &str,
         offset: u64,
@@ -67,7 +68,7 @@ impl HistorySource<'_> {
     }
 
     async fn read(self, params: Value) -> Result<(Value, Vec<u8>), String> {
-        let (metadata, mut binary) = match self {
+        let (metadata, binary) = match self {
             Self::Project(servers, project) => {
                 servers
                     .request_with_binary(&project.connection, "session.read", params, Vec::new())
@@ -79,13 +80,8 @@ impl HistorySource<'_> {
                     .await?
             }
         };
-        if binary.len() != 1 {
-            return Err(format!(
-                "session.read expected one binary attachment, got {}",
-                binary.len()
-            ));
-        }
-        Ok((metadata, binary.remove(0)))
+        let chunk = decode_chunk(&metadata, binary).await?;
+        Ok((metadata, chunk))
     }
 
     async fn fingerprint(self, path: &str) -> Result<Option<SessionFileFingerprint>, String> {
@@ -101,6 +97,41 @@ impl HistorySource<'_> {
         }
         let (metadata, _) = self.chunk(path, 0, 0).await?;
         Ok(fingerprint_from_metadata(&metadata))
+    }
+}
+
+async fn decode_chunk(metadata: &Value, binary: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
+    let [chunk] = <[Vec<u8>; 1]>::try_from(binary).map_err(|binary| {
+        format!(
+            "session.read expected one binary attachment, got {}",
+            binary.len()
+        )
+    })?;
+    match metadata.get("encoding") {
+        None => Ok(chunk),
+        Some(encoding) if encoding == "zstd" => {
+            if chunk.is_empty() {
+                return Err("session.read returned a missing zstd frame".to_owned());
+            }
+            let raw_length = metadata["rawLength"]
+                .as_u64()
+                .and_then(|length| usize::try_from(length).ok())
+                .filter(|&length| length <= MAX_BINARY_PAYLOAD_BYTES)
+                .ok_or_else(|| "session.read returned invalid zstd rawLength".to_owned())?;
+            tokio::task::spawn_blocking(move || {
+                let decoded = zstd::bulk::decompress(&chunk, raw_length)
+                    .map_err(|error| format!("failed to decompress session chunk: {error}"))?;
+                if decoded.len() != raw_length {
+                    return Err(
+                        "session.read zstd rawLength does not match decoded size".to_owned()
+                    );
+                }
+                Ok(decoded)
+            })
+            .await
+            .map_err(|error| format!("history decompression task failed: {error}"))?
+        }
+        Some(_) => Err("session.read returned an unsupported encoding".to_owned()),
     }
 }
 
@@ -680,5 +711,53 @@ async fn read_source_once(
             return Err("pilo-server returned an empty non-terminal session chunk".to_owned());
         }
         cursor = next_offset;
+    }
+}
+
+#[cfg(test)]
+mod read_encoding_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn session_chunk_requires_a_zstd_frame_for_empty_ranges() {
+        let metadata = json!({ "encoding": "zstd", "rawLength": 0 });
+        assert!(decode_chunk(&metadata, vec![Vec::new()]).await.is_err());
+
+        let mut compressed = zstd::bulk::compress(&[], 3).unwrap();
+        assert!(
+            decode_chunk(&metadata, vec![compressed.clone()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        compressed.pop();
+        assert!(decode_chunk(&metadata, vec![compressed]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn session_chunk_decodes_zstd_and_accepts_legacy_raw_payload() {
+        let raw = b"{\"type\":\"session\"}\n".repeat(100);
+        let compressed = zstd::bulk::compress(&raw, 3).unwrap();
+        let metadata = json!({ "encoding": "zstd", "rawLength": raw.len() });
+        assert_eq!(
+            decode_chunk(&metadata, vec![compressed.clone()])
+                .await
+                .unwrap(),
+            raw
+        );
+        assert_eq!(
+            decode_chunk(&json!({}), vec![raw.clone()]).await.unwrap(),
+            raw
+        );
+        assert!(decode_chunk(&metadata, vec![raw.clone()]).await.is_err());
+
+        for raw_length in [raw.len() - 1, raw.len() + 1, MAX_BINARY_PAYLOAD_BYTES + 1] {
+            let metadata = json!({ "encoding": "zstd", "rawLength": raw_length });
+            assert!(
+                decode_chunk(&metadata, vec![compressed.clone()])
+                    .await
+                    .is_err()
+            );
+        }
     }
 }

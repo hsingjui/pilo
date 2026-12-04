@@ -7,19 +7,93 @@ use std::{
     },
 };
 
+use pilo_protocol::{Envelope, PROTOCOL_VERSION, SESSION_READ_ZSTD_CAPABILITY, ServerPing};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::transport::{
-    PendingRequest, PendingRequests, ServerEvent, ServerEventHub, mark_disconnected,
+    PendingRequest, PendingRequests, ServerEvent, ServerEventHub, ServerResponse, mark_disconnected,
 };
-use super::{SERVER_DISCONNECTED_EVENT, manager::retryable_read_method};
+use super::{
+    SERVER_DISCONNECTED_EVENT, ServerClient, manager::retryable_read_method,
+    supports_session_read_zstd,
+};
 use crate::server_client::manager::ServerManager;
 use crate::server_deploy::{
     ServerArch, ServerPlatform, ServerTarget, installed_server_candidates, parse_target_probe,
     server_binary,
 };
-use pilo_domain::{Connection, ConnectionKind};
+use pilo_domain::{Connection, ConnectionKind, SshTarget};
+
+#[tokio::test]
+async fn session_read_requests_zstd_only_for_capable_remote_servers() {
+    let local = ConnectionKind::Local;
+    let wsl = ConnectionKind::Wsl {
+        distro: "test".to_owned(),
+    };
+    let ssh = ConnectionKind::Ssh {
+        target: SshTarget::ConfigHost {
+            host: "test".to_owned(),
+            auth_method: Default::default(),
+        },
+    };
+    let mut ping = ServerPing {
+        protocol_version: PROTOCOL_VERSION,
+        server_version: "test".to_owned(),
+        os: "linux".to_owned(),
+        arch: "x86_64".to_owned(),
+        capabilities: pilo_protocol::REQUIRED_SERVER_CAPABILITIES
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+    };
+    for capable in [false, true] {
+        if capable {
+            ping.capabilities
+                .push(SESSION_READ_ZSTD_CAPABILITY.to_owned());
+        }
+        for (kind, remote) in [(&local, false), (&wsl, true), (&ssh, true)] {
+            let (writer, mut requests) = mpsc::channel(1);
+            let client = ServerClient {
+                request_id: Default::default(),
+                writer,
+                pending: Default::default(),
+                events: Default::default(),
+                process: Mutex::new(None),
+                closed: Default::default(),
+                session_read_zstd: supports_session_read_zstd(kind, &ping),
+            };
+            let original = json!({ "path": "file.jsonl", "offset": 1, "limit": 2 });
+            let mut expected = original.clone();
+            if capable && remote {
+                expected["encoding"] = json!("zstd");
+            }
+            let request = client.request_with_binary("session.read", original, Vec::new());
+            let peer = async {
+                let Envelope::Request {
+                    id,
+                    method,
+                    params,
+                    binary,
+                } = requests.recv().await.unwrap()
+                else {
+                    panic!("expected session.read request")
+                };
+                assert_eq!(method, "session.read");
+                assert_eq!(params, expected);
+                assert!(binary.is_empty());
+                let response = ServerResponse {
+                    value: json!({ "nextOffset": 3 }),
+                    binary: vec![vec![1, 2]],
+                };
+                let pending = client.pending.lock().await.remove(&id).unwrap();
+                assert!(pending.reply.send(Ok(response)).is_ok());
+            };
+            let (response, ()) = tokio::join!(request, peer);
+            assert_eq!(response.unwrap().1, vec![vec![1, 2]]);
+        }
+    }
+}
 
 #[cfg(unix)]
 #[path = "tests/shutdown.rs"]
@@ -36,10 +110,7 @@ const LINUX_AARCH64: ServerTarget = ServerTarget {
 
 #[cfg(unix)]
 pub(super) fn spawn_test_client(script: &str, marker: &Path) -> Arc<super::ServerClient> {
-    use super::{
-        ServerClient,
-        transport::{ServerProcess, reader_loop, writer_loop},
-    };
+    use super::transport::{ServerProcess, reader_loop, writer_loop};
     use std::process::Stdio;
     use tokio::{io::BufReader, process::Command};
 
@@ -81,6 +152,7 @@ pub(super) fn spawn_test_client(script: &str, marker: &Path) -> Arc<super::Serve
             reader_task,
         })),
         closed,
+        session_read_zstd: false,
     })
 }
 

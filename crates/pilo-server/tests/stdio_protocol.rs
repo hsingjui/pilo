@@ -1,10 +1,12 @@
 use std::{
     path::PathBuf,
     process::Stdio,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use pilo_protocol::{Envelope, PROTOCOL_VERSION, read_frame, write_frame};
+use pilo_protocol::{
+    Envelope, PROTOCOL_VERSION, SESSION_READ_ZSTD_CAPABILITY, encode_frame, read_frame, write_frame,
+};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
@@ -39,6 +41,12 @@ async fn stdio_server_speaks_protobuf_and_preserves_binary_bytes() {
     assert_eq!(
         result.get("protocolVersion").and_then(Value::as_u64),
         Some(PROTOCOL_VERSION as u64)
+    );
+    assert!(
+        result["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(SESSION_READ_ZSTD_CAPABILITY))
     );
 
     let (program, args) = if cfg!(windows) {
@@ -382,6 +390,123 @@ async fn session_read_returns_file_fingerprint() {
     let status = child.wait().await.unwrap();
     assert!(status.success());
     std::fs::remove_dir_all(base).unwrap();
+}
+
+#[tokio::test]
+async fn session_read_zstd_preserves_raw_ranges() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let agent_dir = std::env::temp_dir().join(format!(
+        "pilo-server-zstd-test-{}-{unique}",
+        std::process::id()
+    ));
+    let sessions = agent_dir.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let path = sessions.join("history.jsonl");
+    let header = b"{\"type\":\"session\",\"version\":3,\"id\":\"transport-test\"}\n";
+    let mut contents = header.to_vec();
+    for i in 0..32_768 {
+        let entry = json!({
+            "type": "message", "id": format!("m{i}"),
+            "parentId": (i > 0).then(|| format!("m{}", i - 1)),
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "message": {
+                "role": "assistant",
+                "content": [{
+                    "type": "text",
+                    "text": format!("Step {i}: {}", "The test passed. Here is what I checked. ".repeat(8)),
+                }],
+            },
+        });
+        serde_json::to_writer(&mut contents, &entry).unwrap();
+        contents.push(b'\n');
+    }
+    std::fs::write(&path, &contents).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pilo-server"))
+        .env("PI_CODING_AGENT_DIR", &agent_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let offset = header.len();
+    let mut raw_metadata = Value::Null;
+    let mut raw_wire_bytes = 0;
+    for (id, limit, encoding) in [
+        (1, contents.len(), None),
+        (2, contents.len(), Some("zstd")),
+        (3, 0, Some("zstd")),
+        (4, 4, Some("zstd")),
+    ] {
+        let mut params = json!({ "path": path, "offset": offset, "limit": limit });
+        if let Some(encoding) = encoding {
+            params["encoding"] = json!(encoding);
+        }
+        write_frame(&mut stdin, Envelope::request(id, "session.read", params))
+            .await
+            .unwrap();
+        let reply = read_frame(&mut stdout).await.unwrap().unwrap();
+        let wire_bytes = encode_frame(reply.clone()).unwrap().len();
+        let Envelope::Response {
+            id: reply_id,
+            result: Some(mut metadata),
+            binary,
+            error: None,
+        } = reply
+        else {
+            panic!("session.read did not return a successful response");
+        };
+        assert_eq!(reply_id, id);
+        assert_eq!(binary.len(), 1);
+        let payload = &binary[0];
+        let expected = &contents[offset..(offset + limit).min(contents.len())];
+        assert_eq!(metadata["nextOffset"], offset + expected.len());
+        assert_eq!(metadata["eof"], offset + expected.len() == contents.len());
+        assert_eq!(metadata["fileSize"], contents.len());
+        if encoding.is_some() {
+            let metadata = metadata.as_object_mut().unwrap();
+            assert_eq!(metadata.remove("encoding").unwrap(), "zstd");
+            assert_eq!(metadata.remove("rawLength").unwrap(), expected.len());
+            let start = Instant::now();
+            let decoded = zstd::bulk::decompress(payload, expected.len()).unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(decoded, expected);
+            if id == 2 {
+                assert_eq!(Value::Object(metadata.clone()), raw_metadata);
+                assert!(wire_bytes < raw_wire_bytes);
+                println!(
+                    "pilo-server stdio: raw={} B, zstd={} B ({:.2}%), decode={:.2} ms, bytes identical",
+                    raw_wire_bytes,
+                    wire_bytes,
+                    wire_bytes as f64 / raw_wire_bytes as f64 * 100.0,
+                    elapsed.as_secs_f64() * 1000.0,
+                );
+            }
+            if id == 4 {
+                let mut corrupted = payload.clone();
+                *corrupted.last_mut().unwrap() ^= 1;
+                assert!(
+                    zstd::bulk::decompress(&corrupted, expected.len()).is_err(),
+                    "a one-byte change in the frame went undetected"
+                );
+            }
+        } else {
+            assert_eq!(payload, expected);
+            assert!(metadata.get("encoding").is_none());
+            assert!(metadata.get("rawLength").is_none());
+            raw_metadata = metadata;
+            raw_wire_bytes = wire_bytes;
+        }
+    }
+    drop(stdin);
+    assert!(child.wait().await.unwrap().success());
+    std::fs::remove_dir_all(agent_dir).unwrap();
 }
 
 #[tokio::test]
