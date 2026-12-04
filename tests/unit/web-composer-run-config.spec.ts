@@ -6,6 +6,7 @@ import {
 	type RunConfig,
 	type RunConfigPartial,
 } from "@shared/api/host-methods";
+import { t as translate } from "../../app/shell/i18n.ts";
 import { ChatRunConfigStore } from "../../app/state/chat-run-config.ts";
 import { WebComposerController } from "../../web/src/composer/web-composer-controller.ts";
 import { HostChatQueueStore } from "../../web/src/remote/host-chat-queue.ts";
@@ -159,7 +160,12 @@ test("React restores a refused prompt but not one with an unknown outcome", asyn
 		composer.setValue("retry me");
 		await composer.send();
 		assert.equal(composer.state().value, value);
-		assert.ok(composer.state().status);
+		assert.equal(
+			composer.state().status,
+			code === "conflict"
+				? "prompt refused"
+				: translate("chat.promptOutcomeUnknown"),
+		);
 	};
 	await Promise.all([
 		check("conflict", "retry me"),
