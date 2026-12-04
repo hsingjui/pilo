@@ -1570,6 +1570,92 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_deletion_during_a_start_keeps_its_tombstone() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        let queues = Arc::new(ChatQueues::default());
+        queues.initialize(db.clone(), RuntimeEventBus::for_host());
+        rt.block_on(async {
+            let key = r#"["p","/s.jsonl"]"#;
+            let old = enqueue_pending(&queues, key, "old");
+            wait_for_write(&old, 1).await;
+            let (release, hold) = std::sync::mpsc::channel();
+            let occupied = tokio::task::spawn_blocking(move || hold.recv().unwrap());
+            let before = queues.seal(key).unwrap();
+            let starting_queues = Arc::clone(&queues);
+            let revive = tokio::task::spawn_blocking(move || starting_queues.revive(key, before));
+            let removed = remove_saved_session(&db);
+            queues.forget_session("p", &removed.iter().map(String::as_str).collect::<Vec<_>>());
+            assert!(queues.ensure_open(&old).is_err());
+            assert!(queues.instance(key).is_err());
+            release.send(()).unwrap();
+            occupied.await.unwrap();
+            revive.await.unwrap().unwrap();
+            if queues.instance(key).is_ok() {
+                let late = enqueue_pending(&queues, key, "late");
+                assert!(!Arc::ptr_eq(&old, &late));
+                wait_for_write(&late, 1).await;
+            }
+            let restarted = ChatQueues::default();
+            restarted.initialize(db, RuntimeEventBus::for_host());
+            assert!(
+                restarted.snapshot(key).0.is_empty(),
+                "the deleted session's queue was restored after its stale spawn lifted the newer tombstone"
+            );
+        });
+    }
+
+    #[test]
+    fn a_failed_tombstone_read_keeps_the_key_sealed() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        let saved = db
+            .read_blocking(|db| storage::get_session(db, "/s.jsonl", Some("p")))
+            .unwrap()
+            .unwrap();
+        remove_saved_session(&db);
+        let queues = ChatQueues::default();
+        queues.initialize(db.clone(), RuntimeEventBus::for_host());
+        db.write_blocking(|db| storage::upsert_session(db, &saved))
+            .unwrap();
+        let key = r#"["p","/s.jsonl"]"#;
+        let before = queues.seal(key).unwrap();
+        db.write_blocking(|db| {
+            db.execute_batch("ALTER TABLE session_queue_tombstones RENAME TO sealed;")
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+        assert!(queues.revive(key, before).is_err());
+        db.write_blocking(|db| {
+            db.execute_batch("ALTER TABLE sealed RENAME TO session_queue_tombstones;")
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+        if queues.instance(key).is_ok() {
+            rt.block_on(async {
+                let accepted = enqueue_pending(&queues, key, "accepted");
+                wait_for_write(&accepted, 1).await;
+            });
+            let restarted = ChatQueues::default();
+            restarted.initialize(db, RuntimeEventBus::for_host());
+            assert_eq!(
+                restarted.snapshot(key).0.len(),
+                1,
+                "accepted queue entry disappeared across restart after a one-time revival read failure"
+            );
+        }
+    }
+
     fn remove_saved_session(db: &Database) -> Vec<String> {
         db.write_blocking(|db| {
             let tx = db.transaction().map_err(|error| error.to_string())?;
