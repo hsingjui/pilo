@@ -431,7 +431,7 @@ register! {
     "chat.interrupt": Chat Json |rt, _who| (session_key: String, queue_owner: Option<String>) {
         // Clients that still keep their own queue pass its owner; the Host queue owns the rest.
         let result = match queue_owner {
-            Some(owner) => rt.chat_sessions.interrupt(session_key, Some(owner)).await,
+            Some(owner) => rt.chat_sessions.interrupt(session_key, Some(owner), None).await,
             None => chat_queue::interrupt(rt, session_key).await,
         };
         json(result.map_err(HostApiError::invalid)?)

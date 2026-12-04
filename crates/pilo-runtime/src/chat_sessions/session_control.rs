@@ -31,6 +31,11 @@ pub(crate) enum PiCommandError {
     OutcomeUnknown(String),
 }
 
+/// Checked under the registry lock before a command reaches a process.
+pub(crate) type Alive<'a> = Option<&'a (dyn Fn() -> bool + Sync)>;
+
+use crate::chat_sessions::queue::DELETED_SESSION;
+
 impl PiCommandError {
     pub(crate) fn into_message(self) -> String {
         match self {
@@ -200,7 +205,7 @@ impl ChatSessions {
         session_key: &str,
         command: Value,
     ) -> Result<(), String> {
-        self.send_inner(database, session_key, command, false)
+        self.send_inner(database, session_key, command, false, None)
             .await
             .map_err(PiCommandError::into_message)
     }
@@ -212,7 +217,8 @@ impl ChatSessions {
         session_key: &str,
         command: Value,
     ) -> Result<(), PiCommandError> {
-        self.send_inner(database, session_key, command, false).await
+        self.send_inner(database, session_key, command, false, None)
+            .await
     }
 
     pub(crate) async fn send_when_idle(
@@ -221,7 +227,21 @@ impl ChatSessions {
         session_key: &str,
         command: Value,
     ) -> Result<(), PiCommandError> {
-        self.send_inner(database, session_key, command, true).await
+        self.send_inner(database, session_key, command, true, None)
+            .await
+    }
+
+    /// Sends only while `alive` holds; it is checked under the registry lock,
+    /// so a session registered later under the same key never gets the command.
+    pub(crate) async fn send_command_while(
+        &self,
+        database: &Database,
+        session_key: &str,
+        command: Value,
+        alive: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), PiCommandError> {
+        self.send_inner(database, session_key, command, false, Some(alive))
+            .await
     }
 
     async fn send_inner(
@@ -230,6 +250,7 @@ impl ChatSessions {
         session_key: &str,
         mut command: Value,
         require_idle: bool,
+        alive: Alive<'_>,
     ) -> Result<(), PiCommandError> {
         let start_if_idle = command
             .as_object_mut()
@@ -287,6 +308,9 @@ impl ChatSessions {
         let command_id = command.get("id").and_then(Value::as_str).map(str::to_owned);
         let process = {
             let mut registry = self.registry.lock().await;
+            if alive.is_some_and(|alive| !alive()) {
+                return Err(PiCommandError::NotAccepted(DELETED_SESSION.to_owned()));
+            }
             registry.usage_sequence = registry.usage_sequence.saturating_add(1);
             let process = registry
                 .processes
@@ -520,8 +544,15 @@ impl ChatSessions {
         Ok(())
     }
 
-    async fn cancel_start_and_find(&self, session_key: &str) -> Option<Arc<ChatProcess>> {
+    async fn cancel_start_and_find(
+        &self,
+        session_key: &str,
+        alive: Alive<'_>,
+    ) -> Result<Option<Arc<ChatProcess>>, String> {
         let mut registry = self.registry.lock().await;
+        if alive.is_some_and(|alive| !alive()) {
+            return Err(DELETED_SESSION.to_owned());
+        }
         if let Some(start) = registry
             .pending_starts
             .remove(session_key)
@@ -529,15 +560,16 @@ impl ChatSessions {
         {
             start.send_replace(true);
         }
-        registry.processes.get(session_key).cloned()
+        Ok(registry.processes.get(session_key).cloned())
     }
 
     pub(crate) async fn interrupt(
         &self,
         session_key: String,
         queue_owner: Option<String>,
+        alive: Alive<'_>,
     ) -> Result<Value, String> {
-        let Some(process) = self.cancel_start_and_find(&session_key).await else {
+        let Some(process) = self.cancel_start_and_find(&session_key, alive).await? else {
             return Ok(json!({"queues": []}));
         };
         let sessions = self.clone();
@@ -572,7 +604,12 @@ impl ChatSessions {
     }
 
     pub async fn stop(&self, session_key: &str, reason: Option<&str>) -> Result<(), String> {
-        match self.cancel_start_and_find(session_key).await {
+        match self
+            .cancel_start_and_find(session_key, None)
+            .await
+            .ok()
+            .flatten()
+        {
             Some(process) => self.stop_process(session_key, &process, None, reason).await,
             None => Ok(()),
         }

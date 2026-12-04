@@ -227,9 +227,14 @@ async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, 
     queues.ensure_open(&instance)?;
     // Pi reports the cleared queue before Stop returns; keep the entries to match it.
     let held = instance.read(|queue| queue.in_pi().cloned().collect::<Vec<_>>());
+    let alive = || queues.ensure_open(&instance).is_ok();
     let mut result = runtime
         .chat_sessions
-        .interrupt(session_key.clone(), Some(HOST_QUEUE_OWNER.to_owned()))
+        .interrupt(
+            session_key.clone(),
+            Some(HOST_QUEUE_OWNER.to_owned()),
+            Some(&alive),
+        )
         .await?;
     let texts = |field: &str| -> Vec<String> {
         result["queues"]
@@ -438,7 +443,8 @@ async fn dispatch(
         }
         // From here the command may reach Pi, so a cancelled send is no longer "unsent".
         unsent.armed = false;
-        session_ops::call(runtime, instance.key(), command, false).await
+        let alive = || queues.ensure_open(instance).is_ok();
+        session_ops::call_while(runtime, instance.key(), command, &alive).await
     };
     let _ = queues.try_update_instance(instance, |queue| {
         let Some(entry) = queue.entry_mut(entry_id) else {
@@ -484,11 +490,12 @@ async fn rebuild(
     let cleared = {
         let _policy = runtime.pi_resource_policy.read().await;
         queues.ensure_open(instance)?;
-        session_ops::call(
+        let alive = || queues.ensure_open(instance).is_ok();
+        session_ops::call_while(
             runtime,
             instance.key(),
             json!({ "type": "clear_queue", "piloQueueOwner": HOST_QUEUE_OWNER }),
-            false,
+            &alive,
         )
         .await
     };

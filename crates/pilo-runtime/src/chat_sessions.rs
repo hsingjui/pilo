@@ -8,7 +8,7 @@ mod session_start;
 mod transcript;
 mod turn_projection;
 
-pub(crate) use session_control::{PiCommandError, same_session_file};
+pub(crate) use session_control::{Alive, PiCommandError, same_session_file};
 pub(crate) use turn_projection::StartedDraft;
 
 use std::{

@@ -885,8 +885,28 @@ async fn send_prompt(
 pub(crate) async fn call(
     runtime: &Runtime,
     key: &str,
+    command: Value,
+    require_idle: bool,
+) -> Result<Value, PiCommandError> {
+    call_inner(runtime, key, command, require_idle, None).await
+}
+
+/// Like `call`, but the command reaches Pi only while `alive` holds.
+pub(crate) async fn call_while(
+    runtime: &Runtime,
+    key: &str,
+    command: Value,
+    alive: &(dyn Fn() -> bool + Sync),
+) -> Result<Value, PiCommandError> {
+    call_inner(runtime, key, command, false, Some(alive)).await
+}
+
+async fn call_inner(
+    runtime: &Runtime,
+    key: &str,
     mut command: Value,
     require_idle: bool,
+    alive: crate::chat_sessions::Alive<'_>,
 ) -> Result<Value, PiCommandError> {
     let id = format!("pilo-cli-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed));
     command["id"] = json!(id);
@@ -898,6 +918,11 @@ pub(crate) async fn call(
         runtime
             .chat_sessions
             .send_when_idle(&runtime.db, key, command)
+            .await
+    } else if let Some(alive) = alive {
+        runtime
+            .chat_sessions
+            .send_command_while(&runtime.db, key, command, alive)
             .await
     } else {
         runtime
