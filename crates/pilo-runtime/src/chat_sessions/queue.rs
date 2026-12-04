@@ -56,6 +56,8 @@ pub(crate) enum QueueEntryState {
     /// Kept by the Host but not sent to Pi (for example restored after a restart).
     Pending,
     SentToPi,
+    /// Sent, but Pi never confirmed it; the user may send it again.
+    Unconfirmed,
     ObservedByPi,
     Failed {
         error: String,
@@ -84,7 +86,9 @@ impl QueueEntry {
     pub(crate) fn in_pi(&self) -> bool {
         matches!(
             self.state,
-            QueueEntryState::SentToPi | QueueEntryState::ObservedByPi
+            QueueEntryState::SentToPi
+                | QueueEntryState::Unconfirmed
+                | QueueEntryState::ObservedByPi
         )
     }
 
@@ -304,9 +308,9 @@ impl SessionQueue {
         let mut waiting = Vec::new();
         for entry in previous.iter().cloned() {
             match entry.state {
-                QueueEntryState::SentToPi | QueueEntryState::ObservedByPi => {
-                    candidates.push(Some(entry))
-                }
+                QueueEntryState::SentToPi
+                | QueueEntryState::Unconfirmed
+                | QueueEntryState::ObservedByPi => candidates.push(Some(entry)),
                 QueueEntryState::Pending | QueueEntryState::Failed { .. } => waiting.push(entry),
             }
         }
@@ -336,7 +340,11 @@ impl SessionQueue {
                     .iter_mut()
                     .filter(|candidate| {
                         candidate.as_ref().is_some_and(|entry| {
-                            entry.kind == kind && entry.state == QueueEntryState::SentToPi
+                            entry.kind == kind
+                                && matches!(
+                                    entry.state,
+                                    QueueEntryState::SentToPi | QueueEntryState::Unconfirmed
+                                )
                         })
                     })
                     .filter_map(Option::take),

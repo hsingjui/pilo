@@ -118,7 +118,7 @@ async fn resend_now(
     let _gate = gate.lock().await;
     let command =
         queues.try_update_instance(&instance, |queue| match queue.entry_mut(&entry_id) {
-            Some(entry) if !entry.in_pi() => {
+            Some(entry) if !entry.in_pi() || entry.state == QueueEntryState::Unconfirmed => {
                 entry.state = QueueEntryState::SentToPi;
                 (true, Ok(entry.command()))
             }
@@ -453,8 +453,14 @@ async fn dispatch(
                 entry.state = QueueEntryState::Failed { error };
                 (true, ())
             }
-            // Pi's next queue report or process exit settles the entry.
-            Err(PiCommandError::OutcomeUnknown(_)) => (false, ()),
+            // Pi's next queue report confirms it; until then the user may resend it.
+            Err(PiCommandError::OutcomeUnknown(_)) => {
+                let unconfirmed = entry.state == QueueEntryState::SentToPi;
+                if unconfirmed {
+                    entry.state = QueueEntryState::Unconfirmed;
+                }
+                (unconfirmed, ())
+            }
         }
     });
 }

@@ -16,6 +16,7 @@ export type ChatQueueSubmission = {
 export type ChatQueueEntryState =
 	| { type: "pending" }
 	| { type: "sent_to_pi" }
+	| { type: "unconfirmed" }
 	| { type: "observed_by_pi" }
 	| { type: "failed"; error: string };
 
