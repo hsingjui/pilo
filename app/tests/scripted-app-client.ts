@@ -1,4 +1,5 @@
 import { openUrl } from "nsh";
+import { chatSessionKey } from "@shared/api/chat-session-key";
 
 import type {
 	PiloClientEvent,
@@ -321,6 +322,7 @@ export function scriptedClient(script: AppScript = {}) {
 	const deleted = new Set<string>();
 	let attempts = 0;
 	let sequence = 0;
+	let draftSequence = 0;
 	let closed = false;
 	let preferences = script.preferences ?? HOST_DEFAULT_PREFERENCES;
 	let themeSettings = script.themeSettings ?? HOST_DEFAULT_THEME;
@@ -344,6 +346,12 @@ export function scriptedClient(script: AppScript = {}) {
 		get closed() {
 			return closed;
 		},
+		createDraft: async (projectId, temporary) => ({
+			sessionKey: chatSessionKey(
+				projectId,
+				`${temporary ? "temporary" : "draft"}-session-${Date.now()}-${++draftSequence}`,
+			),
+		}),
 		bootstrap() {
 			attempts += 1;
 			return (
