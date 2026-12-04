@@ -11,7 +11,10 @@ use std::{
     },
 };
 
-use pilo_protocol::{Envelope, PROTOCOL_VERSION, REQUIRED_SERVER_CAPABILITIES, ServerPing};
+use pilo_protocol::{
+    Envelope, PROTOCOL_VERSION, REQUIRED_SERVER_CAPABILITIES, SESSION_READ_ZSTD_CAPABILITY,
+    ServerPing,
+};
 use pilo_shared::STDERR_INFO_PREFIX;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -20,7 +23,7 @@ use tokio::{
     sync::{Mutex, mpsc, oneshot},
 };
 
-use pilo_domain::Connection;
+use pilo_domain::{Connection, ConnectionKind};
 
 use super::{
     connection_diagnostics::{ConnectionDiagnostics, request_failure_reason},
@@ -46,6 +49,7 @@ pub struct ServerClient {
     events: Arc<ServerEventHub>,
     process: Mutex<Option<ServerProcess>>,
     closed: Arc<AtomicBool>,
+    session_read_zstd: bool,
 }
 
 impl ServerClient {
@@ -133,7 +137,7 @@ impl ServerClient {
                 }
             });
 
-            let client = Arc::new(Self {
+            let mut client = Self {
                 request_id: AtomicU64::new(1),
                 writer: writer_tx,
                 pending,
@@ -144,7 +148,8 @@ impl ServerClient {
                     reader_task,
                 })),
                 closed,
-            });
+                session_read_zstd: false,
+            };
             let handshake = diagnostics.stage("handshake");
             let ping: ServerPing = match client
                 .request_typed_with_timeout("server.ping", Value::Null, HANDSHAKE_TIMEOUT)
@@ -194,8 +199,9 @@ impl ServerClient {
                 )));
             }
             handshake.finish(Ok(()))?;
+            client.session_read_zstd = supports_session_read_zstd(&connection.kind, &ping);
             log::info!(target: "pilo-server", "connected attemptId={attempt_id} connectionId={} launcherPid={launcher_pid:?} version={} protocol={}", connection.id, ping.server_version, ping.protocol_version);
-            return Ok(client);
+            return Ok(Arc::new(client));
         }
     }
 
@@ -217,9 +223,15 @@ impl ServerClient {
     pub async fn request_with_binary(
         &self,
         method: &str,
-        params: Value,
+        mut params: Value,
         binary: Vec<Vec<u8>>,
     ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        if self.session_read_zstd
+            && method == "session.read"
+            && let Some(params) = params.as_object_mut()
+        {
+            params.insert("encoding".to_owned(), Value::String("zstd".to_owned()));
+        }
         let response = self
             .request_raw_with_timeout(method, params, binary, REQUEST_TIMEOUT)
             .await?;
@@ -390,4 +402,14 @@ impl ServerClient {
         process.reader_task.abort();
         log::info!(target: "pilo-server", "stop end launcherPid={launcher_pid:?}");
     }
+}
+
+fn supports_session_read_zstd(kind: &ConnectionKind, ping: &ServerPing) -> bool {
+    matches!(
+        kind,
+        ConnectionKind::Ssh { .. } | ConnectionKind::Wsl { .. }
+    ) && ping
+        .capabilities
+        .iter()
+        .any(|capability| capability == SESSION_READ_ZSTD_CAPABILITY)
 }

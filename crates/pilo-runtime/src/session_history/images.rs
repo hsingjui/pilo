@@ -9,7 +9,7 @@ use pilo_domain::Project;
 
 use super::{
     cache::{SessionFileFingerprint, SessionHistoryCache, cache_key},
-    reader::{acquire_cold_load, read_file, read_fingerprint},
+    reader::{HistorySource, acquire_cold_load, read_file, read_fingerprint},
 };
 
 const SESSION_RANGE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
@@ -89,23 +89,10 @@ async fn read_session_range(
     );
     let mut cursor = offset;
     let end = offset.saturating_add(length);
+    let source = HistorySource::Project(servers, project);
     while cursor < end {
         let chunk_limit = SESSION_RANGE_CHUNK_BYTES.min((end - cursor) as usize);
-        let (metadata, binary) = servers
-            .request_with_binary(
-                &project.connection,
-                "session.read",
-                serde_json::json!({ "path": path, "offset": cursor, "limit": chunk_limit }),
-                Vec::new(),
-            )
-            .await?;
-        if binary.len() != 1 {
-            return Err(format!(
-                "session.read expected one binary attachment, got {}",
-                binary.len()
-            ));
-        }
-        let chunk = binary.into_iter().next().expect("binary length checked");
+        let (metadata, chunk) = source.chunk(path, cursor, chunk_limit).await?;
         let next_offset = metadata
             .get("nextOffset")
             .and_then(Value::as_u64)

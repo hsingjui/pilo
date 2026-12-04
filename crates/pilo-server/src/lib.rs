@@ -28,8 +28,8 @@ use fs_ops::{
 };
 use output::ServerWriter;
 use pilo_protocol::{
-    Envelope, MAX_BINARY_PAYLOAD_BYTES, PROTOCOL_VERSION, ServerPing, ServerStatus, read_frame,
-    server_capabilities,
+    Envelope, MAX_BINARY_PAYLOAD_BYTES, PROTOCOL_VERSION, SESSION_READ_ZSTD_CAPABILITY, ServerPing,
+    ServerStatus, read_frame, server_capabilities,
 };
 use pilo_shared::STDERR_INFO_PREFIX;
 use runtime_streams::{
@@ -391,13 +391,17 @@ impl ServerReply {
     }
 }
 
+fn server_methods() -> impl Iterator<Item = &'static str> {
+    server_capabilities().filter(|&capability| capability != SESSION_READ_ZSTD_CAPABILITY)
+}
+
 async fn dispatch(
     state: &ServerState,
     method: &str,
     params: Value,
     binary: Vec<Vec<u8>>,
 ) -> Result<ServerReply, String> {
-    if !server_capabilities().any(|capability| capability == method) {
+    if !server_methods().any(|supported| supported == method) {
         return Err(unknown_method(method));
     }
     if !matches!(

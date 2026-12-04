@@ -17,6 +17,13 @@ pub(crate) struct SessionReadParams {
     limit: usize,
     #[serde(rename = "hashPrefixBytes")]
     hash_prefix_bytes: Option<u64>,
+    encoding: Option<SessionReadEncoding>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SessionReadEncoding {
+    Zstd,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +104,12 @@ pub(crate) fn session_read(params: SessionReadParams) -> Result<(Value, Vec<u8>)
             return Err("session changed while hashing its prefix".to_owned());
         }
         metadata["prefixSha256"] = json!(digest);
+    }
+    if let Some(SessionReadEncoding::Zstd) = params.encoding {
+        metadata["encoding"] = json!("zstd");
+        metadata["rawLength"] = json!(data.len());
+        data = zstd::bulk::compress(&data, 3)
+            .map_err(|error| format!("failed to compress session chunk: {error}"))?;
     }
     Ok((metadata, data))
 }

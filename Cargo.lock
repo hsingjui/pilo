@@ -1081,6 +1081,7 @@ dependencies = [
  "sha2",
  "sysinfo",
  "tokio",
+ "zstd",
 ]
 
 [[package]]
