@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { PILO_MARKERS } from "../../crates/pilo-server/extensions/markers.js";
 
 const source = readFileSync(
 	new URL(
@@ -10,7 +11,9 @@ const source = readFileSync(
 		import.meta.url,
 	),
 	"utf8",
-).replace("export default function (pi)", "function install(pi)");
+)
+	.replace('import { PILO_MARKERS } from "./markers.js";\n', "")
+	.replace("export default function (pi)", "function install(pi)");
 
 type Response = {
 	stopReason: string;
@@ -39,7 +42,7 @@ function loadExtension() {
 		model: { provider: "mock", id: "model" },
 		ui: {
 			setWidget: (key: string, lines: string[]) => {
-				if (key !== "pilo.next-prompt.v1") return;
+				if (key !== PILO_MARKERS.NEXT_PROMPT) return;
 				const { requestId, text, status }: Result = JSON.parse(lines[0]);
 				results.push({ requestId, text, status });
 			},
@@ -70,6 +73,7 @@ function loadExtension() {
 		},
 	};
 	runInNewContext(`${source}\ninstall(pi);`, {
+		PILO_MARKERS,
 		AbortController,
 		setTimeout: (callback: () => void, delay: number) => {
 			assert.equal(delay, 15_000);

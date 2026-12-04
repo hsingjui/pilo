@@ -4,7 +4,9 @@ mod io;
 mod search;
 mod watch;
 
-use std::{borrow::Cow, path::PathBuf};
+use std::path::PathBuf;
+
+use pilo_shared::paths::strip_verbatim;
 
 pub(crate) use activity::session_activity;
 pub(crate) use index::session_scan;
@@ -25,25 +27,13 @@ pub(crate) use watch::{collect_session_change_paths, is_session_change};
 /// `read_dir` 直接以 ERROR_INVALID_NAME(os error 123) 失败：会话列表、搜索、
 /// 文件监听和外部活动探测会一起失效。
 fn session_dir_key(project: &str) -> String {
-    let normalized = windows_verbatim_path(project.trim());
+    let normalized = strip_verbatim(project.trim());
     // Pi removes one leading separator, including for UNC paths.
     let normalized = normalized
         .strip_prefix('/')
         .or_else(|| normalized.strip_prefix('\\'))
         .unwrap_or(&normalized);
     format!("--{}--", normalized.replace(['/', '\\', ':'], "-"))
-}
-
-/// 只剥离 Windows verbatim 前缀；普通路径（含 POSIX 路径）原样返回，
-/// 不解析 `..`、不做大小写归并。
-pub(crate) fn windows_verbatim_path(value: &str) -> Cow<'_, str> {
-    if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
-        return Cow::Owned(format!(r"\\{rest}"));
-    }
-    match value.strip_prefix(r"\\?\") {
-        Some(rest) => Cow::Borrowed(rest),
-        None => Cow::Borrowed(value),
-    }
 }
 
 fn agent_dir() -> Option<PathBuf> {
@@ -57,7 +47,7 @@ fn agent_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{session_dir_key, windows_verbatim_path};
+    use super::{session_dir_key, strip_verbatim};
 
     #[test]
     fn verbatim_windows_paths_lose_their_prefix() {
@@ -68,7 +58,7 @@ mod tests {
             ("/root/code/pilo", "/root/code/pilo"),
             ("", ""),
         ] {
-            assert_eq!(windows_verbatim_path(input), expected, "input={input}");
+            assert_eq!(strip_verbatim(input), expected, "input={input}");
         }
     }
 

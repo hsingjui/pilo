@@ -1,3 +1,5 @@
+import { PILO_MARKERS } from "./markers.js";
+
 const EXTENDED_THINKING_LEVELS = [
 	"off",
 	"minimal",
@@ -79,7 +81,7 @@ export default function (pi) {
 					});
 				});
 				await ctx.ui.confirm(
-					"pilo-model-catalog:v1",
+					PILO_MARKERS.MODEL_CATALOG,
 					JSON.stringify({
 						models: catalog,
 						baselineModel,
@@ -88,7 +90,7 @@ export default function (pi) {
 				);
 			} catch (error) {
 				await ctx.ui.confirm(
-					"pilo-model-catalog:error",
+					PILO_MARKERS.MODEL_CATALOG_ERROR,
 					String(error && error.message ? error.message : error),
 				);
 			}

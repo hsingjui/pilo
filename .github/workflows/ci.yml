@@ -145,6 +145,20 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.3
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Check generated Host API bindings
+        run: pnpm generate:host-api --check
+
       - name: Rust unit tests
         run: |
           cargo build -p pilo-server

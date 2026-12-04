@@ -13,6 +13,7 @@ import type {
 import type { PreferencesSnapshot } from "@shared/host-preferences-types";
 import type { SessionReadState } from "@shared/session-read-state";
 import type { ThemeSettings } from "@shared/theme-settings-types";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 import {
 	chatRpcChangesActivity,
 	chatRpcRenamesSession,
@@ -398,7 +399,7 @@ export function changesChatSession(event: PiloClientEvent): boolean {
 		case "extension_ui_request":
 			return (
 				event.method === "setWidget" &&
-				event.widgetKey === "pilo.cache-keep-alive.v1"
+				event.widgetKey === PILO_MARKERS.CACHE_KEEP_ALIVE
 			);
 		case "rpc_message":
 			return (

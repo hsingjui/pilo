@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+pub mod markers;
 mod pi_extensions;
 pub use pi_extensions::{BuiltinExtension, SshWorkspaceConfig};
 
@@ -16,7 +17,8 @@ pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BINARY_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_CHAT_FILE_BYTES: usize = 10 * 1024 * 1024;
-pub const SERVER_CAPABILITIES: &[&str] = &[
+/// Methods the Host requires during the handshake; adding one rejects older servers.
+pub const REQUIRED_SERVER_CAPABILITIES: &[&str] = &[
     "server.ping",
     "server.status",
     "environment.inspect",
@@ -51,6 +53,23 @@ pub const SERVER_CAPABILITIES: &[&str] = &[
     "pi.interrupt",
     "pi.stop",
 ];
+/// Methods the server dispatches beyond the handshake baseline. The Host calls
+/// them without a handshake check and handles the error an older server returns.
+pub const OPTIONAL_SERVER_CAPABILITIES: &[&str] = &[
+    "pi.attach",
+    "pi.check_idle",
+    "workspace.ensure_default",
+    "environment.pi_probe",
+    "session.trash",
+];
+
+/// Every method a server advertises in `server.ping`.
+pub fn server_capabilities() -> impl Iterator<Item = &'static str> {
+    REQUIRED_SERVER_CAPABILITIES
+        .iter()
+        .chain(OPTIONAL_SERVER_CAPABILITIES)
+        .copied()
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Envelope {
@@ -72,6 +91,11 @@ pub enum Envelope {
         data: Value,
         binary: Vec<Vec<u8>>,
     },
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct FileLinkMetadata {
+    pub path: String,
 }
 
 impl Envelope {
@@ -411,6 +435,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_link_metadata_preserves_the_wire_shape() {
+        let json = serde_json::json!({ "path": "/workspace/报告.md" });
+        let metadata: FileLinkMetadata = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(metadata.path, "/workspace/报告.md");
+        assert_eq!(serde_json::to_value(metadata).unwrap(), json);
+    }
 
     #[tokio::test]
     async fn frame_round_trip_preserves_envelope_and_binary() {

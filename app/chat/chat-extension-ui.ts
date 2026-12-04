@@ -1,12 +1,12 @@
-import { signal } from "nsh";
+import { signal } from "@pilo-reactive";
 
 import { parseChatSessionKey } from "@shared/api/chat-session-key";
 import { userErrorMessage } from "@shared/app-error";
 import type { HostClient } from "@shared/api/host-client";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import {
-	PI_MODEL_CATALOG_ERROR_TITLE,
-	PI_MODEL_CATALOG_TITLE,
+	isPiModelCatalogErrorTitle,
+	isPiModelCatalogTitle,
 	PI_MODEL_PROBE_SESSION_PREFIX,
 } from "@shared/pi-model-catalog-extension";
 import type { ComposerStore, ComposerTarget } from "../composer/composer-store";
@@ -149,8 +149,8 @@ export class ChatExtensionUi {
 		// The model probe answers these confirmations itself; they are not chat prompts.
 		if (
 			event.method === "confirm" &&
-			(event.title === PI_MODEL_CATALOG_TITLE ||
-				event.title === PI_MODEL_CATALOG_ERROR_TITLE) &&
+			(isPiModelCatalogTitle(event.title) ||
+				isPiModelCatalogErrorTitle(event.title)) &&
 			parseChatSessionKey(event.sessionKey)?.[1].startsWith(
 				PI_MODEL_PROBE_SESSION_PREFIX,
 			)

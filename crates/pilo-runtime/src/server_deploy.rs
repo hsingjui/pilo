@@ -1,5 +1,6 @@
 use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Arc};
 
+use pilo_shared::{binary_fingerprint, paths::strip_verbatim, runtime_directory};
 use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -81,7 +82,7 @@ pub(super) async fn spawn_server(
                 let mut command = Command::new(binary);
                 command.env(
                     "PILO_SERVER_RUNTIME_DIR",
-                    pilo_server::runtime_directory().map_err(|error| error.to_string())?,
+                    runtime_directory().map_err(|error| error.to_string())?,
                 );
                 return diagnostics.stage("spawn").finish(spawn_piped_server(
                     command,
@@ -94,7 +95,7 @@ pub(super) async fn spawn_server(
             let mut command = Command::new(server_binary(target)?);
             command.env(
                 "PILO_SERVER_RUNTIME_DIR",
-                pilo_server::runtime_directory().map_err(|error| error.to_string())?,
+                runtime_directory().map_err(|error| error.to_string())?,
             );
             diagnostics.stage("spawn").finish(spawn_piped_server(
                 command,
@@ -318,7 +319,8 @@ async fn deploy_server_wsl(
     let artifact = diagnostics
         .stage("artifact")
         .finish(server_artifact(target).await)?;
-    let source = normalize_windows_path_for_wsl(&artifact.path.to_string_lossy());
+    let artifact_path = artifact.path.to_string_lossy();
+    let source = strip_verbatim(&artifact_path);
     // The deploy script is content-addressed: reuse requires the installed
     // binary to fingerprint exactly like the current build, so the ready check
     // never trusts a stale or corrupted file.
@@ -336,7 +338,7 @@ async fn deploy_server_wsl(
         "-c",
         &install_script,
         "pilo-deploy",
-        &source,
+        source.as_ref(),
     ]);
     super::hide_console_window(&mut command);
     let output = tokio::time::timeout(
@@ -363,13 +365,6 @@ async fn deploy_server_wsl(
     ))
 }
 
-fn normalize_windows_path_for_wsl(value: &str) -> String {
-    if let Some(value) = value.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{value}");
-    }
-    value.strip_prefix(r"\\?\").unwrap_or(value).to_owned()
-}
-
 async fn server_artifact(target: ServerTarget) -> Result<Arc<ServerArtifact>, String> {
     let artifacts = SERVER_ARTIFACTS
         .get_or_init(|| async { Mutex::new(HashMap::new()) })
@@ -392,7 +387,7 @@ async fn server_artifact(target: ServerTarget) -> Result<Arc<ServerArtifact>, St
                 )
             })?
             .len();
-        let fingerprint = pilo_server::binary_fingerprint(&probe_path).map_err(|error| {
+        let fingerprint = binary_fingerprint(&probe_path).map_err(|error| {
             format!(
                 "failed to fingerprint pilo-server '{}': {error}",
                 probe_path.display()

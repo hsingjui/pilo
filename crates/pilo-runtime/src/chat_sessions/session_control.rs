@@ -10,6 +10,7 @@ use std::{
 use serde_json::{Value, json};
 
 use pilo_domain::{ConnectionKind, Project};
+use pilo_shared::paths::windows_compare_key;
 
 use super::{
     super::{
@@ -41,17 +42,8 @@ pub(crate) fn same_session_file(candidate: &str, path: &str, local_windows: bool
     if !local_windows {
         return candidate == path;
     }
-    fn windows_key(path: &str) -> String {
-        let path = path.replace('/', "\\");
-        if let Some(unc) = path.strip_prefix("\\\\?\\UNC\\") {
-            format!("\\\\{unc}").to_ascii_lowercase()
-        } else {
-            path.strip_prefix("\\\\?\\")
-                .unwrap_or(&path)
-                .to_ascii_lowercase()
-        }
-    }
-    Path::new(candidate) == Path::new(path) || windows_key(candidate) == windows_key(path)
+    Path::new(candidate) == Path::new(path)
+        || windows_compare_key(candidate) == windows_compare_key(path)
 }
 
 impl ChatSessions {

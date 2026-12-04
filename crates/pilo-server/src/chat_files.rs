@@ -1,10 +1,11 @@
 use std::{fs, io::Write, path::PathBuf};
 
 use pilo_protocol::MAX_CHAT_FILE_BYTES;
+use pilo_shared::{paths::strip_verbatim, runtime_directory};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{extensions::runtime_directory, fs_ops::checked_mutation_path, to_value};
+use crate::{fs_ops::checked_mutation_path, to_value};
 
 #[derive(Deserialize)]
 pub(crate) struct ChatFileUploadParams {
@@ -48,11 +49,7 @@ fn mention_path(path: &std::path::Path) -> Result<String, String> {
     let value = path.to_str().ok_or("chat attachment path is not UTF-8")?;
     if cfg!(windows) {
         // Pi needs normal Windows paths, not canonicalize's verbatim prefix.
-        let value = value.replace('\\', "/");
-        if let Some(value) = value.strip_prefix("//?/UNC/") {
-            return Ok(format!("//{value}"));
-        }
-        return Ok(value.strip_prefix("//?/").unwrap_or(&value).to_owned());
+        return Ok(strip_verbatim(value).replace('\\', "/"));
     }
     Ok(value.to_owned())
 }

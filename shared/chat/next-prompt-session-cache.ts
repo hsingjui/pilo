@@ -10,6 +10,7 @@ import type {
 	PiModel,
 	PiloRuntimeEvent,
 } from "@shared/api/pi-runtime-types";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 import { randomId } from "@shared/random-id";
 
 type NextPromptClient = Pick<PiloClient, "requestNextPrompt">;
@@ -327,7 +328,7 @@ export function createNextPromptSessionCache() {
 				if (
 					pending &&
 					event.type === "extension_ui_request" &&
-					event.widgetKey === "pilo.next-prompt.v1"
+					event.widgetKey === PILO_MARKERS.NEXT_PROMPT
 				)
 					traceNextPrompt("discard", {
 						...pending.request,

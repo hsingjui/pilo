@@ -11,9 +11,10 @@ use crate::events::{
     PiProcessState, RuntimeEvent, RuntimeEventBus, SequencedRuntimeEvent,
     turn_projection::{TurnLimits, TurnLive, TurnProjection},
 };
+use pilo_protocol::markers::STREAM_GUARD;
+
 use crate::{
     server_pi::SessionSnapshotReader,
-    server_pi_events::STREAM_GUARD_WIDGET_KEY,
     session_history::{
         RemoteTranscriptBase, SessionHistoryCache, TranscriptBase, empty_transcript_history,
         read_remote_transcript_history, read_transcript_history, record_remote_transcript_base,
@@ -618,7 +619,7 @@ impl SessionTurn {
         }
         if let RuntimeEvent::ExtensionUiRequest { request, .. } = event
             && request.method == "setWidget"
-            && request.widget_key.as_deref() == Some(STREAM_GUARD_WIDGET_KEY)
+            && request.widget_key.as_deref() == Some(STREAM_GUARD)
         {
             let status = request
                 .widget_lines

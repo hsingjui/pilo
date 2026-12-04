@@ -188,7 +188,7 @@ impl NextPromptObserver {
                 generation,
                 request,
             } if request.method == "setWidget"
-                && request.widget_key.as_deref() == Some("pilo.next-prompt.v1") =>
+                && request.widget_key.as_deref() == Some(pilo_protocol::markers::NEXT_PROMPT) =>
             {
                 if let Some([line]) = request.widget_lines.as_deref()
                     && line.len() <= 4096
@@ -201,7 +201,8 @@ impl NextPromptObserver {
             }
             RuntimeEvent::ExtensionUiRequest { request, .. }
                 if request.method == "setWidget"
-                    && request.widget_key.as_deref() == Some("pilo.next-prompt.ready.v1") =>
+                    && request.widget_key.as_deref()
+                        == Some(pilo_protocol::markers::NEXT_PROMPT_READY) =>
             {
                 self.unavailable.store(
                     matches!(request.widget_lines.as_deref(), Some([line]) if line == "unavailable"),

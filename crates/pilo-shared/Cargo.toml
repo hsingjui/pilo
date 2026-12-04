@@ -1,0 +1,4 @@
+[package]
+name = "pilo-shared"
+version.workspace = true
+edition = "2024"

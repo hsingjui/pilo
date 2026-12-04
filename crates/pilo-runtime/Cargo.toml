@@ -8,7 +8,7 @@ edition = "2024"
 pilo-domain = { path = "../pilo-domain" }
 pilo-ipc = { path = "../pilo-ipc" }
 pilo-protocol = { path = "../pilo-protocol" }
-pilo-server = { path = "../pilo-server" }
+pilo-shared = { path = "../pilo-shared" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 regex = "1"
@@ -31,11 +31,14 @@ tokio = { version = "1", features = [
 	"macros",
 	"net",
 	"process",
-	"rt",
+	"rt-multi-thread",
 	"sync",
 	"time",
 ] }
 log = "0.4"
+
+[dev-dependencies]
+zstd = "0.13"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-text = "22"

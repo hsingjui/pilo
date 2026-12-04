@@ -3,6 +3,7 @@ use std::fs;
 use pilo_protocol::{BuiltinExtension, SshWorkspaceConfig};
 
 use pilo_domain::{ConnectionKind, PiRuntime, Project};
+use pilo_shared::paths::strip_verbatim;
 
 use super::{host_paths::HostPaths, ssh, storage};
 
@@ -182,15 +183,7 @@ async fn local_runtime_project(
 fn normalize_local_pi_project(mut project: Project) -> Project {
     if cfg!(windows) && matches!(project.connection.kind, ConnectionKind::Local) {
         // Pi encodes cwd as a directory name; a verbatim prefix leaves an illegal '?'.
-        project.path = if let Some(path) = project.path.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{path}")
-        } else {
-            project
-                .path
-                .strip_prefix(r"\\?\")
-                .unwrap_or(&project.path)
-                .to_owned()
-        };
+        project.path = strip_verbatim(&project.path).into_owned();
         project.metadata.cwd = project.path.clone();
     }
     project

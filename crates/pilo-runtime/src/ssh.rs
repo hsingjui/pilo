@@ -7,6 +7,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose};
+use pilo_shared::runtime_directory;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
@@ -398,7 +399,7 @@ fn public_key_blob(public_key: &str) -> Option<Vec<u8>> {
 }
 
 fn agent_identity_path(key: &str) -> Result<String, String> {
-    let dir = pilo_server::runtime_directory()
+    let dir = runtime_directory()
         .map_err(|error| format!("failed to resolve SSH agent public key cache: {error}"))?
         .join("ssh-agent-keys");
     let path = dir.join(format!("{:x}.pub", Sha256::digest(key.as_bytes())));

@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use pilo_shared::binary_fingerprint;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -32,7 +33,7 @@ fn socket_path(scope: &str) -> io::Result<PathBuf> {
         ));
     }
     let exe = std::env::current_exe()?;
-    let version = crate::binary_fingerprint(&exe)?;
+    let version = binary_fingerprint(&exe)?;
     use std::os::unix::fs::DirBuilderExt;
     let root = std::env::temp_dir().join(format!("pilo-{}", unsafe { libc::geteuid() }));
     match fs::DirBuilder::new().mode(0o700).create(&root) {

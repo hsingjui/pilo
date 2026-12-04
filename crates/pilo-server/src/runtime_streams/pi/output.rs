@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 
-use pilo_protocol::{Envelope, MAX_BINARY_PAYLOAD_BYTES};
+use pilo_protocol::{Envelope, MAX_BINARY_PAYLOAD_BYTES, markers::STALL_QUEUE_BARRIER};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -15,7 +15,6 @@ use crate::ServerState;
 use crate::output::ServerWriter;
 
 const STALL_CLEAR_QUEUE_ID: &str = "pilo-stall-clear-queue";
-const STALL_QUEUE_BARRIER: &str = "pilo.stall-queue-barrier.v1";
 const STALL_QUEUE_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn should_observe_rpc_event(bytes: &[u8], watch_stalls: bool) -> bool {

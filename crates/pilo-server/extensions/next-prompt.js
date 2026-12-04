@@ -19,7 +19,9 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-const WIDGET_KEY = "pilo.next-prompt.v1";
+import { PILO_MARKERS } from "./markers.js";
+
+const WIDGET_KEY = PILO_MARKERS.NEXT_PROMPT;
 const MAX_OUTPUT_TOKENS = 4096;
 const PROMPT = `[SUGGESTION MODE: Suggest what the user might naturally type next into Pilo.]
 
@@ -198,7 +200,7 @@ export default function (pi) {
 				typeof ctx.modelRegistry.streamSimple === "function" &&
 				typeof ctx.modelRegistry.hasConfiguredAuth === "function" &&
 				typeof ctx.sessionManager.buildSessionProjection === "function";
-			ctx.ui.setWidget("pilo.next-prompt.ready.v1", [
+			ctx.ui.setWidget(PILO_MARKERS.NEXT_PROMPT_READY, [
 				supported ? "ready" : "unavailable",
 			]);
 		}

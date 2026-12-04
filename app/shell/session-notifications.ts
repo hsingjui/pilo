@@ -1,4 +1,4 @@
-import { effect, lifecycle, signal, untracked } from "nsh";
+import { effect, lifecycle, signal, untracked } from "@pilo-reactive";
 
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import type { SessionIndexEntry } from "@shared/api/sessions-types";

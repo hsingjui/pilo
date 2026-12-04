@@ -6,8 +6,16 @@ import {
 	type PiModelProbeClient,
 } from "../../shared/api/pi-models-probe.ts";
 import type { ProjectPiModels } from "../../shared/api/pi-models-types.ts";
-import type { PiCommand, PiModel } from "../../shared/api/pi-runtime-types.ts";
+import type {
+	PiCommand,
+	PiModel,
+	PiloRuntimeEvent,
+} from "../../shared/api/pi-runtime-types.ts";
 import { isPiScopeCatalogResolved } from "../../shared/pi-model-selection.ts";
+import {
+	LEGACY_PILO_MARKERS,
+	PILO_MARKERS,
+} from "../../shared/pilo-markers.ts";
 
 const model: PiModel = {
 	id: "test-model",
@@ -168,4 +176,70 @@ test("failed discovery disposes the probe and allows another request", async (t)
 	);
 	assert.deepEqual(result.commands, []);
 	assert.equal(isPiScopeCatalogResolved(result.models), true);
+});
+
+test("probe accepts both canonical and legacy model-catalog confirm titles", async () => {
+	const payload = JSON.stringify({
+		models: [model],
+		baselineModel: model,
+		baselineThinkingLevel: "off",
+	});
+	await Promise.all(
+		[PILO_MARKERS.MODEL_CATALOG, LEGACY_PILO_MARKERS.MODEL_CATALOG].map(
+			async (title) => {
+				let listener: ((event: PiloRuntimeEvent) => void) | undefined;
+				let respondedId: string | null = null;
+				const client: PiModelProbeClient = {
+					...probe([]),
+					listen: async (handler) => {
+						listener = handler;
+						return () => {
+							listener = undefined;
+						};
+					},
+					getAvailablePiModels: async () => {
+						throw new Error("should not fall back to RPC chain");
+					},
+					executePiCommand: async () => {
+						queueMicrotask(() => {
+							listener?.({
+								type: "extension_ui_request",
+								sessionKey: "probe-session",
+								generation: 1,
+								id: `req-${title}`,
+								method: "confirm",
+								title,
+								message: payload,
+								options: [],
+								placeholder: null,
+								prefill: null,
+								timeout: null,
+								notifyType: null,
+								statusKey: null,
+								statusText: null,
+								widgetKey: null,
+								widgetLines: null,
+								widgetPlacement: null,
+								text: null,
+							});
+						});
+					},
+					respondToExtensionUi: async (id) => {
+						respondedId = id;
+					},
+				};
+				const result = await probeProjectPiModels(
+					`title-${title}`,
+					{
+						cached: null,
+						createClient: () => client,
+						persist: async (snapshot) => snapshot,
+					},
+					{ onTrace: () => {} },
+				);
+				assert.equal(result.models[0]?.id, model.id);
+				assert.equal(respondedId, `req-${title}`);
+			},
+		),
+	);
 });
