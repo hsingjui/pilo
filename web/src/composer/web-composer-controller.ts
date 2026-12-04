@@ -77,20 +77,22 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	>();
 	private readonly localImageUrls = new Map<string, string>();
 	private readonly targetSignal = signal<HostQueueTarget | null>(null);
-	private readonly current = signal<WebComposerState>({
+	private readonly current = signal<Omit<WebComposerState, "sendMode">>({
 		value: "",
 		images: [],
 		mentions: [],
 		suggestion: null,
 		previousBeforeEnhance: null,
 		enhancing: false,
-		sendMode: "follow_up",
 		sending: false,
 		status: null,
 	});
 	private enhanceRequestId = 0;
 
-	readonly state: Accessor<WebComposerState> = this.current;
+	readonly state: Accessor<WebComposerState> = () => ({
+		...this.current(),
+		sendMode: this.runConfig.sendMode(),
+	});
 	readonly target: Accessor<HostQueueTarget | null> = this.targetSignal;
 
 	constructor(deps: {
@@ -145,7 +147,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	}
 
 	setSendMode(sendMode: ChatQueueKind): void {
-		this.current.update((s) => ({ ...s, sendMode }));
+		void this.runConfig.setSendMode(sendMode);
 	}
 
 	dismissStatus(): void {
@@ -345,7 +347,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	async send(): Promise<void> {
 		const target = this.targetSignal();
 		if (!target) return;
-		const cur = this.current();
+		const cur = this.state();
 		const text = formatOutgoingText(cur.value, cur.mentions);
 		if (!text && cur.images.length === 0) return;
 
@@ -375,22 +377,11 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				return;
 			}
 
-			const prepared = await this.runConfig.prepareToSend(
-				target.sessionKey,
-				async () => {
-					await this.client.startChat({
-						sessionKey: target.sessionKey,
-						projectId: target.projectId,
-						sessionPath: target.sessionPath,
-					});
-					return true;
-				},
-			);
-			if (!prepared) {
-				throw new Error(
-					this.runConfig.state()?.error || t("common.unknownError"),
-				);
-			}
+			await this.client.startChat({
+				sessionKey: target.sessionKey,
+				projectId: target.projectId,
+				sessionPath: target.sessionPath,
+			});
 
 			const clientRequestId = randomId();
 			const command: Record<string, unknown> = {
