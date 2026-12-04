@@ -1703,6 +1703,58 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_deletion_finished_after_the_revive_read_stays_sealed() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        let saved = db
+            .read_blocking(|db| storage::get_session(db, "/s.jsonl", Some("p")))
+            .unwrap()
+            .unwrap();
+        let queues = ChatQueues::default();
+        queues.initialize(db.clone(), RuntimeEventBus::for_host());
+        let key = r#"["p","/s.jsonl"]"#;
+        let removed = remove_saved_session(&db);
+        queues.forget_session("p", &removed.iter().map(String::as_str).collect::<Vec<_>>());
+        db.write_blocking(|db| storage::upsert_session(db, &saved))
+            .unwrap();
+        let before = queues.seal(key).unwrap();
+        let mut second = Seal::default();
+        queues
+            .revive_after_read(key, before, || {
+                let removed = remove_saved_session(&db);
+                queues.forget_session("p", &removed.iter().map(String::as_str).collect::<Vec<_>>());
+                second = queues.seal(key).unwrap();
+                assert!(second.tombstone.is_some() && second != before);
+                assert!(matches!(queues.instance(key), Err(error) if error == DELETED_SESSION));
+            })
+            .unwrap();
+        assert!(second.tombstone.is_some());
+
+        let accepted = rt.block_on(async {
+            if let Err(error) = queues.instance(key) {
+                assert_eq!(error, DELETED_SESSION);
+                return false;
+            }
+            let late = enqueue_pending(&queues, key, "late");
+            wait_for_write(&late, 1).await;
+            assert_eq!(queues.snapshot(key).0.len(), 1);
+            true
+        });
+        assert_eq!(queues.seal(key).unwrap(), second);
+        let restarted = ChatQueues::default();
+        restarted.initialize(db, RuntimeEventBus::for_host());
+        assert!(restarted.snapshot(key).0.is_empty());
+        assert!(
+            !accepted,
+            "revive reopened a fully deleted key and accepted a queue update that vanished on restart"
+        );
+    }
+
     fn remove_saved_session(db: &Database) -> Vec<String> {
         db.write_blocking(|db| {
             let tx = db.transaction().map_err(|error| error.to_string())?;
