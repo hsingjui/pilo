@@ -33,6 +33,7 @@ import { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import { ModelCatalogStore } from "../../../app/state/model-catalog";
 import { effect } from "../reactive";
+import { createTranscriptSubscriptions } from "../../transcript-subscriptions";
 import { ChatConversationView } from "../chat/ChatConversationView";
 import { ExtensionUiDialog } from "../chat/ExtensionUiDialog";
 import { PendingQueuePanel } from "../chat/PendingQueuePanel";
@@ -79,26 +80,10 @@ function createWorkspaceRuntime(
 	const { transport, client } = createWebHostClient(token, onAuthExpired);
 	const chat = new ChatTranscriptStore(client, conversationContext());
 	const store = new AppStore(client, chat);
-	const transcriptSubscriptions = new Map<string, () => void>();
-	const stopWatchingTranscripts = effect(() => {
-		const watched = new Set(chat.watchedSessions());
-		for (const [key, stop] of transcriptSubscriptions) {
-			if (watched.has(key)) continue;
-			stop();
-			transcriptSubscriptions.delete(key);
-		}
-		for (const key of watched) {
-			if (transcriptSubscriptions.has(key)) continue;
-			transcriptSubscriptions.set(
-				key,
-				client.subscribeSession(key, 0, (message) => {
-					if (message.type === "session.patch")
-						chat.receiveSessionPatches([message]);
-					else if (message.type === "session.snapshot") void chat.resync();
-				}),
-			);
-		}
-	});
+	const transcripts = createTranscriptSubscriptions(client, chat);
+	const stopWatchingTranscripts = effect(() =>
+		transcripts.watch(chat.watchedSessions()),
+	);
 	const catalog = new ModelCatalogStore(client);
 	const runConfig = new ChatRunConfigStore(client, catalog.state);
 	const toasts = new WebAppToasts();
@@ -190,7 +175,7 @@ function createWorkspaceRuntime(
 			disposed = true;
 			stopEvents?.();
 			stopWatchingTranscripts();
-			for (const stop of transcriptSubscriptions.values()) stop();
+			transcripts.dispose();
 			extensionUi.dispose();
 			queue.dispose();
 			toasts.dispose();

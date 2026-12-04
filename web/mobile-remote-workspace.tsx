@@ -39,7 +39,7 @@ import {
 } from "./remote-chat-queue";
 import { ChatExtensionUi } from "../app/chat/chat-extension-ui";
 import { webDesktopShell } from "./web-desktop-shell";
-import { pollTranscript } from "./transcript-poll";
+import { createTranscriptSubscriptions } from "./transcript-subscriptions";
 import { dismissEarlyBootShell } from "./web-early-boot";
 import { browserSessionStorage, reloadRemotePage } from "./web-remote-browser";
 import {
@@ -197,26 +197,8 @@ function ConnectedWorkspace(props: {
 	const { client, hostId } = props;
 	const chat = new ChatTranscriptStore(client, conversationContext());
 	const store = new AppStore(client, chat);
-	const transcriptPolls = new Map<string, () => void>();
-	effect(() => {
-		const watched =
-			props.connectionState() === "connected" &&
-			client.hasMethod("session.sync")
-				? new Set(chat.watchedSessions())
-				: new Set<string>();
-		for (const [key, stop] of transcriptPolls) {
-			if (watched.has(key)) continue;
-			stop();
-			transcriptPolls.delete(key);
-		}
-		for (const key of watched) {
-			if (transcriptPolls.has(key)) continue;
-			transcriptPolls.set(
-				key,
-				pollTranscript(key, (key, waitMs) => chat.pollSession(key, waitMs)),
-			);
-		}
-	});
+	const transcripts = createTranscriptSubscriptions(client, chat);
+	effect(() => transcripts.watch(chat.watchedSessions()));
 	const catalog = new ModelCatalogStore(client);
 	const runConfig = new ChatRunConfigStore(client, catalog.state);
 	const toasts = new AppToasts();
@@ -346,7 +328,7 @@ function ConnectedWorkspace(props: {
 
 	cleanup(() => {
 		alive = false;
-		for (const stop of transcriptPolls.values()) stop();
+		transcripts.dispose();
 		extensionUi.dispose();
 		disconnectQueueSnapshot?.();
 		void liveEvents.then((disconnect) => disconnect());

@@ -340,7 +340,7 @@ function initialRunConfig(
 ): ChatRunConfigOptions {
 	const state = catalog.state();
 	if (!state?.loaded || !state.scope || state.projectId !== projectId) {
-		return { initialSource: "pending" };
+		return {};
 	}
 	const snapshot = state.provisional ? null : state.catalog;
 	const projectDefault = snapshot ? catalog.scopeDefaultModel : null;
@@ -349,10 +349,9 @@ function initialRunConfig(
 		state.scope.models?.some((model) => model.isDefault) &&
 		(!snapshot || !isPiScopeCatalogResolved(snapshot.models))
 	) {
-		return { initialSource: "pending" };
+		return {};
 	}
 	return {
-		initialSource: projectDefault ? "scope" : "pi",
 		initialModel: projectDefault ?? snapshot?.defaultModel ?? undefined,
 		initialThinkingLevel: projectDefault
 			? (getPiQuickCycleThinkingLevel(projectDefault) ?? undefined)
@@ -402,7 +401,7 @@ export function followRunConfig(
 					next.sessionPath
 						? { skipHistoryLoad: Boolean(chat) }
 						: readLiveDraft
-							? { readLiveDraft }
+							? {}
 							: initialRunConfig(catalog, next.projectId),
 				);
 				const meta = chat ? untracked(chat.historyMetadata) : null;
@@ -429,13 +428,14 @@ export function followRunConfig(
 		if (next.sessionPath) {
 			untracked(() => runConfig.enrichSavedModel());
 		} else {
-			const { initialModel, initialThinkingLevel, initialSource } =
-				initialRunConfig(catalog, next.projectId);
+			const { initialModel, initialThinkingLevel } = initialRunConfig(
+				catalog,
+				next.projectId,
+			);
 			untracked(() =>
 				runConfig.adoptInitial(
 					initialModel ?? null,
 					initialThinkingLevel ?? null,
-					initialSource,
 				),
 			);
 		}

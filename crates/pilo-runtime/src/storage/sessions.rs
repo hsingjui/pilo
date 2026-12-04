@@ -6,6 +6,59 @@ use pilo_domain::{SessionIndexEntry, SessionUiStateUpdate};
 
 use super::now_ms;
 use crate::chat_sessions::draft::SessionBinding;
+use crate::chat_sessions::run_config::RunConfigIntent;
+
+pub(crate) fn run_config_path(
+    db: &SqliteConnection,
+    project: &str,
+    id: &str,
+) -> Result<Option<String>, String> {
+    db.query_row(
+        "SELECT session_path FROM session_draft_bindings
+         WHERE project_id=?1 AND (draft_id=?2 OR pi_session_id=?2)
+         UNION ALL SELECT session_path FROM sessions
+         WHERE project_id=?1 AND (pi_session_id=?2 OR session_path=?2) LIMIT 1",
+        params![project, id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn load_run_config(
+    db: &SqliteConnection,
+    project: &str,
+    path: &str,
+) -> Result<Option<RunConfigIntent>, String> {
+    let json: Option<String> = db
+        .query_row(
+            "SELECT run_config_json FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
+            params![project, path],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .flatten();
+    json.map(|value| serde_json::from_str(&value).map_err(|error| error.to_string()))
+        .transpose()
+}
+
+pub(crate) fn save_run_config(
+    db: &SqliteConnection,
+    project: &str,
+    path: &str,
+    intent: &RunConfigIntent,
+) -> Result<(), String> {
+    let json = serde_json::to_string(intent).map_err(|error| error.to_string())?;
+    db.execute(
+        "INSERT INTO session_ui_state(project_id,session_path,updated_at_ms,run_config_json)
+         VALUES(?1,?2,?3,?4) ON CONFLICT(project_id,session_path)
+         DO UPDATE SET run_config_json=excluded.run_config_json",
+        params![project, path, now_ms() as i64, json],
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
 
 pub(crate) fn bind_draft(db: &SqliteConnection, binding: &SessionBinding) -> Result<bool, String> {
     let [project, draft] = serde_json::from_str::<[String; 2]>(&binding.session_key)

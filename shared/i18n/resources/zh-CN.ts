@@ -760,6 +760,8 @@ const zhCN = {
 		unseenSendIssue: "有未查看的发送异常",
 		promptUnconfirmed:
 			"Pi 未确认收到消息，已恢复草稿。请先查看会话，再决定是否重新发送。",
+		promptOutcomeUnknown:
+			"无法确认消息是否已发出。请先查看会话，再决定是否重新发送。",
 		stopPiFailed: "停止 Pi 失败",
 		model: "模型",
 		searchModels: "搜索模型",

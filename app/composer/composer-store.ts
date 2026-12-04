@@ -5,7 +5,6 @@ import {
 	effect,
 	lifecycle,
 	signal,
-	Storage,
 	untracked,
 } from "@pilo-reactive";
 
@@ -44,7 +43,6 @@ import {
 	parseSlashCommand,
 } from "@shared/chat/pi-command-suggestions";
 import {
-	COMPOSER_SEND_MODE_STORAGE_KEY,
 	DEFAULT_COMPOSER_SEND_MODE,
 	isPersistedComposerSendMode,
 	type ComposerSendMode,
@@ -166,10 +164,9 @@ type PrepareToSend = (
 	inBackground?: boolean,
 ) => Promise<boolean>;
 
-type SendPreparation = ((
+type SendPreparation = (
 	ensureReady?: () => Promise<boolean>,
-	canContinue?: () => boolean,
-) => Promise<boolean>) & { cancel?: () => void };
+) => Promise<boolean>;
 
 type CaptureBeforeSend = (
 	sessionKey: string,
@@ -199,8 +196,8 @@ function errorMessage(error: unknown): string {
 
 /**
  * Draft text and images are isolated per session (`sessionKey`) to avoid
- * cross-talk across parallel chats. History and non-destructive send mode
- * (`steer` / `follow_up`) persist in `Storage`.
+ * cross-talk across parallel chats. Workspaces read their reusable send mode
+ * from the Host; interrupt-and-send is a one-shot local override.
  */
 export class ComposerStore {
 	private readonly client: ComposerClient;
@@ -208,9 +205,12 @@ export class ComposerStore {
 	private readonly hostId: string;
 	private readonly app: Accessor<AppState>;
 	private readonly activeModel?: Accessor<PiModel | null>;
+	private readonly hostSendMode?: {
+		read: Accessor<PersistedComposerSendMode>;
+		write: (mode: PersistedComposerSendMode) => void;
+	};
 	private readonly catalog?: Pick<ModelCatalogStore, "state" | "refresh">;
 	private readonly beforeSend?: PrepareToSend;
-	private readonly captureBeforeSend?: CaptureBeforeSend;
 	private readonly extensionUi?: Pick<ChatExtensionUi, "hasPending">;
 	private readonly startsInFlight = new Set<string>();
 	private readonly queue?: ComposerQueue;
@@ -236,8 +236,7 @@ export class ComposerStore {
 	private readonly commandCatalog: ComposerCommandCatalog;
 	private readonly attachments: ComposerAttachments;
 	private readonly sessionStatuses = new Map<string, string>();
-	private persistedSendMode: PersistedComposerSendMode =
-		DEFAULT_COMPOSER_SEND_MODE;
+	private localSendMode: PersistedComposerSendMode = DEFAULT_COMPOSER_SEND_MODE;
 	private readonly pendingCompactMap = signal<ReadonlyMap<string, string>>(
 		new Map(),
 	);
@@ -310,11 +309,11 @@ export class ComposerStore {
 		app: Accessor<AppState>;
 		/** The open chat's active model, used to check image input support early. */
 		activeModel?: Accessor<PiModel | null>;
+		sendMode?: ComposerStore["hostSendMode"];
 		draftTextStorage?: ComposerDraftTextStorage;
 		/** The active project's model and command catalog, for `/` suggestions. */
 		catalog?: Pick<ModelCatalogStore, "state" | "refresh">;
 		beforeSend?: PrepareToSend;
-		captureBeforeSend?: CaptureBeforeSend;
 		extensionUi?: ComposerStore["extensionUi"];
 		queue?: ComposerQueue;
 		/** Shows a prompt that starts a turn at once, before Pi takes it. */
@@ -338,6 +337,7 @@ export class ComposerStore {
 		this.hostId = deps.hostId ?? LOCAL_HOST_ID;
 		this.app = deps.app;
 		this.activeModel = deps.activeModel;
+		this.hostSendMode = deps.sendMode;
 		this.catalog = deps.catalog;
 		this.draftRepo = new ComposerDraftRepository({
 			draftTextStorage: deps.draftTextStorage,
@@ -362,7 +362,6 @@ export class ComposerStore {
 			setStatus: (status, sessionKey) => this.setStatus(status, sessionKey),
 		});
 		this.beforeSend = deps.beforeSend;
-		this.captureBeforeSend = deps.captureBeforeSend;
 		this.extensionUi = deps.extensionUi;
 		this.queue = deps.queue;
 		this.transcript = deps.transcript;
@@ -373,7 +372,12 @@ export class ComposerStore {
 		this.onCompacted = deps.onCompacted;
 		this.onNotice = deps.onNotice;
 		this.onSendIssue = deps.onSendIssue;
-		this.state = this.stateSignal;
+		this.state = computed(() => {
+			const state = this.stateSignal();
+			return !this.hostSendMode || state.sendMode === "send_now"
+				? state
+				: { ...state, sendMode: this.hostSendMode.read() };
+		});
 		this.target = this.targetSignal;
 		this.sendIssues = computed(() => this.app().sendIssues);
 		this.status = computed(() => {
@@ -432,14 +436,6 @@ export class ComposerStore {
 				isExternalTurnOpen(this.app(), target.projectId, target.sessionPath)
 			);
 		});
-		void Storage.getItem(COMPOSER_SEND_MODE_STORAGE_KEY)
-			.then((stored) => {
-				if (isPersistedComposerSendMode(stored)) {
-					this.persistedSendMode = stored;
-					this.stateSignal.update((s) => ({ ...s, sendMode: stored }));
-				}
-			})
-			.catch(() => {});
 	}
 
 	/** Swaps the open chat without losing its draft. */
@@ -469,7 +465,7 @@ export class ComposerStore {
 				...draft,
 				caret: draft.value.length,
 				// 切会话时复位临时的一次性打断模式，回到安全记忆模式。
-				sendMode: this.persistedSendMode,
+				sendMode: this.localSendMode,
 				status: target
 					? (this.sessionStatuses.get(target.sessionKey) ?? null)
 					: null,
@@ -595,10 +591,11 @@ export class ComposerStore {
 		this.stateSignal.update((s) => ({ ...s, sendMode }));
 		// 仅持久化无损发送方式；破坏性的“打断并发送”仅作为单次显式动作，不全局记忆。
 		if (isPersistedComposerSendMode(sendMode)) {
-			this.persistedSendMode = sendMode;
-			void Storage.setItem(COMPOSER_SEND_MODE_STORAGE_KEY, sendMode).catch(
-				() => {},
-			);
+			if (this.hostSendMode) {
+				this.hostSendMode.write(sendMode);
+				return;
+			}
+			this.localSendMode = sendMode;
 		}
 	}
 
@@ -607,7 +604,7 @@ export class ComposerStore {
 		if (this.stateSignal().sendMode === "send_now") {
 			this.stateSignal.update((s) => ({
 				...s,
-				sendMode: this.persistedSendMode,
+				sendMode: this.localSendMode,
 			}));
 		}
 	}
@@ -997,9 +994,6 @@ export class ComposerStore {
 		sessionKey: string,
 		inBackground: boolean,
 	): SendPreparation {
-		if (this.captureBeforeSend) {
-			return this.captureBeforeSend(sessionKey, inBackground);
-		}
 		return (ensureReady) =>
 			this.beforeSend
 				? this.beforeSend(sessionKey, ensureReady, inBackground)
@@ -1018,9 +1012,8 @@ export class ComposerStore {
 	): Promise<boolean> {
 		const canSend = () => !submit.stopped && (inBackground || canStay());
 		const ensureReady = () => this.ensureStarted(target, canSend, onStarting);
-		// Let run config check defaults before startup and apply them before sending.
 		const ready = prepare
-			? await prepare(ensureReady, canSend)
+			? await prepare(ensureReady)
 			: this.beforeSend
 				? await this.beforeSend(target.sessionKey, ensureReady, inBackground)
 				: await ensureReady();
@@ -1147,7 +1140,6 @@ export class ComposerStore {
 		} catch (error) {
 			failure = errorMessage(error);
 		} finally {
-			prepare?.cancel?.();
 			if (!sent) {
 				if (failure) {
 					this.notify({
@@ -1167,7 +1159,7 @@ export class ComposerStore {
 	/** Sends the draft, optionally forcing a send mode for this send only. */
 	async submit(mode?: ComposerSendMode, textWithImageReferences?: string) {
 		const target = this.targetSignal();
-		const { value, images, sending, composing, sendMode } = this.stateSignal();
+		const { value, images, sending, composing, sendMode } = this.state();
 		if (!target || sending || composing || this.queue?.busy(target.sessionKey))
 			return;
 		const submission = createChatSubmission(
@@ -1281,7 +1273,7 @@ export class ComposerStore {
 						return (
 							canPrepare() &&
 							canFollowUp() &&
-							(await prepare(undefined, canPrepare)) &&
+							(await prepare()) &&
 							canFollowUp()
 						);
 					},
@@ -1297,8 +1289,6 @@ export class ComposerStore {
 			} catch (error) {
 				this.restoreQueuedDraft(target, [submission]);
 				this.reportSendIssue(target, errorMessage(error));
-			} finally {
-				prepare.cancel?.();
 			}
 			return;
 		}
@@ -1401,11 +1391,7 @@ export class ComposerStore {
 				) {
 					return;
 				}
-			} else if (
-				!canContinue() ||
-				!(await prepare(undefined, canContinue)) ||
-				!canContinue()
-			) {
+			} else if (!canContinue() || !(await prepare()) || !canContinue()) {
 				return;
 			}
 			if (
@@ -1546,7 +1532,6 @@ export class ComposerStore {
 			failure = errorMessage(error);
 			if (sent) this.setStatus(failure, target.sessionKey);
 		} finally {
-			prepare.cancel?.();
 			try {
 				if (!sent) {
 					if (local) this.transcript?.dropLocal(local);

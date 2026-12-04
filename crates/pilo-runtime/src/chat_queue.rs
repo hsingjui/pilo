@@ -17,6 +17,7 @@ use crate::{
     chat_sessions::{
         PiCommandError,
         queue::{ChatQueues, QueueEntry, QueueEntryState, QueueKind, SessionInstance},
+        run_config,
     },
     events::SyncResult,
     session_ops, storage,
@@ -261,18 +262,23 @@ pub(crate) async fn prompt(
     session_key: String,
     command: Value,
     client_request_id: String,
-) -> Result<Value, String> {
-    let request = request_key(&session_key, &client_request_id)?;
+) -> Result<Value, PiCommandError> {
+    let request =
+        request_key(&session_key, &client_request_id).map_err(PiCommandError::NotAccepted)?;
     let runtime_task = runtime.clone();
     runtime
         .chat_sessions
         .queues()
         .confirmed(&request, async move {
             let _policy = runtime_task.pi_resource_policy.read().await;
+            let gate = run_config::gate(&runtime_task, &session_key).await;
+            let _config = gate.lock().await;
+            run_config::before_prompt(&runtime_task, &session_key)
+                .await
+                .map_err(PiCommandError::NotAccepted)?;
             session_ops::call(&runtime_task, &session_key, command, false).await
         })
         .await
-        .map_err(PiCommandError::into_message)
 }
 
 /// The cache key of one client request; every prompt path for a session shares it.
@@ -442,9 +448,16 @@ async fn dispatch(
             return;
         }
         // From here the command may reach Pi, so a cancelled send is no longer "unsent".
-        unsent.armed = false;
         let alive = || queues.ensure_open(instance).is_ok();
-        session_ops::call_while(runtime, instance.key(), command, &alive).await
+        let gate = run_config::gate(runtime, instance.key()).await;
+        let _config = gate.lock().await;
+        match run_config::before_prompt(runtime, instance.key()).await {
+            Ok(()) => {
+                unsent.armed = false;
+                session_ops::call_while(runtime, instance.key(), command, &alive).await
+            }
+            Err(error) => Err(PiCommandError::NotAccepted(error)),
+        }
     };
     let _ = queues.try_update_instance(instance, |queue| {
         let Some(entry) = queue.entry_mut(entry_id) else {

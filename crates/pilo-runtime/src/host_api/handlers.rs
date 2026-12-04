@@ -477,6 +477,13 @@ register! {
     "chat.queue.get": Chat Json |rt, _who| (session_key: String) {
         json(chat_queue::get(rt, &session_key))
     }
+    "chat.runConfig.set": Chat Json |rt, _who| (session_key: String, partial: Value) {
+        let partial = serde_json::from_value(partial).map_err(|error| HostApiError::invalid(error.to_string()))?;
+        json(crate::chat_sessions::run_config::set(rt, session_key, partial).await.map_err(HostApiError::invalid)?)
+    }
+    "chat.runConfig.get": Chat Json |rt, _who| (session_key: String) {
+        json(crate::chat_sessions::run_config::get(rt, &session_key).await.map_err(HostApiError::invalid)?)
+    }
     "session.sync": Chat Json |rt, _who| (session_key: String, since: u64, wait_ms: Option<u64>) {
         json(chat_queue::sync(rt, &session_key, since, wait_ms).await)
     }
@@ -495,7 +502,7 @@ register! {
         match client_request_id {
             // A prompt with a request id waits for Pi's reply and reaches Pi at most once.
             Some(client_request_id) if command["type"] == "prompt" => {
-                let response = chat_queue::prompt(rt, session_key, command, client_request_id).await.map_err(HostApiError::invalid)?;
+                let response = chat_queue::prompt(rt, session_key, command, client_request_id).await.map_err(session_ops::command_error)?;
                 json(serde_json::json!({ "response": response }))
             }
             _ => json(runtime_api::chat_session_send_rpc(rt, session_key, command).await.map_err(HostApiError::invalid)?),

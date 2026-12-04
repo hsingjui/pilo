@@ -19,7 +19,6 @@ import type {
 	TranscriptOperation,
 	HostBootstrap as DesktopHostBootstrap,
 } from "@shared/api/host-methods";
-import { pollTranscript } from "../../web/transcript-poll";
 import { AppStore, type AppStoreClient } from "../state/app-store";
 import {
 	type ChatTranscriptClient,
@@ -401,7 +400,7 @@ test("a generation replacement changes only the live tail; truncate keeps it unt
 	expect(texts()).toEqual(["saved"]);
 });
 
-test("a temporary chat keeps completed turns while hidden and polls until discarded", async () => {
+test("a temporary chat keeps completed turns while hidden and remains watched until discarded", async () => {
 	const { store, answers, texts } = fakeClient();
 	const key = JSON.stringify(["p1", "temporary-session-test"]);
 	const tempTarget = { sessionKey: key, projectId: "p1" };
@@ -439,7 +438,7 @@ test("a temporary chat keeps completed turns while hidden and polls until discar
 	};
 	store.close();
 	expect(store.watchedSessions()).toEqual([key]);
-	await store.pollSession(key, 10);
+	await store.resync(key);
 	await store.open(tempTarget, true);
 	expect(texts()).toEqual(["asked", "reply"]);
 	expect(store.hasLiveTurn(key)).toBe(false);
@@ -455,7 +454,7 @@ test("an evicted temporary transcript recovers completed turns from the Host sna
 		type: "session.snapshot",
 		snapshot: { sessionKey: key, version: 260, state: { transcript: {} } },
 	});
-	const recovery = store.pollSession(key, 15_000);
+	const recovery = store.resync(key);
 	await settle();
 	snapshots[0]?.resolve({
 		...snapshot(260),
@@ -481,49 +480,6 @@ test("an evicted temporary transcript recovers completed turns from the Host sna
 	expect(texts()).toEqual(["asked", "reply"]);
 	expect(histories.length).toBe(0);
 	expect(store.hasLiveTurn(key)).toBe(false);
-});
-
-test("Web long polls one session in order and stops after the in-flight result", async () => {
-	const { store, answers, texts } = fakeClient();
-	await store.open(target, true, { freshDraft: true });
-	const polls: ({
-		since: number;
-		key: string;
-		waitMs?: number;
-	} & Reply<SessionSyncResult>)[] = [];
-	answers.sync = (key, since, waitMs) =>
-		new Promise((resolve, reject) =>
-			polls.push({ key, since, waitMs, resolve, reject }),
-		);
-	const stop = pollTranscript("k1", (key, waitMs) =>
-		store.pollSession(key, waitMs),
-	);
-	expect(polls.length).toBe(1);
-	expect(polls[0]?.key).toBe("k1");
-	expect(polls[0]?.since).toBe(0);
-	expect(polls[0]?.waitMs).toBe(15_000);
-	polls[0]?.resolve({
-		type: "session.patch",
-		patches: [
-			patch(1, {
-				op: "append_turn",
-				turn: {
-					turnId: 1,
-					generation: 1,
-					events: [
-						{ type: "user_message_start", generation: 1, text: "from Host" },
-					],
-				},
-			}),
-		],
-	});
-	await settle();
-	expect(texts()?.[0]).toBe("from Host");
-	expect(polls[1]?.since).toBe(1);
-	stop();
-	polls[1]?.resolve({ type: "session.patch", patches: [] });
-	await settle();
-	expect(polls.length).toBe(2);
 });
 
 test("a truncated idle snapshot does not reuse prefetched history from before the snapshot", async () => {

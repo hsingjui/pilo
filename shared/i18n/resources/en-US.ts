@@ -806,6 +806,8 @@ const enUS = {
 		unseenSendIssue: "Unviewed message delivery issue",
 		promptUnconfirmed:
 			"Pi didn't confirm the message. Your draft was restored; check the conversation before sending it again.",
+		promptOutcomeUnknown:
+			"Couldn't confirm whether the message was sent. Check the conversation before sending it again.",
 		stopPiFailed: "Failed to stop Pi",
 		searchModels: "Search models",
 		scopedModels: "Preferred",

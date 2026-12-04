@@ -2,7 +2,7 @@ import { type Accessor, signal } from "@pilo-reactive";
 
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type { HostClient } from "@shared/api/host-client";
-import type { ChatQueueKind } from "@shared/api/host-methods";
+import { HostApiError, type ChatQueueKind } from "@shared/api/host-methods";
 import { chatRuntimeBusy } from "@shared/chat/chat-session-runtime-model";
 import {
 	type ChatImageAttachment,
@@ -11,7 +11,6 @@ import {
 } from "@shared/chat/chat-submission";
 import { randomId } from "@shared/random-id";
 
-import { requestPiRpcOutcome } from "../../../app/client/chat-rpc";
 import { t } from "../../../app/shell/i18n";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type {
@@ -77,20 +76,22 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	>();
 	private readonly localImageUrls = new Map<string, string>();
 	private readonly targetSignal = signal<HostQueueTarget | null>(null);
-	private readonly current = signal<WebComposerState>({
+	private readonly current = signal<Omit<WebComposerState, "sendMode">>({
 		value: "",
 		images: [],
 		mentions: [],
 		suggestion: null,
 		previousBeforeEnhance: null,
 		enhancing: false,
-		sendMode: "follow_up",
 		sending: false,
 		status: null,
 	});
 	private enhanceRequestId = 0;
 
-	readonly state: Accessor<WebComposerState> = this.current;
+	readonly state: Accessor<WebComposerState> = () => ({
+		...this.current(),
+		sendMode: this.runConfig.sendMode(),
+	});
 	readonly target: Accessor<HostQueueTarget | null> = this.targetSignal;
 
 	constructor(deps: {
@@ -145,7 +146,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	}
 
 	setSendMode(sendMode: ChatQueueKind): void {
-		this.current.update((s) => ({ ...s, sendMode }));
+		void this.runConfig.setSendMode(sendMode);
 	}
 
 	dismissStatus(): void {
@@ -345,7 +346,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	async send(): Promise<void> {
 		const target = this.targetSignal();
 		if (!target) return;
-		const cur = this.current();
+		const cur = this.state();
 		const text = formatOutgoingText(cur.value, cur.mentions);
 		if (!text && cur.images.length === 0) return;
 
@@ -375,22 +376,11 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				return;
 			}
 
-			const prepared = await this.runConfig.prepareToSend(
-				target.sessionKey,
-				async () => {
-					await this.client.startChat({
-						sessionKey: target.sessionKey,
-						projectId: target.projectId,
-						sessionPath: target.sessionPath,
-					});
-					return true;
-				},
-			);
-			if (!prepared) {
-				throw new Error(
-					this.runConfig.state()?.error || t("common.unknownError"),
-				);
-			}
+			await this.client.startChat({
+				sessionKey: target.sessionKey,
+				projectId: target.projectId,
+				sessionPath: target.sessionPath,
+			});
 
 			const clientRequestId = randomId();
 			const command: Record<string, unknown> = {
@@ -406,22 +396,22 @@ export class WebComposerController implements HostQueueDraftRestorer {
 						}
 					: {}),
 			};
-			const outcome = await requestPiRpcOutcome(
-				this.client,
-				target.sessionKey,
-				command,
-				undefined,
-				undefined,
-				undefined,
-				clientRequestId,
-			);
-			if (outcome.type === "reply" && outcome.reply.success === false) {
-				throw new Error(outcome.reply.error || t("common.unknownError"));
-			}
-			if (outcome.type === "unconfirmed") {
+			try {
+				await this.client.sendChatRpc(
+					target.sessionKey,
+					command,
+					clientRequestId,
+				);
+			} catch (error) {
+				if (
+					error instanceof HostApiError &&
+					(error.code === "conflict" || error.code === "invalid_params")
+				) {
+					throw error;
+				}
 				this.current.update((s) => ({
 					...s,
-					status: t("chat.promptUnconfirmed"),
+					status: t("chat.promptOutcomeUnknown"),
 				}));
 			}
 			void this.runConfig.refresh();

@@ -76,7 +76,7 @@ fn conflict(message: impl Into<String>) -> HostApiError {
     HostApiError::new(ErrorCode::Conflict, message)
 }
 
-fn command_error(error: PiCommandError) -> HostApiError {
+pub(crate) fn command_error(error: PiCommandError) -> HostApiError {
     match error {
         PiCommandError::NotAccepted(message) => conflict(message),
         PiCommandError::OutcomeUnknown(message) => {
