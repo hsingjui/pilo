@@ -1,4 +1,5 @@
 import type { PiloRuntimeEvent } from "@shared/api/pi-runtime-types";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 import type { NextPromptRequest, NextPromptResult } from "./next-prompt-types";
 
 export type {
@@ -36,7 +37,7 @@ export function decodeNextPromptResult(
 	if (
 		event.type !== "extension_ui_request" ||
 		event.method !== "setWidget" ||
-		event.widgetKey !== "pilo.next-prompt.v1" ||
+		event.widgetKey !== PILO_MARKERS.NEXT_PROMPT ||
 		event.widgetLines?.length !== 1
 	)
 		return null;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { PILO_MARKERS } from "../../crates/pilo-server/extensions/markers.js";
 
 const source = readFileSync(
 	new URL(
@@ -9,7 +10,9 @@ const source = readFileSync(
 		import.meta.url,
 	),
 	"utf8",
-).replace("export default function (pi)", "function install(pi)");
+)
+	.replace('import { PILO_MARKERS } from "./markers.js";\n', "")
+	.replace("export default function (pi)", "function install(pi)");
 
 type Message = {
 	role: string;
@@ -40,6 +43,7 @@ function loadExtension(timeout?: string) {
 		},
 	};
 	runInNewContext(`${source}\ninstall(pi);`, {
+		PILO_MARKERS,
 		process: { env: { PILO_MODEL_STREAM_IDLE_TIMEOUT_MS: timeout } },
 		setTimeout: (callback: () => void, delay: number) => {
 			timers.set(++sequence, { at: now + delay, callback });

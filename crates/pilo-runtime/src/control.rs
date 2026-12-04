@@ -70,12 +70,17 @@ async fn execute(
         "settings.list" => Ok(catalog()),
         "settings.get" | "settings.set" | "settings.reset" => settings(runtime, command).await,
         "connections.list" => {
-            let db = storage::open(&runtime.paths)?;
-            storage::ensure_local_connection(&db)?;
-            storage::list_connections(&db)?.into_iter().map(|connection| {
+            let entries = runtime.db.write(|db| {
+                storage::ensure_local_connection(db)?;
+                storage::list_connections(db)?.into_iter().map(|connection| {
+                    let count = storage::connection_project_count(db, &connection.id)?;
+                    Ok((connection, count))
+                }).collect::<Result<Vec<_>, String>>()
+            }).await?;
+            Ok(Value::Array(entries.into_iter().map(|(connection, count)| {
                 let has_password = matches!(connection.kind, ConnectionKind::Ssh { .. }) && super::credentials::has_ssh_password(&connection.id);
-                Ok(json!({ "projectCount": storage::connection_project_count(&db, &connection.id)?, "connection": connection, "hasPassword": has_password }))
-            }).collect::<Result<Vec<_>, String>>().map(Value::Array)
+                json!({ "projectCount": count, "connection": connection, "hasPassword": has_password })
+            }).collect()))
         }
         "connections.save" => {
             #[derive(serde::Deserialize)]
@@ -99,9 +104,10 @@ async fn execute(
                 return Err("password is only supported for SSH".to_owned());
             }
             let id = save.connection.id.clone();
+            let lookup_id = id.clone();
             let shown = save.connection.shown_in_home;
             if let Some(existing) =
-                storage::get_connection(&storage::open(&runtime.paths)?, &save.connection.id)?
+                runtime.db.read(move |db| storage::get_connection(db, &lookup_id)).await?
                 && std::mem::discriminant(&existing.kind)
                     != std::mem::discriminant(&save.connection.kind)
             {
@@ -123,22 +129,22 @@ async fn execute(
                     .await?;
                 }
                 ConnectionKind::Wsl { .. } => {
-                    super::connections::wsl::wsl_connection_save(runtime, save.connection)?;
+                    super::connections::wsl::wsl_connection_save(runtime, save.connection).await?;
                 }
                 ConnectionKind::Local => {
                     if save.password.is_some() {
                         return Err("password is only supported for SSH".to_owned());
                     }
-                    storage::upsert_connection(&storage::open(&runtime.paths)?, &save.connection)?;
-                    crate::connection_models::invalidate(&save.connection.id);
+                    runtime.db.write(move |db| storage::upsert_connection(db, &save.connection)).await?;
+                    crate::connection_models::invalidate(&id);
                 }
             };
-            let connection = super::connections::connection_shown_in_home_set(runtime, id, shown)?;
+            let connection = super::connections::connection_shown_in_home_set(runtime, id, shown).await?;
             Ok(
                 json!({ "hasPassword": matches!(connection.kind, ConnectionKind::Ssh { .. }) && super::credentials::has_ssh_password(&connection.id), "connection": connection, "effect": "new sessions use the saved connection; existing processes are not restarted" }),
             )
         }
-        "projects.list" => encode(project::list(runtime)?),
+        "projects.list" => encode(runtime.db.write(|db| project::list_with_connection(db)).await?),
         "projects.add" => {
             let connection = required(command.connection_id.as_deref(), "--connection")?;
             let path = required(command.key.as_deref(), "project path")?;
@@ -197,7 +203,7 @@ mod tests {
                 .as_nanos()
         ));
         let runtime =
-            Runtime::new(crate::host_paths::HostPaths::new(root.clone(), root.clone()).unwrap());
+            Runtime::new(crate::host_paths::HostPaths::new(root.clone(), root.clone()).unwrap()).unwrap();
         let status = execute(
             &runtime,
             decode(json!({"method": "status"})).unwrap(),

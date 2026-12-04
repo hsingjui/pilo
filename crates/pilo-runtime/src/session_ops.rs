@@ -95,8 +95,9 @@ async fn runtime_states(runtime: &Runtime, project: &str) -> Vec<ChatSessionStat
         .collect()
 }
 
-fn require_project(runtime: &Runtime, project: &str) -> Result<(), HostApiError> {
-    project::get(runtime, project)
+async fn require_project(runtime: &Runtime, project: &str) -> Result<(), HostApiError> {
+    project::get_async(runtime, project)
+        .await
         .map(|_| ())
         .map_err(HostApiError::not_found)
 }
@@ -106,7 +107,7 @@ pub(crate) async fn resolve(
     project: &str,
     id: &str,
 ) -> Result<Target, HostApiError> {
-    require_project(runtime, project)?;
+    require_project(runtime, project).await?;
     if id.trim().is_empty() {
         return Err(HostApiError::invalid("session ID is required"));
     }
@@ -129,17 +130,19 @@ pub(crate) async fn resolve(
         }
     }
     let states = runtime_states(runtime, project).await;
-    let (entries, alias) = blocking(runtime, {
-        let project = project.to_owned();
-        move |runtime| {
-            let db = storage::open(&runtime.paths)?;
-            Ok((
-                storage::list_sessions(&db, &project)?,
-                storage::cli_session_alias(&db, &project, &key_id)?,
-            ))
-        }
-    })
-    .await?;
+    let (entries, alias) = runtime
+        .db
+        .read({
+            let project = project.to_owned();
+            move |db| {
+                Ok((
+                    storage::list_sessions(db, &project)?,
+                    storage::cli_session_alias(db, &project, &key_id)?,
+                ))
+            }
+        })
+        .await
+        .map_err(HostApiError::internal)?;
     let short_key = chat_key(project, id);
     let alias_key = alias
         .as_ref()
@@ -200,7 +203,7 @@ pub(crate) async fn page(
     offset: Option<usize>,
     limit: Option<usize>,
 ) -> Result<Value, HostApiError> {
-    require_project(runtime, project)?;
+    require_project(runtime, project).await?;
     let offset = offset.unwrap_or(0);
     let limit = limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let entries = session_api::session_refresh_unwatched(runtime, project.to_owned())
@@ -277,7 +280,7 @@ pub(crate) async fn create(
     message: String,
     options: CreateOptions,
 ) -> Result<Value, HostApiError> {
-    require_project(runtime, &project)?;
+    require_project(runtime, &project).await?;
     validate_message(&message)?;
     if let Some(title) = &options.title {
         validate_title(title)?;
@@ -299,7 +302,6 @@ pub(crate) async fn create(
     let started = if temporary {
         // --no-session already starts a new in-memory session. Don't send new_session.
         chat_service::prepare(
-            &runtime.paths,
             runtime,
             runtime.events.clone(),
             ChatSessionRequest {
@@ -373,16 +375,18 @@ pub(crate) async fn create(
             .filter(|id| !id.is_empty())
             .ok_or_else(|| HostApiError::internal("Pi did not report a session ID"))?
             .to_owned();
-        blocking(runtime, {
-            let project = project.clone();
-            let pi_session_id = pi_session_id.clone();
-            let request_id = session_id.clone();
-            move |runtime| {
-                let db = storage::open(&runtime.paths)?;
-                storage::insert_cli_session_alias(&db, &project, &request_id, &pi_session_id)
-            }
-        })
-        .await?;
+        runtime
+            .db
+            .write({
+                let project = project.clone();
+                let pi_session_id = pi_session_id.clone();
+                let request_id = session_id.clone();
+                move |db| {
+                    storage::insert_cli_session_alias(db, &project, &request_id, &pi_session_id)
+                }
+            })
+            .await
+            .map_err(HostApiError::internal)?;
         Ok(pi_session_id)
     }
     .await;
@@ -543,23 +547,25 @@ async fn set_ui_state(
     update: SessionUiStateUpdate,
 ) -> Result<SessionIndexEntry, HostApiError> {
     let project = entry.project_id.clone();
-    let updated = blocking(runtime, move |runtime| {
-        let mut db = storage::open(&runtime.paths)?;
-        let transaction = db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|error| error.to_string())?;
-        storage::get_session(&transaction, &entry.session_path, Some(&entry.project_id))?
-            .ok_or("session is no longer indexed")?;
-        let updated = storage::update_session_ui_state(
-            &transaction,
-            &entry.session_path,
-            &update,
-            Some(&entry.project_id),
-        )?;
-        transaction.commit().map_err(|error| error.to_string())?;
-        Ok(updated)
-    })
-    .await?;
+    let updated = runtime
+        .db
+        .write(move |db| {
+            let transaction = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| error.to_string())?;
+            storage::get_session(&transaction, &entry.session_path, Some(&entry.project_id))?
+                .ok_or("session is no longer indexed")?;
+            let updated = storage::update_session_ui_state(
+                &transaction,
+                &entry.session_path,
+                &update,
+                Some(&entry.project_id),
+            )?;
+            transaction.commit().map_err(|error| error.to_string())?;
+            Ok(updated)
+        })
+        .await
+        .map_err(HostApiError::internal)?;
     session_api::publish_sessions_indexed(runtime, project);
     Ok(updated)
 }
@@ -824,17 +830,6 @@ pub(crate) fn validate_title(title: &str) -> Result<(), HostApiError> {
     Ok(())
 }
 
-async fn blocking<T: Send + 'static>(
-    runtime: &Runtime,
-    operation: impl FnOnce(&Runtime) -> Result<T, String> + Send + 'static,
-) -> Result<T, HostApiError> {
-    let runtime = runtime.clone();
-    tokio::task::spawn_blocking(move || operation(&runtime))
-        .await
-        .map_err(|error| HostApiError::internal(error.to_string()))?
-        .map_err(HostApiError::internal)
-}
-
 async fn start(
     runtime: &Runtime,
     project: String,
@@ -886,12 +881,12 @@ async fn call(
     let write = if require_idle {
         runtime
             .chat_sessions
-            .send_when_idle(&runtime.paths, key, command)
+            .send_when_idle(&runtime.db, key, command)
             .await
     } else {
         runtime
             .chat_sessions
-            .send(&runtime.paths, key, command)
+            .send(&runtime.db, key, command)
             .await
             .map_err(PiCommandError::OutcomeUnknown)
     };

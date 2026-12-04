@@ -10,6 +10,7 @@ import {
 	LOCAL_HOST_ID,
 	readMigratedStorageSync,
 } from "@shared/host-id";
+import { strip_verbatim } from "@shared/windows-path";
 import type { ComposerTarget } from "../app/composer/composer-store";
 import {
 	isDraftSessionId,
@@ -32,6 +33,16 @@ type TabStorage = KeyValueStorage & {
 	readonly length: number;
 	key(index: number): string | null;
 };
+
+function legacySavedDraftPath(path: string): string {
+	const stripped = path.startsWith("\\\\?\\") ? strip_verbatim(path) : path;
+	if (/^[a-z]:[\\/]/i.test(stripped)) {
+		return stripped[0].toLowerCase() + stripped.slice(1).replaceAll("\\", "/");
+	}
+	return stripped.startsWith("\\\\")
+		? stripped.replaceAll("\\", "/")
+		: stripped;
+}
 
 export function createWebWorkspaceStorage(
 	storage: TabStorage,
@@ -102,10 +113,17 @@ export function createWebWorkspaceStorage(
 			projectId,
 			runtimeSessionPathKey(sessionPath),
 		);
+		const legacySuffix = chatSessionKey(
+			projectId,
+			legacySavedDraftPath(sessionPath),
+		);
+		const legacySuffixes = suffix === legacySuffix ? [] : [legacySuffix];
 		return [
 			savedDraftPrefix + suffix,
+			...legacySuffixes.map((key) => savedDraftPrefix + key),
 			...legacyKeys(
 				SAVED_DRAFT_TEXT_KEY_PREFIX + suffix,
+				...legacySuffixes.map((key) => SAVED_DRAFT_TEXT_KEY_PREFIX + key),
 				LEGACY_SESSION_TEXT_PREFIX + sessionKey,
 			),
 		] as const;

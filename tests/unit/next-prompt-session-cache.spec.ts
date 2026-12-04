@@ -11,6 +11,7 @@ import type {
 	NextPromptRequest,
 	NextPromptSettings,
 } from "../../shared/next-prompt.ts";
+import { PILO_MARKERS } from "../../shared/pilo-markers.ts";
 import {
 	createNextPromptSessionCache,
 	type NextPromptSessionOptions,
@@ -70,7 +71,7 @@ function result(
 		notifyType: null,
 		statusKey: null,
 		statusText: null,
-		widgetKey: "pilo.next-prompt.v1",
+		widgetKey: PILO_MARKERS.NEXT_PROMPT,
 		widgetLines: [
 			JSON.stringify({
 				requestId: request.requestId,

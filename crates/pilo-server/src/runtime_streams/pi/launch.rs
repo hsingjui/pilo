@@ -1,6 +1,7 @@
 use std::process::Stdio;
 
 use pilo_protocol::BuiltinExtension;
+use pilo_shared::{paths::strip_verbatim, runtime_directory};
 use tokio::process::Command;
 
 use super::PiStartParams;
@@ -112,7 +113,7 @@ pub(super) fn build_launch_command(
         if !params.no_session {
             return Err("user model probes require an isolated no-session process".to_owned());
         }
-        let cwd = crate::extensions::runtime_directory()
+        let cwd = runtime_directory()
             .map_err(|error| format!("model catalog directory unavailable: {error}"))?
             .join("model-catalog");
         std::fs::create_dir_all(&cwd)
@@ -200,18 +201,11 @@ fn append_inline_extensions(args: &mut Vec<String>, sources: &[String]) -> Resul
 fn extension_path_argument(path: &std::path::Path) -> String {
     let value = path.to_string_lossy();
     if cfg!(windows) {
-        normalize_windows_extension_path(&value)
+        // Bun's module loader cannot resolve the verbatim paths returned by canonicalize.
+        strip_verbatim(&value).into_owned()
     } else {
         value.into_owned()
     }
-}
-
-fn normalize_windows_extension_path(value: &str) -> String {
-    // Bun's module loader cannot resolve the verbatim paths returned by canonicalize.
-    if let Some(value) = value.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{value}");
-    }
-    value.strip_prefix(r"\\?\").unwrap_or(value).to_owned()
 }
 
 /// Windows batch launchers (`pi.cmd`, `pi.bat`) reach the CLI through
@@ -237,7 +231,7 @@ fn system_prompt_argument(executable: &str, prompt: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{extension_path_argument, normalize_windows_extension_path};
+    use super::{extension_path_argument, strip_verbatim};
     use std::path::Path;
 
     #[test]
@@ -264,7 +258,7 @@ mod tests {
                 r"\\server\share\extension.js",
             ),
         ] {
-            assert_eq!(normalize_windows_extension_path(input), expected);
+            assert_eq!(strip_verbatim(input), expected);
         }
     }
 

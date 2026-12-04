@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Connection as SqliteConnection, OptionalExtension, params};
+use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
 
 use pilo_domain::{SessionIndexEntry, SessionUiStateUpdate};
 
@@ -211,58 +211,77 @@ pub fn set_session_name_scan(
     Ok(())
 }
 
-pub fn remove_session_for_project(
-    db: &SqliteConnection,
+fn delete_session_rows(
+    tx: &Transaction<'_>,
     project_id: &str,
     session_path: &str,
-) -> Result<bool, String> {
-    super::clear_next_prompts_for_path(db, project_id, session_path)?;
-    let removed = db
-        .execute(
-            "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
-            params![project_id, session_path],
-        )
-        .map_err(|error| error.to_string())?
-        > 0;
-    if removed {
-        db.execute(
-            "DELETE FROM session_read_state WHERE project_id=?1 AND session_path=?2",
-            params![project_id, session_path],
-        )
-        .map_err(|error| error.to_string())?;
-        db.execute(
-            "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
-            params![project_id, session_path],
+    pi_session_id: &str,
+) -> Result<usize, String> {
+    super::clear_next_prompts_for_path(tx, project_id, session_path)?;
+    tx.execute(
+        "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
+        params![project_id, session_path],
+    )
+    .map_err(|error| error.to_string())?;
+    tx.execute(
+        "DELETE FROM session_read_state WHERE project_id=?1 AND session_path=?2",
+        params![project_id, session_path],
+    )
+    .map_err(|error| error.to_string())?;
+    if !pi_session_id.is_empty() {
+        tx.execute(
+            "DELETE FROM cli_session_aliases WHERE project_id=?1 AND pi_session_id=?2",
+            params![project_id, pi_session_id],
         )
         .map_err(|error| error.to_string())?;
     }
-    Ok(removed)
+    tx.execute(
+        "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
+        params![project_id, session_path],
+    )
+    .map_err(|error| error.to_string())
+}
+
+pub fn remove_session_for_project(
+    tx: &Transaction<'_>,
+    project_id: &str,
+    session_path: &str,
+) -> Result<bool, String> {
+    let pi_session_id = tx
+        .query_row(
+            "SELECT pi_session_id FROM sessions WHERE project_id=?1 AND session_path=?2",
+            params![project_id, session_path],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(pi_session_id) = pi_session_id else {
+        super::clear_next_prompts_for_path(tx, project_id, session_path)?;
+        return Ok(false);
+    };
+    Ok(delete_session_rows(tx, project_id, session_path, &pi_session_id)? > 0)
 }
 
 pub fn remove_missing_sessions(
-    db: &SqliteConnection,
+    tx: &Transaction<'_>,
     project_id: &str,
     paths: &[String],
 ) -> Result<u64, String> {
-    let mut statement = db
-        .prepare("SELECT session_path FROM sessions WHERE project_id=?1")
+    let mut statement = tx
+        .prepare("SELECT session_path,pi_session_id FROM sessions WHERE project_id=?1")
         .map_err(|error| error.to_string())?;
     let existing = statement
-        .query_map(params![project_id], |row| row.get::<_, String>(0))
+        .query_map(params![project_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
     let paths = paths.iter().map(String::as_str).collect::<HashSet<_>>();
     let mut removed = 0;
-    for session_path in existing {
+    for (session_path, pi_session_id) in existing {
         if !paths.contains(session_path.as_str()) {
-            super::clear_next_prompts_for_path(db, project_id, &session_path)?;
-            removed += db
-                .execute(
-                    "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
-                    params![project_id, session_path],
-                )
-                .map_err(|error| error.to_string())? as u64;
+            removed += delete_session_rows(tx, project_id, &session_path, &pi_session_id)? as u64;
         }
     }
     Ok(removed)
@@ -271,6 +290,109 @@ pub fn remove_missing_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn session_cleanup_fixture() -> SqliteConnection {
+        let db = SqliteConnection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        super::super::schema::initialize_schema(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO connections(id,name,kind_json,updated_at_ms)
+               VALUES('local','Local','{\"type\":\"local\"}',0);
+             INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+               VALUES('first','local','First','/first','{}',0,0),
+                     ('second','local','Second','/second','{}',0,0);
+             INSERT INTO sessions(session_path,connection_id,project_id,pi_session_id,cwd,created_at,updated_at,message_count,file_size,file_mtime_ns,last_offset,indexed_at_ms)
+               VALUES('/missing.jsonl','local','first','missing','/first','','',0,0,0,0,0),
+                     ('/kept.jsonl','local','first','kept','/first','','',0,0,0,0,0),
+                     ('/missing.jsonl','local','second','missing','/second','','',0,0,0,0,0);
+             INSERT INTO session_next_prompts(project_id,session_id,session_path,request_id,revision)
+               VALUES('first','missing','/old.jsonl','by-id',1),
+                     ('first','old','/missing.jsonl','by-path',1),
+                     ('first','kept','/kept.jsonl','kept-request',1),
+                     ('second','missing','/missing.jsonl','other-request',1);
+             INSERT INTO session_ui_state(project_id,session_path,updated_at_ms)
+               SELECT project_id,session_path,0 FROM sessions;
+             INSERT INTO session_read_state(project_id,session_path)
+               SELECT project_id,session_path FROM sessions;
+             INSERT INTO cli_session_aliases(project_id,request_id,pi_session_id)
+               SELECT project_id,'request-' || pi_session_id,pi_session_id FROM sessions;",
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn missing_sessions_clean_up_related_rows_without_affecting_other_sessions() {
+        let mut db = session_cleanup_fixture();
+        let tx = db.transaction().unwrap();
+        assert_eq!(
+            remove_missing_sessions(&tx, "first", &["/kept.jsonl".to_owned()]).unwrap(),
+            1
+        );
+        tx.commit().unwrap();
+
+        for (table, key, kept, other) in [
+            ("sessions", "session_path", "/kept.jsonl", "/missing.jsonl"),
+            ("session_next_prompts", "session_id", "kept", "missing"),
+            (
+                "session_ui_state",
+                "session_path",
+                "/kept.jsonl",
+                "/missing.jsonl",
+            ),
+            (
+                "session_read_state",
+                "session_path",
+                "/kept.jsonl",
+                "/missing.jsonl",
+            ),
+            ("cli_session_aliases", "pi_session_id", "kept", "missing"),
+        ] {
+            let rows = db
+                .prepare(&format!(
+                    "SELECT project_id, {key} FROM {table} ORDER BY 1, 2"
+                ))
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(
+                rows,
+                [
+                    ("first".to_owned(), kept.to_owned()),
+                    ("second".to_owned(), other.to_owned())
+                ],
+                "{table}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_session_removal_cleans_up_only_the_matching_alias() {
+        let mut db = session_cleanup_fixture();
+        let tx = db.transaction().unwrap();
+        assert!(remove_session_for_project(&tx, "first", "/missing.jsonl").unwrap());
+        assert!(!remove_session_for_project(&tx, "first", "/missing.jsonl").unwrap());
+        tx.commit().unwrap();
+
+        assert_eq!(
+            cli_session_alias(&db, "first", "request-missing").unwrap(),
+            None
+        );
+        assert!(
+            cli_session_alias(&db, "first", "request-kept")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            cli_session_alias(&db, "second", "request-missing")
+                .unwrap()
+                .is_some()
+        );
+    }
 
     #[test]
     fn session_archive_preserves_title_and_is_scoped_to_project() {

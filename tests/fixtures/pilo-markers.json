@@ -1,0 +1,84 @@
+{
+	"markers": {
+		"STREAM_GUARD": "pilo.stream-guard.v1",
+		"TURN_COMPLETED": "pilo.turn-completed.v1",
+		"STALL_QUEUE_BARRIER": "pilo.stall-queue-barrier.v1",
+		"CACHE_KEEP_ALIVE": "pilo.cache-keep-alive.v1",
+		"NEXT_PROMPT": "pilo.next-prompt.v1",
+		"NEXT_PROMPT_READY": "pilo.next-prompt.ready.v1",
+		"MODEL_CATALOG": "pilo.model-catalog.v1",
+		"MODEL_CATALOG_ERROR": "pilo.model-catalog-error.v1"
+	},
+	"legacy": {
+		"MODEL_CATALOG": "pilo-model-catalog:v1",
+		"MODEL_CATALOG_ERROR": "pilo-model-catalog:error"
+	},
+	"parseCases": [
+		{
+			"input": "pilo.stream-guard.v1",
+			"expected": { "channel": "stream-guard", "version": 1 }
+		},
+		{
+			"input": "pilo.turn-completed.v1",
+			"expected": { "channel": "turn-completed", "version": 1 }
+		},
+		{
+			"input": "pilo.stall-queue-barrier.v1",
+			"expected": { "channel": "stall-queue-barrier", "version": 1 }
+		},
+		{
+			"input": "pilo.cache-keep-alive.v1",
+			"expected": { "channel": "cache-keep-alive", "version": 1 }
+		},
+		{
+			"input": "pilo.next-prompt.v1",
+			"expected": { "channel": "next-prompt", "version": 1 }
+		},
+		{
+			"input": "pilo.next-prompt.ready.v1",
+			"expected": { "channel": "next-prompt.ready", "version": 1 }
+		},
+		{
+			"input": "pilo.model-catalog.v1",
+			"expected": { "channel": "model-catalog", "version": 1 }
+		},
+		{
+			"input": "pilo.model-catalog-error.v1",
+			"expected": { "channel": "model-catalog-error", "version": 1 }
+		},
+		{
+			"input": "pilo-model-catalog:v1",
+			"expected": { "channel": "model-catalog", "version": 1 }
+		},
+		{
+			"input": "pilo-model-catalog:error",
+			"expected": { "channel": "model-catalog-error", "version": 1 }
+		},
+		{
+			"input": "pilo.future-channel.v2",
+			"expected": { "channel": "future-channel", "version": 2 }
+		},
+		{
+			"input": "pilo.nested.sub-channel.v12",
+			"expected": { "channel": "nested.sub-channel", "version": 12 }
+		},
+		{ "input": "", "expected": null },
+		{ "input": "pilo.", "expected": null },
+		{ "input": "pilo.v1", "expected": null },
+		{ "input": "pilo..v1", "expected": null },
+		{ "input": "pilo.foo..bar.v1", "expected": null },
+		{ "input": "pilo..foo.v1", "expected": null },
+		{ "input": "pilo.foo..v1", "expected": null },
+		{ "input": "pilo.foo.v0", "expected": null },
+		{ "input": "pilo.foo.v01", "expected": null },
+		{ "input": "pilo.foo.v", "expected": null },
+		{ "input": "pilo.foo.v1a", "expected": null },
+		{ "input": "pilo.foo", "expected": null },
+		{ "input": "other.foo.v1", "expected": null },
+		{ "input": "pilo.foo_bar.v1", "expected": null },
+		{ "input": "pilo.Foo.v1", "expected": null },
+		{ "input": "pilo.-foo.v1", "expected": null },
+		{ "input": "pilo.foo-.v1", "expected": null },
+		{ "input": "pilo-model-catalog:v2", "expected": null }
+	]
+}

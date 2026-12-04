@@ -94,28 +94,30 @@ const PROJECT_ID: &str = "saved-project";
 
 fn project_host(data: &std::path::Path, pi: Option<String>) -> Instance<Pilo> {
     let paths = HostPaths::new(data.into(), data.into()).unwrap();
-    let db = storage::open(&paths).unwrap();
+    let db = storage::Database::open(&paths).unwrap();
     let path = data.to_string_lossy().into_owned();
-    let mut connection = storage::ensure_local_connection(&db).unwrap();
-    connection.pi_executable = pi;
-    storage::upsert_connection(&db, &connection).unwrap();
-    storage::upsert_project(
-        &db,
-        &Project {
-            id: PROJECT_ID.into(),
-            name: "Saved project".into(),
-            path: path.clone(),
-            connection,
-            metadata: ProjectMetadata {
-                cwd: path.clone(),
-                git_branch: None,
-                pi_version: "test".into(),
-                refreshed_at_ms: 1,
+    db.write_blocking(|db| {
+        let mut connection = storage::ensure_local_connection(db)?;
+        connection.pi_executable = pi;
+        storage::upsert_connection(db, &connection)?;
+        storage::upsert_project(
+            db,
+            &Project {
+                id: PROJECT_ID.into(),
+                name: "Saved project".into(),
+                path: path.clone(),
+                connection,
+                metadata: ProjectMetadata {
+                    cwd: path.clone(),
+                    git_branch: None,
+                    pi_version: "test".into(),
+                    refreshed_at_ms: 1,
+                },
+                created_at_ms: 1,
+                last_opened_at_ms: 1,
             },
-            created_at_ms: 1,
-            last_opened_at_ms: 1,
-        },
-    )
+        )
+    })
     .unwrap();
     drop(db);
     Instance::new(Pilo::new(Some(path), None).unwrap())

@@ -106,7 +106,7 @@ async fn event_socket_v2(
     let terminal_events = state
         .runtime
         .subscribe_terminal_events(TERMINAL_QUEUE_MAX_BYTES);
-    let paths = state.runtime.paths.clone();
+    let database = state.runtime.db.clone();
     let mut lifetime = state.runtime.downgrade();
     let mut shutdown = state.shutdown.clone();
     let mut auth_generation = state.auth_generation.clone();
@@ -114,21 +114,13 @@ async fn event_socket_v2(
 
     let mut ws_guard = DeviceWsGuard::new(terminals.clone(), auth_session.device.id.clone());
     let host_id = {
-        let paths = paths.clone();
-        match tokio::task::spawn_blocking(move || {
-            let db = storage::open_with_paths(&paths)?;
-            storage::get_or_create_host_id(&db)
-        })
-        .await
+        match database
+            .write(|db| storage::get_or_create_host_id(db))
+            .await
         {
-            Ok(Ok(id)) => id,
-            Ok(Err(error)) => {
-                log::warn!(target: "remote-v2", "failed to load hostId: {error}");
-                let _ = socket.send(Message::Close(None)).await;
-                return;
-            }
+            Ok(id) => id,
             Err(error) => {
-                log::warn!(target: "remote-v2", "hostId task failed: {error}");
+                log::warn!(target: "remote-v2", "failed to load hostId: {error}");
                 let _ = socket.send(Message::Close(None)).await;
                 return;
             }
@@ -212,7 +204,7 @@ async fn event_socket_v2(
             }
             _ = auth_tick.tick() => {
                 let current_gen = *auth_generation.borrow();
-                if !refresh_auth_session(&paths, &mut auth_session, current_gen).await {
+                if !refresh_auth_session(&database, &mut auth_session, current_gen).await {
                     let _ = socket.send(Message::Close(None)).await;
                     break "authentication expired";
                 }
@@ -220,7 +212,7 @@ async fn event_socket_v2(
             changed = auth_generation.changed() => {
                 let current_gen = *auth_generation.borrow();
                 if changed.is_err()
-                    || !refresh_auth_session(&paths, &mut auth_session, current_gen).await
+                    || !refresh_auth_session(&database, &mut auth_session, current_gen).await
                 {
                     let _ = socket.send(Message::Close(None)).await;
                     break "authentication changed";

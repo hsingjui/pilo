@@ -24,11 +24,7 @@ pub fn set_show_shortcut(db: &Connection, shortcut: &str) -> Result<(), String> 
 
 /// Persists a shortcut already registered by a native shell, checking for
 /// conflicts with the current application shortcuts in the same transaction.
-pub fn save_registered_show_shortcut(
-    paths: &crate::host_paths::HostPaths,
-    shortcut: &str,
-) -> Result<(), String> {
-    let mut db = super::open(paths)?;
+pub fn save_registered_show_shortcut(db: &mut Connection, shortcut: &str) -> Result<(), String> {
     let transaction = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|error| error.to_string())?;

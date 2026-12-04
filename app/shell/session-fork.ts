@@ -1,4 +1,4 @@
-import { type Accessor, signal } from "nsh";
+import { type Accessor, signal } from "@pilo-reactive";
 
 import {
 	chatSessionKey,

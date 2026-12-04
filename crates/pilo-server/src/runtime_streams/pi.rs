@@ -193,7 +193,7 @@ impl PiWork {
             }
             Some("extension_ui_request")
                 if event.get("widgetKey").and_then(Value::as_str)
-                    == Some("pilo.cache-keep-alive.v1") =>
+                    == Some(pilo_protocol::markers::CACHE_KEEP_ALIVE) =>
             {
                 let now = unix_time_ms();
                 self.warming_until = event

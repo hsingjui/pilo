@@ -7,9 +7,12 @@ impl RemoteServerManager {
         runtime: &Runtime,
         device_id: &str,
     ) -> Result<RemoteHostState, String> {
-        let paths = runtime.paths.clone();
-        let db = storage::open_with_paths(&paths)?;
-        if !storage::revoke_remote_device(&db, device_id, storage::now_ms())? {
+        let id = device_id.to_owned();
+        if !runtime
+            .db
+            .write(move |db| storage::revoke_remote_device(db, &id, storage::now_ms()))
+            .await?
+        {
             return Err(format!(
                 "Remote device '{device_id}' was not found or already revoked"
             ));
@@ -27,10 +30,13 @@ impl RemoteServerManager {
         device_id: &str,
         name: &str,
     ) -> Result<RemoteHostState, String> {
-        let paths = runtime.paths.clone();
-        let db = storage::open_with_paths(&paths)?;
+        let id = device_id.to_owned();
         let name = super::super::auth::normalize_device_name(Some(name));
-        if !storage::rename_remote_device(&db, device_id, &name)? {
+        if !runtime
+            .db
+            .write(move |db| storage::rename_remote_device(db, &id, &name))
+            .await?
+        {
             return Err(format!(
                 "Remote device '{device_id}' was not found or already revoked"
             ));
@@ -48,19 +54,18 @@ impl RemoteServerManager {
             .running
             .as_ref()
             .map(|running| running.pairing.clone());
-        let paths = runtime.paths.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Some(pairing) = pairing {
-                pairing.invalidate();
-            }
-            let mut db = storage::open_with_paths(&paths)?;
-            let transaction = db.transaction().map_err(|error| error.to_string())?;
-            storage::clear_remote_pairing(&transaction)?;
-            storage::revoke_all_remote_devices(&transaction, storage::now_ms())?;
-            transaction.commit().map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|_| "Remote WebUI revoke task failed".to_owned())??;
+        runtime
+            .db
+            .write(move |db| {
+                if let Some(pairing) = pairing {
+                    pairing.invalidate();
+                }
+                let transaction = db.transaction().map_err(|error| error.to_string())?;
+                storage::clear_remote_pairing(&transaction)?;
+                storage::revoke_all_remote_devices(&transaction, storage::now_ms())?;
+                transaction.commit().map_err(|error| error.to_string())
+            })
+            .await?;
         if let Some(running) = inner.running.as_ref() {
             running.auth_generation.send_replace(next_auth_generation());
         }

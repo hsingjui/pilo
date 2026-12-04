@@ -84,7 +84,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("pilo-runtime-remote-{}", std::process::id()));
         let runtime = Runtime::new(
             crate::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
-        );
+        )
+        .unwrap();
         let initial = remote_host_state(&runtime).await.unwrap();
         assert!(!initial.running);
         assert!(initial.devices.is_empty());

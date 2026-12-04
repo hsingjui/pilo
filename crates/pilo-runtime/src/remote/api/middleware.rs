@@ -170,26 +170,28 @@ pub(super) async fn pair(
     if state.rate_limiter.is_blocked(address.ip()) {
         return auth_rate_limited();
     }
-    let paths = state.runtime.paths.clone();
     let pairing = state.pairing.clone();
     let pair_ip = address.ip().to_string();
-    let result = tokio::task::spawn_blocking(move || {
-        pairing
-            .exchange(
-                &paths,
-                &request.secret,
-                &request.address_id,
-                &request.request_id,
-                request.device_name.as_deref(),
-                &pair_ip,
-            )
-            .map(|paired| PairResponse {
-                token: paired.token,
-                device: paired.device,
-            })
-    })
-    .await
-    .unwrap_or_else(|_| Err(PairingError::Internal("pairing task failed".to_owned())));
+    let result = state
+        .runtime
+        .db
+        .write(move |db| {
+            Ok(pairing
+                .exchange(
+                    db,
+                    &request.secret,
+                    &request.address_id,
+                    &request.request_id,
+                    request.device_name.as_deref(),
+                    &pair_ip,
+                )
+                .map(|paired| PairResponse {
+                    token: paired.token,
+                    device: paired.device,
+                }))
+        })
+        .await
+        .unwrap_or_else(|error| Err(PairingError::Internal(error)));
     pairing_response(&state, address.ip(), result)
 }
 
@@ -255,16 +257,16 @@ pub(super) async fn device_renew(
     state: RemoteHttpState,
     Extension(session): Extension<AuthSession>,
 ) -> Response {
-    let paths = state.runtime.paths.clone();
     let device_id = session.device.id;
-    match tokio::task::spawn_blocking(move || auth::renew_device(&paths, &device_id)).await {
-        Ok(Ok(Some(expires_at_ms))) => Json(DeviceAuthResponse { expires_at_ms }).into_response(),
-        Ok(Ok(None)) => api_error(StatusCode::UNAUTHORIZED, "invalid or expired device token"),
-        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
-        Err(error) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("device renew task failed: {error}"),
-        ),
+    match state
+        .runtime
+        .db
+        .write(move |db| auth::renew_device(db, &device_id))
+        .await
+    {
+        Ok(Some(expires_at_ms)) => Json(DeviceAuthResponse { expires_at_ms }).into_response(),
+        Ok(None) => api_error(StatusCode::UNAUTHORIZED, "invalid or expired device token"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     }
 }
 
@@ -280,15 +282,15 @@ pub(super) async fn require_auth(
     let Some(token) = token_from_headers(request.headers()) else {
         return api_error(StatusCode::UNAUTHORIZED, "authentication required");
     };
-    let paths = state.runtime.paths.clone();
     let auth_token = token.clone();
     let auth_generation = *state.auth_generation.borrow();
-    let result = tokio::task::spawn_blocking(move || {
-        auth::authenticate_cached(&paths, &auth_token, auth_generation)
-    })
-    .await;
+    let result = state
+        .runtime
+        .db
+        .write(move |db| auth::authenticate_cached(db, &auth_token, auth_generation))
+        .await;
     match result {
-        Ok(Ok(Some(device))) => {
+        Ok(Some(device)) => {
             request.extensions_mut().insert(Principal::Device {
                 id: device.id.clone(),
             });
@@ -297,12 +299,8 @@ pub(super) async fn require_auth(
                 .insert(AuthSession { device, token });
             next.run(request).await
         }
-        Ok(Ok(None)) => api_error(StatusCode::UNAUTHORIZED, "invalid or expired device token"),
-        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
-        Err(error) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("authentication task failed: {error}"),
-        ),
+        Ok(None) => api_error(StatusCode::UNAUTHORIZED, "invalid or expired device token"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     }
 }
 

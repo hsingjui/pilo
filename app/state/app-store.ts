@@ -1,4 +1,4 @@
-import { type Accessor, computed, lifecycle, signal } from "nsh";
+import { type Accessor, computed, lifecycle, signal } from "@pilo-reactive";
 
 import { chatSessionKey } from "@shared/api/chat-session-key";
 import {

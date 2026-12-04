@@ -308,6 +308,8 @@ are not a source for Connection-owned choices.
 
 ### Fixed deployment
 
+- Extensions must import the Pi Coding Agent SDK only from
+  `@earendil-works/pi-coding-agent`.
 - Server embeds five single-file sources from `crates/pilo-server/extensions/`
   and deploys them once at startup into `<runtime-root>/extensions/`. Unchanged
   content is left untouched; missing/changed files use same-directory create-new

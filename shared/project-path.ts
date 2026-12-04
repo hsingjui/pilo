@@ -1,8 +1,7 @@
+import { strip_verbatim } from "@shared/windows-path";
+
 export function displayProjectPath(path: string): string {
-	if (path.startsWith("\\\\?\\UNC\\")) {
-		return `\\\\${path.slice(8)}`;
-	}
-	return path.startsWith("\\\\?\\") ? path.slice(4) : path;
+	return strip_verbatim(path);
 }
 
 /**
@@ -21,8 +20,8 @@ export function compactMiddlePath(path: string, maxLength = 38): string {
 	let root = "";
 	if (drive) {
 		root = drive;
-	} else if (cleaned.startsWith("\\\\")) {
-		root = "\\\\";
+	} else if (cleaned.startsWith("\\\\") || cleaned.startsWith("//")) {
+		root = cleaned.slice(0, 2);
 	} else if (cleaned.startsWith("~/")) {
 		root = "~/";
 	} else if (cleaned.startsWith("/")) {
@@ -31,7 +30,7 @@ export function compactMiddlePath(path: string, maxLength = 38): string {
 
 	const rest = cleaned.slice(root.length);
 	const segments = rest
-		.split(drive || root === "\\\\" ? /[\\/]/ : sep)
+		.split(drive || root === "\\\\" || root === "//" ? /[\\/]/ : sep)
 		.filter((segment) => segment.length > 0);
 	const head = `${root}…${sep}`;
 	const file = segments.at(-1);

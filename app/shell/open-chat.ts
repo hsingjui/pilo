@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, untracked } from "nsh";
+import { cleanup, computed, effect, untracked } from "@pilo-reactive";
 
 import { chatSessionKey } from "@shared/api/chat-session-key";
 import { runtimeSessionPathKey } from "@shared/chat/chat-session-runtime-model";

@@ -148,12 +148,12 @@ mod tests {
             "app data directory is unavailable"
         );
         ready.store(true, Ordering::Relaxed);
-        let db = crate::storage::open_with_paths(&paths).unwrap();
+        let db = crate::storage::Database::open(&paths).unwrap();
         assert!(data.is_dir());
         drop(db);
         std::fs::remove_dir_all(&data).unwrap();
-        let db = crate::storage::open_with_paths(&paths).unwrap();
-        assert!(crate::storage::list_connections(&db).is_ok());
+        let db = crate::storage::Database::open(&paths).unwrap();
+        assert!(db.read_blocking(crate::storage::list_connections).is_ok());
         drop(db);
         std::fs::remove_dir_all(&data).unwrap();
         std::fs::write(&data, b"not a directory").unwrap();

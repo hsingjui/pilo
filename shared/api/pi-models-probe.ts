@@ -1,7 +1,7 @@
 import {
+	isPiModelCatalogErrorTitle,
+	isPiModelCatalogTitle,
 	PI_MODEL_CATALOG_COMMAND,
-	PI_MODEL_CATALOG_ERROR_TITLE,
-	PI_MODEL_CATALOG_TITLE,
 	PI_MODEL_PROBE_SESSION_PREFIX,
 } from "@shared/pi-model-catalog-extension";
 import {
@@ -315,7 +315,7 @@ async function fetchPiModelCatalogViaExtension(
 				return;
 			}
 			if (event.type !== "extension_ui_request") return;
-			if (event.title === PI_MODEL_CATALOG_TITLE) {
+			if (isPiModelCatalogTitle(event.title)) {
 				complete(() => {
 					try {
 						settle(parsePiModelCatalogPayload(event.message ?? ""));
@@ -329,7 +329,7 @@ async function fetchPiModelCatalogViaExtension(
 				});
 				return;
 			}
-			if (event.title === PI_MODEL_CATALOG_ERROR_TITLE) {
+			if (isPiModelCatalogErrorTitle(event.title)) {
 				complete(() => {
 					void client
 						.respondToExtensionUi(event.id, { confirmed: true })

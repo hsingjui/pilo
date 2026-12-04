@@ -18,7 +18,6 @@ pub async fn chat_session_start(
     builtin_extensions: Option<Vec<pilo_protocol::BuiltinExtension>>,
 ) -> Result<PiSessionSnapshot, String> {
     chat_service::start(
-        &runtime.paths,
         runtime,
         runtime.events.clone(),
         ChatSessionRequest {
@@ -41,7 +40,7 @@ pub async fn chat_session_send_rpc(
     let _policy = runtime.pi_resource_policy.read().await;
     runtime
         .chat_sessions
-        .send(&runtime.paths, &session_key, command)
+        .send(&runtime.db, &session_key, command)
         .await
 }
 
@@ -79,7 +78,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("pilo-runtime-chat-{}", std::process::id()));
         let runtime = Runtime::new(
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
-        );
+        )
+        .unwrap();
         assert!(chat_session_states(&runtime).await.unwrap().is_empty());
         assert!(
             chat_session_state(&runtime, "missing".into())

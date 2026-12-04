@@ -1,4 +1,4 @@
-import { type Accessor, batch, signal } from "nsh";
+import { type Accessor, batch, signal } from "@pilo-reactive";
 
 import {
 	DEFAULT_GIT_WORKSPACE_VIEW,

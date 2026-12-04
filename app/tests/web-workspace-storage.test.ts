@@ -128,6 +128,28 @@ test("Web drafts prefer the namespaced copy, do not cross Hosts and do not reviv
 	).toBe(null);
 });
 
+test("Web workspace migrates saved drafts keyed by the prior Windows path spelling", () => {
+	const projectId = "repo";
+	const oldKey =
+		"pilo.web.savedDraftText.v1@remote:" +
+		chatSessionKey(projectId, "c:/Users/Dev/Session.jsonl");
+	const storage = tabStorage({ [oldKey]: "saved draft" });
+	const workspace = createWebWorkspaceStorage(storage, "remote");
+	const target = {
+		projectId,
+		sessionKey: chatSessionKey(projectId, "session"),
+		sessionPath: "\\\\?\\C:\\Users\\Dev\\Session.jsonl",
+	};
+	expect(workspace.draftText.read(target)).toBe("saved draft");
+	expect(storage.getItem(oldKey)).toBe(null);
+	expect(
+		workspace.draftText.read({
+			...target,
+			sessionPath: "c:/users/dev/session.jsonl",
+		}),
+	).toBe("saved draft");
+});
+
 test("Web legacy draft cleanup can fail and retry without duplicating or overwriting a restored draft", () => {
 	const legacyKey = "pilo.web.draftText.v1:project:with:colons";
 	const storage = tabStorage({ [legacyKey]: "old draft" });

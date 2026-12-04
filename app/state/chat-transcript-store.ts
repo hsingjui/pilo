@@ -1,4 +1,4 @@
-import { type Accessor, computed, signal } from "nsh";
+import { type Accessor, computed, signal } from "@pilo-reactive";
 
 import {
 	alignHistoryMessages,
@@ -22,6 +22,7 @@ import type {
 	SessionHistoryResult,
 } from "@shared/api/sessions-types";
 import type { AssistantPendingStatus } from "@shared/chat/chat-activity-state";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 import {
 	chatRuntimeBusy,
 	runtimeSessionPathKey,
@@ -1018,7 +1019,7 @@ export class ChatTranscriptStore {
 		if (
 			event.type === "extension_ui_request" &&
 			event.method === "setWidget" &&
-			event.widgetKey === "pilo.stream-guard.v1"
+			event.widgetKey === PILO_MARKERS.STREAM_GUARD
 		) {
 			this.updateAbortStatus(
 				event.generation,
