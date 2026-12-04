@@ -21,6 +21,8 @@ use crate::{
 };
 
 pub(crate) const DELETED_SESSION: &str = "the session was deleted";
+const QUEUE_UNAVAILABLE: &str =
+    "the session queue is unavailable; restart the session to try again";
 pub(crate) const HOST_STOPPED: &str = "the Host is shutting down";
 
 /// Recent client request ids remembered per session for idempotent retries.
@@ -381,6 +383,12 @@ pub(crate) struct Seal {
     marker: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+struct Deletion {
+    generation: u64,
+    read_failed: bool,
+}
+
 /// One session's queue for the life of one session instance. Deleting the
 /// session or stopping the Host closes it: work started for it, detached or
 /// waiting for the database, can no longer change it or its stored rows.
@@ -452,7 +460,7 @@ pub(crate) struct ChatQueues {
     /// `(project id, session name)` of deleted sessions; no instance is made
     /// for them until a session with that key starts. Locked after `instances`.
     /// Deleted keys, each marked with the deletion that sealed it.
-    deleted: StdMutex<HashMap<(String, String), u64>>,
+    deleted: StdMutex<HashMap<(String, String), Deletion>>,
     deletions: AtomicU64,
     /// Revived keys, with the stored tombstone their next instance may lift.
     revived: StdMutex<HashMap<String, i64>>,
@@ -559,8 +567,14 @@ impl ChatQueues {
         if let Some(instance) = instances.get(session_key) {
             return Ok(Arc::clone(instance));
         }
-        if self.is_deleted(session_key) {
-            return Err(DELETED_SESSION.to_owned());
+        if let Ok(key) = serde_json::from_str(session_key)
+            && let Some(deletion) = self.deletion(&key)
+        {
+            return Err(if deletion.read_failed {
+                QUEUE_UNAVAILABLE.to_owned()
+            } else {
+                DELETED_SESSION.to_owned()
+            });
         }
         let id = self.next_instance.fetch_add(1, Ordering::AcqRel) + 1;
         let lifts = self
@@ -633,44 +647,56 @@ impl ChatQueues {
         Ok(value)
     }
 
-    fn is_deleted(&self, session_key: &str) -> bool {
-        let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) else {
-            return false;
-        };
+    fn next_deletion(&self) -> Deletion {
+        Deletion {
+            generation: self.deletions.fetch_add(1, Ordering::AcqRel) + 1,
+            read_failed: false,
+        }
+    }
+
+    fn deletion(&self, key: &(String, String)) -> Option<Deletion> {
         self.deleted
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(&(project, name))
-    }
-
-    fn next_deletion(&self) -> u64 {
-        self.deletions.fetch_add(1, Ordering::AcqRel) + 1
-    }
-
-    fn marker(&self, project: &str, name: &str) -> Option<u64> {
-        self.deleted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&(project.to_owned(), name.to_owned()))
+            .get(key)
             .copied()
+    }
+
+    fn read_tombstone(
+        &self,
+        key: &(String, String),
+        session_key: &str,
+        marker: Option<u64>,
+    ) -> Result<Option<i64>, String> {
+        let Some((database, _)) = self.store.get() else {
+            return Ok(None);
+        };
+        database
+            .read_blocking(|db| storage::session_queue_tombstone(db, &key.0, session_key))
+            .inspect_err(|_| {
+                let mut deleted = self
+                    .deleted
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(deletion) = deleted.get_mut(key)
+                    && Some(deletion.generation) == marker
+                {
+                    deletion.read_failed = true;
+                }
+            })
     }
 
     /// What a session starting under this key may lift once it is up. Reads
     /// the database, so async callers run it on a blocking thread.
     pub(crate) fn seal(&self, session_key: &str) -> Result<Seal, String> {
-        let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) else {
+        let Ok(key) = serde_json::from_str(session_key) else {
             return Ok(Seal::default());
         };
-        // The stored tombstone first: a deletion landing between the two reads
-        // then changes it and keeps the key sealed.
-        let tombstone = match self.store.get() {
-            Some((database, _)) => database
-                .read_blocking(|db| storage::session_queue_tombstone(db, &project, session_key))?,
-            None => None,
-        };
+        let marker = self.deletion(&key).map(|deletion| deletion.generation);
+        let tombstone = self.read_tombstone(&key, session_key, marker)?;
         Ok(Seal {
             tombstone,
-            marker: self.marker(&project, &name),
+            marker: self.deletion(&key).map(|deletion| deletion.generation),
         })
     }
 
@@ -688,10 +714,10 @@ impl ChatQueues {
         sealed: Seal,
         after_read: impl FnOnce(),
     ) -> Result<(), String> {
-        let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) else {
+        let Ok(key) = serde_json::from_str(session_key) else {
             return Ok(());
         };
-        let tombstone = self.seal(session_key)?.tombstone;
+        let tombstone = self.read_tombstone(&key, session_key, sealed.marker)?;
         after_read();
         if tombstone != sealed.tombstone {
             return Ok(());
@@ -702,8 +728,7 @@ impl ChatQueues {
             .deleted
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let key = (project, name);
-        if deleted.get(&key).copied() != sealed.marker {
+        if deleted.get(&key).map(|deletion| deletion.generation) != sealed.marker {
             return Ok(());
         }
         deleted.remove(&key);
@@ -1700,6 +1725,43 @@ mod tests {
                 1,
                 "accepted queue entry disappeared across restart after a one-time revival read failure"
             );
+        }
+    }
+
+    #[test]
+    fn a_failed_tombstone_read_reports_queue_unavailability_until_revival() {
+        for before_start in [true, false] {
+            let db = Database::open_in_memory().unwrap();
+            seed_saved_session(&db);
+            remove_saved_session(&db);
+            let queues = ChatQueues::default();
+            queues.initialize(db.clone(), RuntimeEventBus::for_host());
+            let key = r#"["p","/s.jsonl"]"#;
+            let before = queues.seal(key).unwrap();
+            db.write_blocking(|db| {
+                db.execute_batch("ALTER TABLE session_queue_tombstones RENAME TO sealed;")
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap();
+            if before_start {
+                assert!(queues.seal(key).is_err());
+            } else {
+                assert!(queues.revive(key, before).is_err());
+            }
+            db.write_blocking(|db| {
+                db.execute_batch("ALTER TABLE sealed RENAME TO session_queue_tombstones;")
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap();
+            assert_eq!(
+                queues.instance(key).err().as_deref(),
+                Some("the session queue is unavailable; restart the session to try again"),
+                "tombstone read failed before start: {before_start}"
+            );
+            queues.revive_now(key);
+            assert!(queues.instance(key).is_ok());
+            queues.forget_session("p", &["/s.jsonl"]);
+            assert_eq!(queues.instance(key).err().as_deref(), Some(DELETED_SESSION));
         }
     }
 
