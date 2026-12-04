@@ -1889,26 +1889,6 @@
 			"kind": "json",
 			"maxBinaryInputBytes": null,
 			"maxRequestBytes": 33554432,
-			"name": "chat.mcp.approve",
-			"params": [
-				{
-					"name": "projectId",
-					"optional": false,
-					"type": "String"
-				},
-				{
-					"name": "serverName",
-					"optional": false,
-					"type": "String"
-				}
-			],
-			"scope": "chat",
-			"timeoutMs": 45000
-		},
-		{
-			"kind": "json",
-			"maxBinaryInputBytes": null,
-			"maxRequestBytes": 33554432,
 			"name": "files.search",
 			"params": [
 				{
@@ -1986,5 +1966,5 @@
 			"timeoutMs": 45000
 		}
 	],
-	"protocolVersion": "2.0"
+	"protocolVersion": "2.1"
 }

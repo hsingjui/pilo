@@ -5,6 +5,8 @@ import { chatSessionKey } from "@shared/api/chat-session-key";
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type { PiCommand } from "@shared/api/pi-runtime-types";
 import { MAX_CHAT_IMAGE_BYTES } from "@shared/chat/chat-submission";
+import { ChatExtensionUi } from "../chat/chat-extension-ui";
+import { AppToasts } from "../shell/app-toasts";
 import type { DesktopShell } from "../shell/desktop-shell";
 import type { AppState } from "../state/app-state";
 import { createAppState, createTemporarySessionId } from "../state/app-state";
@@ -71,6 +73,54 @@ function storeFor(
 
 const targetA: ComposerTarget = { sessionKey: "sa", projectId: "p1" };
 const targetB: ComposerTarget = { sessionKey: "sb", projectId: "p1" };
+
+test("project MCP confirmations use the original Pi request and session", async () => {
+	const { client, sent } = fakeClient();
+	const { store } = storeFor(client);
+	const ui = new ChatExtensionUi(client, new AppToasts());
+	store.setTarget(targetB);
+	ui.receive(
+		{
+			type: "extension_ui_request",
+			sequence: 1,
+			sessionKey: targetA.sessionKey,
+			projectId: targetA.projectId,
+			generation: 1,
+			id: "pi-confirm",
+			method: "confirm",
+			title: "Allow project MCP server “example”?",
+			message: "Project config: /example/.pi/mcp-adapter.json",
+			options: [],
+			placeholder: null,
+			prefill: null,
+			timeout: null,
+			notifyType: null,
+			statusKey: null,
+			statusText: null,
+			widgetKey: null,
+			widgetLines: null,
+			widgetPlacement: null,
+			text: null,
+		},
+		store,
+	);
+
+	const [dialog] = ui.dialog(targetA.sessionKey);
+	if (!dialog) throw new Error("expected Pi's confirm dialog");
+	await ui.respond(dialog, { confirmed: true });
+
+	expect(sent).toEqual([
+		{
+			sessionKey: targetA.sessionKey,
+			command: {
+				type: "extension_ui_response",
+				id: "pi-confirm",
+				confirmed: true,
+			},
+		},
+	]);
+	expect(ui.hasPending(targetA.sessionKey)).toBe(false);
+});
 
 test("draft text is isolated per session key", () => {
 	const { client } = fakeClient();

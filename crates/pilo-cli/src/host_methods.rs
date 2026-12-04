@@ -2,7 +2,7 @@
 
 use crate::contract::{Method, Param};
 
-pub const PROTOCOL_VERSION: &str = "2.0";
+pub const PROTOCOL_VERSION: &str = "2.1";
 
 pub const HOST_BOOTSTRAP: Method = Method {
     name: "host.bootstrap",
@@ -780,14 +780,6 @@ pub const CHAT_RPC: Method = Method {
     params: &[
         Param { name: "sessionKey", ty: "String", optional: false },
         Param { name: "command", ty: "Value", optional: false },
-    ],
-};
-
-pub const CHAT_MCP_APPROVE: Method = Method {
-    name: "chat.mcp.approve",
-    params: &[
-        Param { name: "projectId", ty: "String", optional: false },
-        Param { name: "serverName", ty: "String", optional: false },
     ],
 };
 

@@ -11,7 +11,7 @@ pub use endpoint::{Endpoint, UnixEndpoint, validate_app_id};
 pub use frame::{FrameError, MAX_FRAME_BYTES, read_frame, write_frame};
 pub use hello::{ClientHello, HostHello, Installation, protocol_compatible};
 
-pub const PROTOCOL_VERSION: &str = "2.0";
+pub const PROTOCOL_VERSION: &str = "2.1";
 pub const RELEASE_APP_ID: &str = "app.hsingjui.pilo";
 pub const DEV_APP_ID: &str = "app.hsingjui.pilo.dev";
 /// Upper bound for the whole hello exchange, on both sides.

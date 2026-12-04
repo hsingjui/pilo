@@ -211,13 +211,7 @@ export class ComposerStore {
 	private readonly catalog?: Pick<ModelCatalogStore, "state" | "refresh">;
 	private readonly beforeSend?: PrepareToSend;
 	private readonly captureBeforeSend?: CaptureBeforeSend;
-	private readonly extensionUi?: Pick<
-		ChatExtensionUi,
-		| "hasPending"
-		| "beginStartup"
-		| "cancelStartupApproval"
-		| "waitForStartupApproval"
-	>;
+	private readonly extensionUi?: Pick<ChatExtensionUi, "hasPending">;
 	private readonly startsInFlight = new Set<string>();
 	private readonly queue?: ComposerQueue;
 	private readonly transcript?: ComposerTranscript;
@@ -1086,24 +1080,14 @@ export class ComposerStore {
 				...(sessionPath ? { sessionPath } : {}),
 				...(isTemporarySessionKey(sessionKey) ? { noSession: true } : {}),
 			};
-			this.extensionUi?.beginStartup(sessionKey);
-			for (;;) {
-				try {
-					this.startsInFlight.add(sessionKey);
-					try {
-						await this.client.startChat(input);
-					} finally {
-						this.startsInFlight.delete(sessionKey);
-					}
-					break;
-				} catch (error) {
-					if (!canSend()) return false;
-					const approved =
-						await this.extensionUi?.waitForStartupApproval(sessionKey);
-					// Retry only startup, never a prompt that may already have reached Pi.
-					if (!canSend()) return false;
-					if (!approved) throw error;
-				}
+			this.startsInFlight.add(sessionKey);
+			try {
+				await this.client.startChat(input);
+			} catch (error) {
+				if (canSend()) throw error;
+				return false;
+			} finally {
+				this.startsInFlight.delete(sessionKey);
 			}
 		}
 		return canSend();
@@ -1421,7 +1405,6 @@ export class ComposerStore {
 			if (pendingStart) {
 				if (delivery === "send_now" && !pendingStart.attempt.dispatched) {
 					pendingStart.attempt.stop();
-					this.extensionUi?.cancelStartupApproval(target.sessionKey);
 					pendingStartDispatched = false;
 				}
 				const started = await pendingStart.settled;
@@ -1683,7 +1666,6 @@ export class ComposerStore {
 		const submit =
 			this.activeSubmits().get(target.sessionKey) ?? pendingStart?.attempt;
 		const pendingQuestion = this.extensionUi?.hasPending(target.sessionKey);
-		this.extensionUi?.cancelStartupApproval(target.sessionKey);
 		const dispatched = submit?.stop();
 		const startupDispatched =
 			pendingStart?.attempt !== submit && pendingStart?.attempt.stop();

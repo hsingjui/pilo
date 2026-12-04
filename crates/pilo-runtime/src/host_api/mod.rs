@@ -11,7 +11,7 @@ mod handlers;
 mod validation;
 pub use handlers::methods;
 
-pub const PROTOCOL_VERSION: &str = "2.0";
+pub const PROTOCOL_VERSION: &str = pilo_ipc::PROTOCOL_VERSION;
 pub const MAX_JSON_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_TERMINAL_WRITE_BYTES: usize = 1024 * 1024;
 pub const MAX_BLOB_OUTPUT_BYTES: usize = 10 * 1024 * 1024;
