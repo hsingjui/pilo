@@ -11,7 +11,7 @@ use std::{
     },
 };
 
-use pilo_protocol::{Envelope, PROTOCOL_VERSION, SERVER_CAPABILITIES, ServerPing};
+use pilo_protocol::{Envelope, PROTOCOL_VERSION, REQUIRED_SERVER_CAPABILITIES, ServerPing};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::{
@@ -167,7 +167,7 @@ impl ServerClient {
                 }
                 return result;
             }
-            let missing_capabilities = SERVER_CAPABILITIES
+            let missing_capabilities = REQUIRED_SERVER_CAPABILITIES
                 .iter()
                 .copied()
                 .filter(|capability| {

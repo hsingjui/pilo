@@ -234,3 +234,31 @@ fn remote_fs_does_not_follow_symlinks_outside_project() {
 
     std::fs::remove_dir_all(base).unwrap();
 }
+
+#[tokio::test]
+async fn dispatch_handles_exactly_the_advertised_capabilities() {
+    let state = ServerState::new(true).unwrap();
+    // Invalid params make every handler that reads them fail before doing any work.
+    let probe = || Value::String("capability-probe".to_owned());
+    for method in server_capabilities() {
+        if let Err(error) = dispatch(&state, method, probe(), Vec::new()).await {
+            assert_ne!(error, unknown_method(method), "{method} is not dispatched");
+        }
+    }
+    assert_eq!(
+        dispatch(&state, "server.unlisted", probe(), Vec::new())
+            .await
+            .err(),
+        Some(unknown_method("server.unlisted"))
+    );
+    cleanup(state).await;
+}
+
+#[test]
+fn server_capability_lists_do_not_overlap() {
+    let mut methods = server_capabilities().collect::<Vec<_>>();
+    let advertised = methods.len();
+    methods.sort_unstable();
+    methods.dedup();
+    assert_eq!(methods.len(), advertised);
+}
