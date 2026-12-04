@@ -624,8 +624,8 @@ function toolBrief(t: ToolTrace): string {
 
 // ── Pi CLI path resolution ────────────────────────────────────────────
 const PI_CLI_SEGMENTS = [
+  ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js'],
   ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'cli.js'],
-  ['node_modules', '@mariozechner', 'pi-coding-agent', 'dist', 'cli.js'],
 ]
 
 function resolvePiCli(): { command: string; args: string[] } {
@@ -637,7 +637,7 @@ function resolvePiCli(): { command: string; args: string[] } {
   }
   const candidates: string[] = []
   for (const arg of process.argv)
-    if (/pi-coding-agent[\\/]dist[\\/]cli\.js$/i.test(arg))
+    if (/pi-coding-agent[\\/]dist[\\/](?:bundle[\\/])?cli\.js$/i.test(arg))
       candidates.push(resolve(arg))
   const prefix =
     str(process.env.npm_config_prefix) ?? str(process.env.NPM_CONFIG_PREFIX)

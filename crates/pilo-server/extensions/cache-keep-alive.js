@@ -1,4 +1,4 @@
-import { convertToLlm } from "@mariozechner/pi-coding-agent";
+import { convertToLlm } from "@earendil-works/pi-coding-agent";
 
 const WIDGET_KEY = "pilo.cache-keep-alive.v1";
 const INTERVAL_RATIO = 0.9;
