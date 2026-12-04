@@ -587,6 +587,13 @@ pub(crate) async fn read_session_history_image(
     expected_file_size: Option<u64>,
     expected_file_mtime_ns: Option<String>,
 ) -> Result<Vec<u8>, HostApiError> {
+    if let Some(image_id) = image_id.strip_prefix(session_history::TEMPORARY_IMAGE_PREFIX) {
+        return runtime
+            .chat_sessions
+            .temporary_history_image(&project_id, &session_path, image_id)
+            .await
+            .map_err(|error| error.into_host_error(HostApiError::not_found));
+    }
     if image_id.starts_with(LIVE_IMAGE_PREFIX) {
         // For a live descriptor the second argument is the chat key, not a file path.
         project::get_async(runtime, &project_id)

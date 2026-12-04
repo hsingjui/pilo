@@ -74,6 +74,20 @@ impl ChatEventSink {
         if self.closed.load(Ordering::Acquire) {
             return;
         }
+        if let RuntimeEvent::ExtensionUiRequest { request, .. } = &event
+            && request.title.as_deref() == Some(super::transcript::HISTORY_MARKER)
+        {
+            self.turn.receive_history_page(request);
+            return;
+        }
+        if let RuntimeEvent::RpcMessage { message, .. } = &event
+            && let Some(id) = message["id"]
+                .as_str()
+                .filter(|id| id.starts_with(super::transcript::HISTORY_RPC_PREFIX))
+        {
+            self.turn.receive_history_error(id, message);
+            return;
+        }
         let was_busy =
             self.active_turn.load(Ordering::Acquire) || self.compacting.load(Ordering::Acquire);
         match &event {

@@ -460,27 +460,58 @@ test("an evicted temporary transcript recovers completed turns from the Host sna
 	snapshots[0]?.resolve({
 		...snapshot(260),
 		sessionKey: key,
-		history: history(),
-		completedTurns: [
-			{
+		history: {
+			...history(),
+			history: {
+				...history().history,
 				events: [
-					{ type: "user_message_start", text: "asked", generation: 1 },
-					{ type: "assistant_text_delta", delta: "reply", generation: 1 },
-					{
-						type: "assistant_message_end",
-						generation: 1,
-						stopReason: "stop",
-						errorMessage: null,
-						usage: null,
-					},
+					{ type: "user_message_start", text: "asked" },
+					{ type: "assistant_text_delta", delta: "reply" },
+					{ type: "assistant_turn_end", completion: "complete" },
 				],
 			},
-		],
+		},
 	});
 	expect(await recovery).toBe(true);
 	expect(texts()).toEqual(["asked", "reply"]);
 	expect(histories.length).toBe(0);
 	expect(store.hasLiveTurn(key)).toBe(false);
+});
+
+test("temporary history placeholders load through chat.transcript, and failed pages can retry", async () => {
+	const { store, answers, snapshots, histories } = fakeClient();
+	const key = JSON.stringify(["p1", "temporary-session-pages"]);
+	await store.open({ sessionKey: key, projectId: "p1" }, true);
+	answers.sync = async () => ({
+		type: "session.snapshot",
+		snapshot: { sessionKey: key, version: 10, state: { transcript: {} } },
+	});
+	const opened = store.resync(key);
+	await settle();
+	snapshots[0]?.resolve({
+		...snapshot(10),
+		sessionKey: key,
+		history: windowed(200, 120),
+	});
+	await opened;
+	expect(store.messages()[0]?.historyPlaceholder).toBe(true);
+	store.loadRange(0, 0);
+	await settle();
+	expect(snapshots[1]?.window?.startMessage).toBe(0);
+	snapshots[1]?.reject(new Error("Pi unavailable"));
+	await settle();
+	expect(store.isPlaceholderFailed(0)).toBe(true);
+	store.retryPlaceholder(0);
+	await settle();
+	snapshots.at(-1)?.resolve({
+		...snapshot(10),
+		sessionKey: key,
+		history: windowed(200, 0, snapshots.at(-1)?.window?.messageLimit),
+	});
+	await settle();
+	expect(store.messages()[0]?.text).toBe("question 0");
+	expect(store.isPlaceholderFailed(0)).toBe(false);
+	expect(histories.length).toBe(0);
 });
 
 test("a truncated idle snapshot does not reuse prefetched history from before the snapshot", async () => {

@@ -136,7 +136,6 @@ async fn temporary_snapshot_recovers_completed_turn_after_patch_eviction() {
     agent_start(&sink);
     sink.send(user());
     sink.send(text("completed reply"));
-    sink.send(settled());
     let channel = sink.events.sessions().get(&sink.session_key).unwrap();
     for _ in 0..300 {
         sink.events
@@ -144,29 +143,43 @@ async fn temporary_snapshot_recovers_completed_turn_after_patch_eviction() {
             .publish(&sink.session_key, PatchKind::Binding, json!({}));
     }
     assert!(matches!(channel.sync(0), SyncResult::Snapshot(_)));
+    let mut reads = 0;
     let snapshot = sink
         .turn
-        .snapshot(
+        .snapshot_in_memory(
             &sink.events,
             &sink.session_key,
-            None,
             TranscriptWindow::default(),
-            &tokio::sync::Mutex::new(SessionHistoryCache::default()),
-            &sink.project_id,
+            || {
+                reads += 1;
+                if reads == 1 {
+                    sink.send(settled());
+                    return std::future::ready(empty_transcript_history(TranscriptWindow::default()));
+                }
+                std::future::ready(
+                crate::session_history::project_temporary_history(
+                    [br#"{"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"prompt"}}
+{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"text","text":"completed reply"}],"stopReason":"stop"}}
+"#.to_vec()],
+                    TranscriptWindow::default(),
+                    Some("a".into()),
+                ))
+            },
         )
         .await
         .unwrap();
     assert_eq!(snapshot.version, channel.version());
+    assert_eq!(reads, 2);
     assert_eq!(snapshot.live, TurnLive::Idle);
     let wire = json!(snapshot);
-    assert_eq!(wire["completedTurns"][0]["events"][0]["text"], "prompt");
+    assert_eq!(wire["history"]["history"]["events"][0]["text"], "prompt");
     assert_eq!(
-        wire["completedTurns"][0]["events"][1]["delta"],
+        wire["history"]["history"]["events"][2]["delta"],
         "completed reply"
     );
     assert_eq!(
-        wire["completedTurns"][0]["events"][2]["type"],
-        "assistant_message_end"
+        wire["history"]["history"]["events"][3]["type"],
+        "assistant_turn_end"
     );
 }
 

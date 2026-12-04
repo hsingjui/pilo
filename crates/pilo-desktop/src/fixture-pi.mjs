@@ -24,6 +24,29 @@ for await (const line of createInterface({ input: process.stdin })) {
 	if (!line.trim()) continue;
 	const command = JSON.parse(line);
 	const kind = command.type;
+	if (
+		kind === "prompt" &&
+		command.message.startsWith("/pilo-transcript-history ")
+	) {
+		const { id } = JSON.parse(
+			command.message.slice(command.message.indexOf(" ") + 1),
+		);
+		print({
+			type: "extension_ui_request",
+			id: `history-${id}`,
+			method: "confirm",
+			title: "pilo.transcript-history.v1",
+			message: JSON.stringify({ id, leaf: null, cursor: null, jsonl: "" }),
+		});
+		print({
+			type: "response",
+			id: command.id,
+			command: kind,
+			success: true,
+			data: { disposition: "handled" },
+		});
+		continue;
+	}
 	const prediction =
 		kind === "prompt" && command.message.startsWith("/pilo-next-prompt ");
 	let data = "probe" in command ? command.probe : {};
