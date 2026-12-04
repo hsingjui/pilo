@@ -5,6 +5,7 @@
 //! id so a client that lost the response can retry without sending twice.
 
 use std::{
+    sync::Arc,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -15,7 +16,7 @@ use crate::{
     Runtime,
     chat_sessions::{
         PiCommandError,
-        queue::{ChatQueues, QueueEntry, QueueEntryState, QueueKind},
+        queue::{ChatQueues, QueueEntry, QueueEntryState, QueueKind, SessionInstance},
     },
     events::SyncResult,
     session_ops, storage,
@@ -87,20 +88,20 @@ async fn enqueue_now(
     validate_request_id(&client_request_id)?;
     let entry = new_entry(parse_kind(&kind)?, submission, owner)?;
     let queues = runtime.chat_sessions.queues();
+    // Bound before waiting: work for a deleted session never reaches its successor.
+    let instance = queues.instance(&session_key)?;
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    let retried = queues.read(&session_key, |queue| {
-        queue.request(&client_request_id).map(str::to_owned)
-    });
+    let retried = instance.read(|queue| queue.request(&client_request_id).map(str::to_owned));
     if let Some(entry_id) = retried {
         return Ok(receipt(runtime, &session_key, Some(&entry_id)));
     }
     let (id, command) = (entry.id.clone(), entry.command());
-    queues.try_update(&session_key, |queue| {
+    queues.try_update_instance(&instance, |queue| {
         queue.push(entry, client_request_id);
         (true, ())
     })?;
-    dispatch(runtime, &session_key, &id, command).await;
+    dispatch(runtime, &instance, &id, command).await;
     Ok(receipt(runtime, &session_key, Some(&id)))
 }
 
@@ -111,17 +112,20 @@ async fn resend_now(
     entry_id: String,
 ) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
+    // Bound before waiting: work for a deleted session never reaches its successor.
+    let instance = queues.instance(&session_key)?;
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    let command = queues.try_update(&session_key, |queue| match queue.entry_mut(&entry_id) {
-        Some(entry) if !entry.in_pi() => {
-            entry.state = QueueEntryState::SentToPi;
-            (true, Ok(entry.command()))
-        }
-        Some(_) => (false, Err("queue entry was already sent".to_owned())),
-        None => (false, Err("queue entry not found".to_owned())),
-    })??;
-    dispatch(runtime, &session_key, &entry_id, command).await;
+    let command =
+        queues.try_update_instance(&instance, |queue| match queue.entry_mut(&entry_id) {
+            Some(entry) if !entry.in_pi() => {
+                entry.state = QueueEntryState::SentToPi;
+                (true, Ok(entry.command()))
+            }
+            Some(_) => (false, Err("queue entry was already sent".to_owned())),
+            None => (false, Err("queue entry not found".to_owned())),
+        })??;
+    dispatch(runtime, &instance, &entry_id, command).await;
     Ok(receipt(runtime, &session_key, Some(&entry_id)))
 }
 
@@ -132,17 +136,19 @@ async fn update_now(
     submission: Value,
 ) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
+    // Bound before waiting: work for a deleted session never reaches its successor.
+    let instance = queues.instance(&session_key)?;
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    let current = queues
-        .read(&session_key, |queue| queue.entry(&entry_id).cloned())
+    let current = instance
+        .read(|queue| queue.entry(&entry_id).cloned())
         .ok_or_else(|| "queue entry not found".to_owned())?;
     if current.owner.is_empty() {
         return Err(FOREIGN_ENTRY.to_owned());
     }
     let edited = new_entry(current.kind, submission, current.owner.clone())?.submission;
     if !current.in_pi() {
-        queues.try_update(&session_key, |queue| {
+        queues.try_update_instance(&instance, |queue| {
             if let Some(entry) = queue.entry_mut(&entry_id) {
                 entry.submission = edited;
             }
@@ -150,7 +156,7 @@ async fn update_now(
         })?;
         return Ok(receipt(runtime, &session_key, Some(&entry_id)));
     }
-    rebuild(runtime, &session_key, |queue| {
+    rebuild(runtime, &instance, |queue| {
         if let Some(entry) = queue.entry_mut(&entry_id) {
             entry.submission = edited;
         }
@@ -165,42 +171,42 @@ async fn remove_now(
     entry_id: String,
 ) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
+    // Bound before waiting: work for a deleted session never reaches its successor.
+    let instance = queues.instance(&session_key)?;
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    let current = queues
-        .read(&session_key, |queue| queue.entry(&entry_id).cloned())
+    let current = instance
+        .read(|queue| queue.entry(&entry_id).cloned())
         .ok_or_else(|| "queue entry not found".to_owned())?;
     if current.owner.is_empty() {
         return Err(FOREIGN_ENTRY.to_owned());
     }
     let in_pi = current.in_pi();
     if in_pi {
-        rebuild(runtime, &session_key, |queue| {
+        rebuild(runtime, &instance, |queue| {
             queue.remove(&entry_id);
         })
         .await?;
     } else {
-        queues.try_update(&session_key, |queue| {
-            (queue.remove(&entry_id).is_some(), ())
-        })?;
+        queues.try_update_instance(&instance, |queue| (queue.remove(&entry_id).is_some(), ()))?;
     }
     Ok(receipt(runtime, &session_key, None))
 }
 
 async fn clear_now(runtime: &Runtime, session_key: String) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
+    // Bound before waiting: work for a deleted session never reaches its successor.
+    let instance = queues.instance(&session_key)?;
     let gate = queues.gate(&session_key);
     let _gate = gate.lock().await;
-    let owned_in_pi = queues.read(&session_key, |queue| {
-        queue.in_pi().any(|entry| !entry.owner.is_empty())
-    });
+    let owned_in_pi = instance.read(|queue| queue.in_pi().any(|entry| !entry.owner.is_empty()));
     if owned_in_pi {
-        rebuild(runtime, &session_key, |queue| {
+        rebuild(runtime, &instance, |queue| {
             queue.clear();
         })
         .await?;
     } else {
-        queues.try_update(&session_key, |queue| (!queue.clear().is_empty(), ()))?;
+        queues.try_update_instance(&instance, |queue| (!queue.clear().is_empty(), ()))?;
     }
     Ok(receipt(runtime, &session_key, None))
 }
@@ -214,10 +220,11 @@ pub(crate) fn get(runtime: &Runtime, session_key: &str) -> Value {
 /// submissions so the composer can restore them.
 async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
+    let instance = queues.instance(&session_key)?;
+    let gate = queues.gate(&session_key);
+    let _gate = gate.lock().await;
     // Pi reports the cleared queue before Stop returns; keep the entries to match it.
-    let held = queues.read(&session_key, |queue| {
-        queue.in_pi().cloned().collect::<Vec<_>>()
-    });
+    let held = instance.read(|queue| queue.in_pi().cloned().collect::<Vec<_>>());
     let mut result = runtime
         .chat_sessions
         .interrupt(session_key.clone(), Some(HOST_QUEUE_OWNER.to_owned()))
@@ -232,10 +239,10 @@ async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, 
             .collect()
     };
     let (steering, follow_up) = (texts("steering"), texts("followUp"));
-    let cleared = queues.update(&session_key, |queue| {
+    let cleared = queues.try_update_instance(&instance, |queue| {
         let cleared = queue.take_cleared(held, &steering, &follow_up);
         (!cleared.is_empty(), cleared)
-    });
+    })?;
     result["restored"] = Value::Array(cleared.into_iter().map(|entry| entry.submission).collect());
     Ok(result)
 }
@@ -316,7 +323,7 @@ pub(crate) async fn sync(
 /// that, the entry waits for the user again instead of looking sent.
 struct Unsent<'a> {
     queues: &'a ChatQueues,
-    session_key: &'a str,
+    instance: &'a Arc<SessionInstance>,
     entry_id: &'a str,
     armed: bool,
 }
@@ -328,7 +335,8 @@ impl Drop for Unsent<'_> {
         }
         let ids = [self.entry_id.to_owned()];
         self.queues
-            .update(self.session_key, |queue| (queue.unsend(&ids), ()));
+            .try_update_instance(self.instance, |queue| (queue.unsend(&ids), ()))
+            .ok();
     }
 }
 
@@ -407,12 +415,17 @@ pub(crate) async fn interrupt(runtime: &Runtime, session_key: String) -> Result<
 }
 
 /// Sends one queued entry to Pi and records what Pi did with it.
-async fn dispatch(runtime: &Runtime, session_key: &str, entry_id: &str, mut command: Value) {
+async fn dispatch(
+    runtime: &Runtime,
+    instance: &Arc<SessionInstance>,
+    entry_id: &str,
+    mut command: Value,
+) {
     command["piloQueueOwner"] = json!(HOST_QUEUE_OWNER);
     let queues = runtime.chat_sessions.queues();
     let mut unsent = Unsent {
         queues,
-        session_key,
+        instance,
         entry_id,
         armed: true,
     };
@@ -420,9 +433,9 @@ async fn dispatch(runtime: &Runtime, session_key: &str, entry_id: &str, mut comm
         let _policy = runtime.pi_resource_policy.read().await;
         // From here the command may reach Pi, so a cancelled send is no longer "unsent".
         unsent.armed = false;
-        session_ops::call(runtime, session_key, command, false).await
+        session_ops::call(runtime, instance.key(), command, false).await
     };
-    runtime.chat_sessions.queues().update(session_key, |queue| {
+    let _ = queues.try_update_instance(instance, |queue| {
         let Some(entry) = queue.entry_mut(entry_id) else {
             return (false, ());
         };
@@ -451,31 +464,31 @@ async fn dispatch(runtime: &Runtime, session_key: &str, entry_id: &str, mut comm
 /// When the clear fails the queue is left unchanged.
 async fn rebuild(
     runtime: &Runtime,
-    session_key: &str,
+    instance: &Arc<SessionInstance>,
     change: impl FnOnce(&mut crate::chat_sessions::queue::SessionQueue),
 ) -> Result<(), String> {
     let queues = runtime.chat_sessions.queues();
     // Pi reports its queue while it is cleared and refilled; hold those reports.
-    let mut rebuild = Rebuild::begin(queues, session_key);
+    let mut rebuild = Rebuild::begin(queues, instance);
     let cleared = {
         let _policy = runtime.pi_resource_policy.read().await;
         session_ops::call(
             runtime,
-            session_key,
+            instance.key(),
             json!({ "type": "clear_queue", "piloQueueOwner": HOST_QUEUE_OWNER }),
             false,
         )
         .await
     };
     cleared.map_err(PiCommandError::into_message)?;
-    rebuild.unsent = queues.read(session_key, |queue| {
+    rebuild.unsent = instance.read(|queue| {
         queue
             .in_pi()
             .filter(|entry| !entry.owner.is_empty())
             .map(|entry| entry.id.clone())
             .collect()
     });
-    let replay = queues.try_update(session_key, |queue| {
+    let replay = queues.try_update_instance(instance, |queue| {
         change(queue);
         (true, queue.replay())
     })?;
@@ -485,7 +498,7 @@ async fn rebuild(
         .collect();
     for (entry_id, command) in replay {
         rebuild.unsent.retain(|unsent| *unsent != entry_id);
-        dispatch(runtime, session_key, &entry_id, command).await;
+        dispatch(runtime, instance, &entry_id, command).await;
     }
     Ok(())
 }
@@ -494,19 +507,19 @@ async fn rebuild(
 /// cancelled; entries cleared from Pi but not yet replayed go back to pending.
 struct Rebuild<'a> {
     queues: &'a ChatQueues,
-    session_key: &'a str,
+    instance: &'a Arc<SessionInstance>,
     unsent: Vec<String>,
 }
 
 impl<'a> Rebuild<'a> {
-    fn begin(queues: &'a ChatQueues, session_key: &'a str) -> Self {
-        queues.update(session_key, |queue| {
+    fn begin(queues: &'a ChatQueues, instance: &'a Arc<SessionInstance>) -> Self {
+        let _ = queues.try_update_instance(instance, |queue| {
             queue.begin_rebuild();
             (false, ())
         });
         Self {
             queues,
-            session_key,
+            instance,
             unsent: Vec::new(),
         }
     }
@@ -515,7 +528,7 @@ impl<'a> Rebuild<'a> {
 impl Drop for Rebuild<'_> {
     fn drop(&mut self) {
         let unsent = std::mem::take(&mut self.unsent);
-        self.queues.update(self.session_key, |queue| {
+        let _ = self.queues.try_update_instance(self.instance, |queue| {
             let unsent = queue.unsend(&unsent);
             (queue.finish_rebuild() | unsent, ())
         });
@@ -606,7 +619,8 @@ mod tests {
             (true, ())
         });
         // Model a successful Pi clear and hold its empty queue update.
-        let mut rebuild = Rebuild::begin(queues, key);
+        let instance = queues.instance(key).unwrap();
+        let mut rebuild = Rebuild::begin(queues, &instance);
         queues.observe_pi(key, &[], &[]);
         let (entry_id, command) = queues
             .update(key, |queue| (true, queue.replay()))
@@ -616,7 +630,7 @@ mod tests {
         let policy = runtime.pi_resource_policy.write().await;
         // Take the same path as the replay loop, stopping before dispatch can write.
         rebuild.unsent.retain(|unsent| *unsent != entry_id);
-        let mut send = Box::pin(dispatch(&runtime, key, &entry_id, command));
+        let mut send = Box::pin(dispatch(&runtime, &instance, &entry_id, command));
         poll_pending(send.as_mut()).await;
         drop(send);
         drop(rebuild);

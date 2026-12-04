@@ -406,6 +406,10 @@ impl SessionInstance {
         read(&self.lock().queue)
     }
 
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
+
     fn close(&self) {
         self.lock().closed = true;
     }
@@ -521,7 +525,7 @@ impl ChatQueues {
         Ok(instance)
     }
 
-    /// Like `try_update`, but a change for a deleted session or a stopping
+    /// Like `try_update_instance` on the live instance, but a change for a deleted session or a stopping
     /// Host is discarded, as Pi reports for them are.
     pub(crate) fn update<T>(
         &self,
@@ -536,17 +540,6 @@ impl ChatQueues {
             Err(_) => change,
         };
         change(&mut SessionQueue::default()).1
-    }
-
-    /// Runs `change` on the session's live queue and publishes the result when
-    /// it reports a change.
-    pub(crate) fn try_update<T>(
-        &self,
-        session_key: &str,
-        change: impl FnOnce(&mut SessionQueue) -> (bool, T),
-    ) -> Result<T, String> {
-        let instance = self.instance(session_key)?;
-        self.try_update_instance(&instance, change)
     }
 
     /// Runs `change` on `instance`; refused once that instance was closed, even
