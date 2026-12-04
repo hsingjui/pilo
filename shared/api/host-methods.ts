@@ -1,7 +1,58 @@
 export type ChatInterruptResult = {
 	queues: Pick<PiloQueueUpdate, "steering" | "followUp">[];
 	error?: string | null;
+	/** Host-queued submissions Stop took back, when no `queueOwner` was given. */
+	restored?: ChatQueueSubmission[];
 };
+
+export type ChatQueueKind = "steer" | "follow_up";
+
+export type ChatQueueSubmission = {
+	text: string;
+	images?: unknown[];
+	message?: string;
+};
+
+export type ChatQueueEntryState =
+	| { type: "pending" }
+	| { type: "sent_to_pi" }
+	| { type: "observed_by_pi" }
+	| { type: "failed"; error: string };
+
+export type ChatQueueEntry = {
+	id: string;
+	kind: ChatQueueKind;
+	submission: ChatQueueSubmission;
+	owner: string;
+	state: ChatQueueEntryState;
+	createdAtMs: number;
+};
+
+export type ChatQueueReceipt = { entryId?: string; version: number };
+
+export type SessionPatchKind =
+	| "queue"
+	| "binding"
+	| "run_config"
+	| "transcript";
+
+export type SessionPatch = {
+	sessionKey: string;
+	version: number;
+	kind: SessionPatchKind;
+	body: unknown;
+};
+
+export type SessionSyncResult =
+	| { type: "session.patch"; patches: SessionPatch[] }
+	| {
+			type: "session.snapshot";
+			snapshot: {
+				sessionKey: string;
+				version: number;
+				state: Partial<Record<SessionPatchKind, unknown>>;
+			};
+	  };
 
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type {
@@ -567,6 +618,51 @@ export type HostApiMethods = {
 		params: { sessionKey: string; command: Record<string, unknown> };
 		result: void;
 	};
+	"chat.prompt": {
+		params: {
+			sessionKey: string;
+			command: Record<string, unknown>;
+			clientRequestId: string;
+		};
+		result: { response: unknown };
+	};
+	"chat.queue.enqueue": {
+		params: {
+			sessionKey: string;
+			kind: ChatQueueKind;
+			submission: ChatQueueSubmission;
+			clientRequestId: string;
+		};
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.update": {
+		params: {
+			sessionKey: string;
+			entryId: string;
+			submission: ChatQueueSubmission;
+		};
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.remove": {
+		params: { sessionKey: string; entryId: string };
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.clear": {
+		params: { sessionKey: string };
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.resend": {
+		params: { sessionKey: string; entryId: string };
+		result: ChatQueueReceipt;
+	};
+	"chat.queue.get": {
+		params: { sessionKey: string };
+		result: { entries: ChatQueueEntry[]; version: number };
+	};
+	"session.sync": {
+		params: { sessionKey: string; since: number };
+		result: SessionSyncResult;
+	};
 	"chat.mcp.approve": {
 		params: { projectId: string; serverName: string };
 		result: void;
@@ -695,6 +791,14 @@ export const HOST_API_METHOD_META: Record<
 	"chat.state": { scope: "chat", kind: "json" },
 	"chat.transcript": { scope: "chat", kind: "json" },
 	"chat.rpc": { scope: "chat", kind: "json" },
+	"chat.prompt": { scope: "chat", kind: "json" },
+	"chat.queue.enqueue": { scope: "chat", kind: "json" },
+	"chat.queue.update": { scope: "chat", kind: "json" },
+	"chat.queue.remove": { scope: "chat", kind: "json" },
+	"chat.queue.clear": { scope: "chat", kind: "json" },
+	"chat.queue.resend": { scope: "chat", kind: "json" },
+	"chat.queue.get": { scope: "chat", kind: "json" },
+	"session.sync": { scope: "chat", kind: "json" },
 	"chat.mcp.approve": { scope: "chat", kind: "json" },
 	"files.search": { scope: "chat", kind: "json" },
 	"files.image": { scope: "chat", kind: "binary_out" },
