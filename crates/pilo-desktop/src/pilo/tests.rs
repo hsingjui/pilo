@@ -16,22 +16,27 @@ async fn load_bootstrap(host: Host) -> Result<serde_json::Value, String> {
 fn bootstrap_reads_existing_projects_and_shutdown_closes_the_handle() {
     let data = tempfile::tempdir().unwrap();
     let paths = HostPaths::new(data.path().into(), data.path().into()).unwrap();
-    let db = storage::open(&paths).unwrap();
-    let project = Project {
-        id: "saved-project".into(),
-        name: "Saved project".into(),
-        path: "/projects/saved".into(),
-        connection: storage::ensure_local_connection(&db).unwrap(),
-        metadata: ProjectMetadata {
-            cwd: "/projects/saved".into(),
-            git_branch: Some("main".into()),
-            pi_version: "test".into(),
-            refreshed_at_ms: 2,
-        },
-        created_at_ms: 1,
-        last_opened_at_ms: 3,
-    };
-    storage::upsert_project(&db, &project).unwrap();
+    let db = storage::Database::open(&paths).unwrap();
+    let project = db
+        .write_blocking(|db| {
+            let project = Project {
+                id: "saved-project".into(),
+                name: "Saved project".into(),
+                path: "/projects/saved".into(),
+                connection: storage::ensure_local_connection(db)?,
+                metadata: ProjectMetadata {
+                    cwd: "/projects/saved".into(),
+                    git_branch: Some("main".into()),
+                    pi_version: "test".into(),
+                    refreshed_at_ms: 2,
+                },
+                created_at_ms: 1,
+                last_opened_at_ms: 3,
+            };
+            storage::upsert_project(db, &project)?;
+            Ok(project)
+        })
+        .unwrap();
     drop(db);
 
     let pilo = Pilo::new(Some(data.path().to_str().unwrap().into()), None).unwrap();

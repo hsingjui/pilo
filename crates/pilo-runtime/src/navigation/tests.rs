@@ -16,28 +16,34 @@ fn runtime(name: &str) -> (Runtime, PathBuf) {
 }
 
 fn add_project(runtime: &Runtime, id: &str, path: &Path) -> Project {
-    let db = storage::open(&runtime.paths).unwrap();
-    let project = Project {
-        id: id.into(),
-        name: id.into(),
-        path: path.to_string_lossy().into_owned(),
-        connection: storage::ensure_local_connection(&db).unwrap(),
-        metadata: ProjectMetadata {
-            cwd: path.to_string_lossy().into_owned(),
-            git_branch: None,
-            pi_version: String::new(),
-            refreshed_at_ms: 0,
-        },
-        created_at_ms: 0,
-        last_opened_at_ms: 0,
-    };
-    storage::upsert_project(&db, &project).unwrap();
-    project
+    runtime
+        .db
+        .write_blocking(|db| {
+            let project = Project {
+                id: id.into(),
+                name: id.into(),
+                path: path.to_string_lossy().into_owned(),
+                connection: storage::ensure_local_connection(db)?,
+                metadata: ProjectMetadata {
+                    cwd: path.to_string_lossy().into_owned(),
+                    git_branch: None,
+                    pi_version: String::new(),
+                    refreshed_at_ms: 0,
+                },
+                created_at_ms: 0,
+                last_opened_at_ms: 0,
+            };
+            storage::upsert_project(db, &project)?;
+            Ok(project)
+        })
+        .unwrap()
 }
 
 fn add_session(runtime: &Runtime, project: &str, id: &str) {
-    let db = storage::open(&runtime.paths).unwrap();
-    storage::upsert_session(&db, &entry(project, id)).unwrap();
+    runtime
+        .db
+        .write_blocking(|db| storage::upsert_session(db, &entry(project, id)))
+        .unwrap();
 }
 
 fn entry(project: &str, id: &str) -> SessionIndexEntry {
@@ -174,12 +180,14 @@ async fn saved_cli_session_ids_resolve_after_runtime_restart() {
     const ALIAS: &str = "cli-0123456789abcdef0123456789abcdef";
     add_project(&runtime, "alpha", &root);
     add_project(&runtime, "beta", &root);
-    let db = storage::open(&runtime.paths).unwrap();
-    storage::insert_cli_session_alias(&db, "alpha", ALIAS, "pi-id").unwrap();
+    runtime
+        .db
+        .write(|db| storage::insert_cli_session_alias(db, "alpha", ALIAS, "pi-id"))
+        .await
+        .unwrap();
     add_session(&runtime, "alpha", "pi-id");
     add_session(&runtime, "beta", "pi-id");
     let paths = runtime.paths.clone();
-    drop(db);
     drop(runtime);
     let runtime = Runtime::new(paths);
 

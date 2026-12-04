@@ -63,29 +63,27 @@ pub(crate) async fn load(
     include_local_pi_resources: bool,
 ) -> Result<HostBootstrap, String> {
     let event_sequence = runtime.events.snapshot_sequence();
-    let rt = runtime.clone();
-    let (projects, preferences, ui_state, local_pi_resources) =
-        tokio::task::spawn_blocking(move || {
-            let projects = project::list(&rt)?;
-            let db = storage::open(&rt.paths)?;
+    let (projects, preferences, ui_state, local_pi_resources) = runtime
+        .db
+        .write(move |db| {
+            let projects = project::list_with_connection(db)?;
             let preferences = include_preferences
-                .then(|| storage::get_preferences(&db))
+                .then(|| storage::get_preferences(db))
                 .transpose()?;
             let ui_state = include_ui_state
                 .then(|| {
                     Ok::<_, String>(BootstrapUiState {
-                        theme_settings: storage::get_theme_settings(&db)?,
-                        session_read_states: storage::list_session_read_states(&db)?,
+                        theme_settings: storage::get_theme_settings(db)?,
+                        session_read_states: storage::list_session_read_states(db)?,
                     })
                 })
                 .transpose()?;
             let local_pi_resources = include_local_pi_resources
-                .then(|| local_pi_resources_snapshot(&db))
+                .then(|| local_pi_resources_snapshot(db))
                 .transpose()?;
             Ok::<_, String>((projects, preferences, ui_state, local_pi_resources))
         })
-        .await
-        .map_err(|error| format!("bootstrap task failed: {error}"))??;
+        .await?;
     let chat_sessions = runtime.chat_sessions.states().await;
     let started_drafts = runtime.chat_sessions.started_drafts(&chat_sessions).await;
     Ok(HostBootstrap {
@@ -137,10 +135,7 @@ pub(crate) mod tests {
     };
     use std::{
         path::PathBuf,
-        sync::{
-            Arc, OnceLock,
-            atomic::{AtomicUsize, Ordering},
-        },
+        sync::{Arc, OnceLock},
     };
 
     pub(crate) fn runtime_with_mid_snapshot_change(label: &str) -> (Runtime, PathBuf) {
@@ -152,19 +147,10 @@ pub(crate) mod tests {
         let directory = root.clone();
         let events = Arc::new(OnceLock::<RuntimeEventBus>::new());
         let bus = Arc::clone(&events);
-        let reads = AtomicUsize::new(0);
         let paths = HostPaths::with_data_dir_resolver(PathBuf::new(), move || {
-            let read = reads.fetch_add(1, Ordering::SeqCst);
-            if read == 1 {
-                let db = storage::open_with_paths(&HostPaths::for_test(directory.clone())).unwrap();
-                db.execute_batch("INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
-                    VALUES('changed','local','changed','/changed','{\"cwd\":\"/changed\",\"gitBranch\":null,\"piVersion\":\"test\",\"refreshedAtMs\":0}',0,0);").unwrap();
-            }
-            if read <= 1 {
-                bus.get().unwrap().send(RuntimeEventEnvelope::global(
-                    RuntimeEvent::ConfigurationChanged,
-                ));
-            }
+            bus.get().unwrap().send(RuntimeEventEnvelope::global(
+                RuntimeEvent::ConfigurationChanged,
+            ));
             Ok(directory.clone())
         });
         let runtime = Runtime::new(paths);
@@ -190,6 +176,14 @@ pub(crate) mod tests {
                 .iter()
                 .any(|project| project.id == "changed")
         );
+        runtime.db.write(|db| {
+            db.execute_batch("INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+                    VALUES('changed','local','changed','/changed','{\"cwd\":\"/changed\",\"gitBranch\":null,\"piVersion\":\"test\",\"refreshedAtMs\":0}',0,0);")
+                .map_err(|error| error.to_string())
+        }).await.unwrap();
+        runtime.events.send(RuntimeEventEnvelope::global(
+            RuntimeEvent::ConfigurationChanged,
+        ));
         assert!(
             project::list(&runtime)
                 .unwrap()

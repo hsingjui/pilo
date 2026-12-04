@@ -33,11 +33,14 @@ pub async fn generate_session_title(
         return Ok(None);
     }
 
-    let project = project::get(runtime, project_id)?;
-    let naming_model = storage::get_connection_naming_model(
-        &storage::open(&runtime.paths)?,
-        &project.connection.id,
-    )?;
+    let id = project_id.to_owned();
+    let naming_model = runtime
+        .db
+        .read(move |db| {
+            let project = project::get_with_connection(db, &id)?;
+            storage::get_connection_naming_model(db, &project.connection.id)
+        })
+        .await?;
     let Some(naming_model) = naming_model else {
         return Ok(None);
     };

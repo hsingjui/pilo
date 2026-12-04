@@ -13,7 +13,6 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 use nsh_core::JsonValue;
 use pilo_runtime::{
     handle::{HostSettingFuture, HostShell},
-    host_paths::HostPaths,
     storage, tasks,
     web_assets::{WebAsset, WebAssets, path_has_content_hash},
 };
@@ -39,7 +38,7 @@ impl ShellWebAssets {
 /// The nsh host's shell: opening paths, desktop settings and a cache under the data dir.
 pub(super) struct NshHostShell {
     pub(super) cache_dir: PathBuf,
-    pub(super) paths: HostPaths,
+    pub(super) database: storage::Database,
 }
 
 impl HostShell for NshHostShell {
@@ -57,34 +56,21 @@ impl HostShell for NshHostShell {
     }
 
     fn desktop_setting(&self, key: String, value: Option<JsonValue>) -> HostSettingFuture {
-        let paths = self.paths.clone();
+        let database = self.database.clone();
         Box::pin(async move {
             match key.as_str() {
-                "desktop.exitOnClose" => {
-                    tokio::task::spawn_blocking(move || match value {
-                        None => {
-                            let db = storage::open(&paths)?;
-                            Ok(json!(storage::get_exit_on_close(&db)?))
-                        }
-                        Some(raw) => {
-                            let enabled = raw
-                                .as_bool()
-                                .ok_or_else(|| "desktop.exitOnClose must be a boolean".to_owned())?;
-                            let db = storage::open(&paths)?;
-                            storage::set_exit_on_close(&db, enabled)?;
-                            Ok(json!(enabled))
-                        }
-                    })
-                    .await
-                    .map_err(|error| format!("desktop setting task failed: {error}"))?
-                }
+                "desktop.exitOnClose" => match value {
+                    None => database.read(|db| Ok(json!(storage::get_exit_on_close(db)?))).await,
+                    Some(raw) => {
+                        let enabled = raw
+                            .as_bool()
+                            .ok_or_else(|| "desktop.exitOnClose must be a boolean".to_owned())?;
+                        database.write(move |db| storage::set_exit_on_close(db, enabled)).await?;
+                        Ok(json!(enabled))
+                    }
+                },
                 "desktop.showShortcut" => match value {
-                    None => tokio::task::spawn_blocking(move || {
-                        let db = storage::open(&paths)?;
-                        Ok(json!(storage::get_show_shortcut(&db)?))
-                    })
-                    .await
-                    .map_err(|error| format!("desktop setting task failed: {error}"))?,
+                    None => database.read(|db| Ok(json!(storage::get_show_shortcut(db)?))).await,
                     Some(_) => Err(
                         "desktop.showShortcut must be changed in the desktop app settings so the OS registers the shortcut"
                             .to_owned(),
@@ -595,10 +581,9 @@ mod tests {
     #[test]
     fn desktop_setting_reads_and_writes_exit_on_close_and_reports_os_managed_keys() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = HostPaths::new(dir.path().to_path_buf(), dir.path().to_path_buf()).unwrap();
         let shell = NshHostShell {
             cache_dir: dir.path().join("cache"),
-            paths,
+            database: storage::Database::open_in_memory().unwrap(),
         };
         let rt = executor().unwrap();
         rt.block_on(async {

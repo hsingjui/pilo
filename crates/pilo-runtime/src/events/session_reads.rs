@@ -7,7 +7,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use tokio::sync::Mutex;
 
-use crate::{host_paths::HostPaths, session_activity::SessionExternalActivity, storage};
+use crate::{session_activity::SessionExternalActivity, storage};
 use pilo_domain::{Project, SessionReadState};
 
 use crate::{Runtime, pi_workspace, project, session_activity};
@@ -34,7 +34,10 @@ struct SessionCompletion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::{EventBatch, EventQueueLimits};
+    use crate::{
+        events::{EventBatch, EventQueueLimits},
+        host_paths::HostPaths,
+    };
 
     #[test]
     fn completion_worker_runs_without_a_current_or_initialized_runtime() {
@@ -46,13 +49,14 @@ mod tests {
         ));
         let paths = HostPaths::new(root.clone(), root.join("resources")).unwrap();
         let runtime = Runtime::new(paths);
-        let db = storage::open_with_paths(&runtime.paths).unwrap();
-        storage::ensure_local_connection(&db).unwrap();
+        runtime.db.write_blocking(|db| {
+        storage::ensure_local_connection(db)?;
         db.execute_batch(
             "INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
              VALUES('project','local','test','/test','{\"cwd\":\"/test\",\"gitBranch\":null,\"piVersion\":\"test\",\"refreshedAtMs\":0}',0,0);",
         ).unwrap();
-        drop(db);
+        Ok(())
+        }).unwrap();
         let mut stream = runtime.subscribe_events(EventQueueLimits {
             max_events: 16,
             max_bytes: 64 * 1024,
@@ -80,7 +84,10 @@ mod tests {
             completed,
             "timed out waiting for session_read_state_changed"
         );
-        let states = runtime.events.session_read_states().unwrap();
+        let states = runtime
+            .db
+            .read_blocking(storage::list_session_read_states)
+            .unwrap();
         assert_eq!(states.len(), 1);
         assert_eq!(states[0].completed_revision, 1);
         drop(runtime);
@@ -95,27 +102,24 @@ pub(super) struct SessionCompletionQueue {
 }
 
 impl RuntimeEventBus {
-    pub(crate) fn initialize_session_reads(&self, paths: HostPaths) {
+    pub(crate) fn initialize_session_reads(&self, database: storage::Database) {
         *self
-            .session_read_paths
+            .session_read_database
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(paths);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(database);
     }
 
-    fn session_read_paths(&self) -> Result<HostPaths, String> {
-        self.session_read_paths
+    fn session_read_database(&self) -> Result<storage::Database, String> {
+        self.session_read_database
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
             .ok_or_else(|| "session read storage is not initialized".to_owned())
     }
 
-    pub(crate) fn session_read_states(&self) -> Result<Vec<SessionReadState>, String> {
-        storage::list_session_read_states(&storage::open_with_paths(&self.session_read_paths()?)?)
-    }
-
     pub(crate) fn mark_session_read(
         &self,
+        db: &rusqlite::Connection,
         project_id: &str,
         session_path: &str,
         revision: u64,
@@ -123,12 +127,7 @@ impl RuntimeEventBus {
         if revision == 0 || revision > 9_007_199_254_740_991 {
             return Err("session read revision must be a positive safe integer".to_owned());
         }
-        let state = storage::mark_session_read(
-            &storage::open_with_paths(&self.session_read_paths()?)?,
-            project_id,
-            session_path,
-            revision,
-        )?;
+        let state = storage::mark_session_read(db, project_id, session_path, revision)?;
         self.send(RuntimeEventEnvelope::global(
             RuntimeEvent::SessionReadStateChanged {
                 state: state.clone(),
@@ -215,8 +214,10 @@ impl RuntimeEventBus {
         }
         let project = pi_workspace::resolve_session_project_with_paths(
             &runtime.paths,
-            &project::get(runtime, project_id)?,
-        )?;
+            &runtime.db,
+            &project::get_async(runtime, project_id).await?,
+        )
+        .await?;
         if project.default_workspace_pending() {
             return Ok(());
         }
@@ -333,19 +334,23 @@ impl RuntimeEventBus {
                     .collect::<HashSet<_>>();
                 // Read-only: `project::list` also inserts default workspaces, a
                 // write the bootstrap already does and a poll must not repeat.
-                let Ok(projects) =
-                    storage::open(&runtime.paths).and_then(|db| storage::list_projects(&db))
-                else {
+                let Ok(projects) = runtime.db.read(storage::list_projects).await else {
                     continue;
                 };
-                let mut projects = projects
-                    .iter()
-                    .filter_map(|project| {
-                        pi_workspace::resolve_session_project_with_paths(&runtime.paths, project)
-                            .ok()
-                    })
-                    .filter(|project| !project.default_workspace_pending())
-                    .collect::<Vec<_>>();
+                let mut runtime_projects = Vec::new();
+                for project in &projects {
+                    if let Ok(project) = pi_workspace::resolve_session_project_with_paths(
+                        &runtime.paths,
+                        &runtime.db,
+                        project,
+                    )
+                    .await
+                        && !project.default_workspace_pending()
+                    {
+                        runtime_projects.push(project);
+                    }
+                }
+                let mut projects = runtime_projects;
                 {
                     let watchers = runtime.session_watchers.lock().await;
                     projects.retain(|project| {
@@ -367,7 +372,7 @@ impl RuntimeEventBus {
     }
 
     pub(crate) fn record_session_completion(&self, project_id: String, session_path: String) {
-        let Ok(paths) = self.session_read_paths() else {
+        let Ok(database) = self.session_read_database() else {
             return;
         };
         let mut id = [0_u8; 16];
@@ -426,9 +431,9 @@ impl RuntimeEventBus {
                         }
                     }
                 };
-                match storage::open_with_paths(&paths).and_then(|db| {
+                match database.write_blocking(|db| {
                     storage::complete_session_turn(
-                        &db,
+                        db,
                         &completion.project_id,
                         &completion.session_path,
                     )

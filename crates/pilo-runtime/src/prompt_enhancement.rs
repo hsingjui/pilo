@@ -16,7 +16,6 @@ use pilo_domain::{PromptEnhancementModel, PromptEnhancementSettings};
 use super::{
     Runtime, RuntimeEventBus,
     events::{RuntimeEvent, RuntimeEventEnvelope},
-    host_paths::HostPaths,
     storage,
 };
 
@@ -33,26 +32,14 @@ const PROMPT_ENHANCEMENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// both ends instead of a single prefix.
 const MAX_DRAFT_CHARS: usize = 32_000;
 
-pub(crate) fn load(
-    paths: &HostPaths,
-    connection_id: &str,
-) -> Result<PromptEnhancementSettings, String> {
-    storage::get_prompt_enhancement_settings(&storage::open_with_paths(paths)?, connection_id)
-}
-
 pub(crate) fn save(
-    paths: &HostPaths,
+    db: &rusqlite::Connection,
     events: &RuntimeEventBus,
     connection_id: &str,
     enabled: bool,
     model: Option<PromptEnhancementModel>,
 ) -> Result<PromptEnhancementSettings, String> {
-    let settings = storage::set_prompt_enhancement_settings(
-        &storage::open_with_paths(paths)?,
-        connection_id,
-        enabled,
-        model,
-    )?;
+    let settings = storage::set_prompt_enhancement_settings(db, connection_id, enabled, model)?;
     events.send(RuntimeEventEnvelope {
         session_key: None,
         project_id: None,
@@ -153,7 +140,6 @@ fn resolve_model(
 
 pub(crate) async fn enhance(
     runtime: &Runtime,
-    paths: &HostPaths,
     project_id: &str,
     draft: &str,
     model: Option<PromptEnhancementModel>,
@@ -163,8 +149,14 @@ pub(crate) async fn enhance(
         return Err("Draft is empty".to_owned());
     }
 
-    let project = project::get(runtime, project_id)?;
-    let settings = load(paths, &project.connection.id)?;
+    let id = project_id.to_owned();
+    let settings = runtime
+        .db
+        .read(move |db| {
+            let project = project::get_with_connection(db, &id)?;
+            storage::get_prompt_enhancement_settings(db, &project.connection.id)
+        })
+        .await?;
     if !settings.enabled {
         return Err("Prompt enhancement is disabled for this connection".to_owned());
     }
@@ -195,7 +187,9 @@ pub fn prompt_enhancement_settings_get(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<PromptEnhancementSettings, String> {
-    load(&runtime.paths, &connection_id)
+    runtime
+        .db
+        .read_blocking(|db| storage::get_prompt_enhancement_settings(db, &connection_id))
 }
 
 pub fn prompt_enhancement_settings_set(
@@ -204,13 +198,9 @@ pub fn prompt_enhancement_settings_set(
     enabled: bool,
     model: Option<PromptEnhancementModel>,
 ) -> Result<PromptEnhancementSettings, String> {
-    save(
-        &runtime.paths,
-        &runtime.events,
-        &connection_id,
-        enabled,
-        model,
-    )
+    runtime
+        .db
+        .write_blocking(|db| save(db, &runtime.events, &connection_id, enabled, model))
 }
 
 pub async fn prompt_enhance(
@@ -219,7 +209,7 @@ pub async fn prompt_enhance(
     draft: String,
     model: Option<PromptEnhancementModel>,
 ) -> Result<String, String> {
-    enhance(runtime, &runtime.paths, &project_id, &draft, model).await
+    enhance(runtime, &project_id, &draft, model).await
 }
 
 #[cfg(test)]

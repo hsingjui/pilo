@@ -161,33 +161,18 @@ pub(crate) fn update_theme_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host_paths::HostPaths;
     use pilo_domain::theme_tokens::CustomThemeTokens;
     use serde_json::{Value, json};
 
     struct TestDb {
         db: Connection,
-        // Drop the SQLite connection before removing its files (required on Windows).
-        _root: TestDbDir,
     }
-
-    struct TestDbDir(std::path::PathBuf);
 
     impl TestDb {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "pilo-theme-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            let paths = HostPaths::new(root.clone(), root.clone()).unwrap();
-            Self {
-                db: crate::storage::open(&paths).unwrap(),
-                _root: TestDbDir(root),
-            }
+            let db = Connection::open_in_memory().unwrap();
+            super::super::schema::initialize_schema(&db).unwrap();
+            Self { db }
         }
 
         fn store(&self, value: Value) {
@@ -212,12 +197,6 @@ mod tests {
                     |row| row.get(0),
                 )
                 .unwrap()
-        }
-    }
-
-    impl Drop for TestDbDir {
-        fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.0).unwrap();
         }
     }
 

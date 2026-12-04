@@ -1,4 +1,4 @@
-use super::{Runtime, host_paths::HostPaths};
+use super::Runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -105,12 +105,8 @@ pub(crate) fn validate_shortcuts(values: &Map<String, Value>, global: &str) -> R
     Ok(())
 }
 
-pub(crate) fn load(paths: &HostPaths) -> Result<PreferencesSnapshot, String> {
-    storage::get_preferences(&storage::open(paths)?)
-}
-
 pub(crate) fn save(
-    paths: &HostPaths,
+    db: &mut rusqlite::Connection,
     events: &RuntimeEventBus,
     mut patch: Map<String, Value>,
     migrate: bool,
@@ -131,7 +127,7 @@ pub(crate) fn save(
         }
     }
     validate(&patch)?;
-    let snapshot = storage::patch_preferences(&mut storage::open(paths)?, patch, migrate)?;
+    let snapshot = storage::patch_preferences(db, patch, migrate)?;
     events.send(RuntimeEventEnvelope::global(
         RuntimeEvent::PreferencesChanged {
             settings: snapshot.clone(),
@@ -141,7 +137,7 @@ pub(crate) fn save(
 }
 
 pub fn preferences_get(runtime: &Runtime) -> Result<PreferencesSnapshot, String> {
-    load(&runtime.paths)
+    runtime.db.read_blocking(storage::get_preferences)
 }
 
 pub fn preferences_patch(
@@ -149,12 +145,9 @@ pub fn preferences_patch(
     patch: Map<String, Value>,
     initial: Option<bool>,
 ) -> Result<PreferencesSnapshot, String> {
-    save(
-        &runtime.paths,
-        &runtime.events,
-        patch,
-        initial.unwrap_or(false),
-    )
+    runtime
+        .db
+        .write_blocking(|db| save(db, &runtime.events, patch, initial.unwrap_or(false)))
 }
 
 #[cfg(test)]
@@ -220,7 +213,10 @@ mod runtime_tests {
             )
             .is_err()
         );
-        storage::ensure_local_connection(&storage::open(&runtime.paths).unwrap()).unwrap();
+        runtime
+            .db
+            .write_blocking(|db| storage::ensure_local_connection(db))
+            .unwrap();
         assert!(
             cache_keep_alive::cache_keep_alive_settings_list(&runtime, "local".into())
                 .unwrap()

@@ -15,8 +15,8 @@ use super::{
     super::{
         debug_trace::runtime_trace,
         events::{PiProcessState, RuntimeEvent, RuntimeEventEnvelope},
-        host_paths::HostPaths,
         session_api::unarchive_session_on_prompt,
+        storage::Database,
     },
     ChatProcess, ChatSessions,
     turn_projection::{PromptMode, PromptStart},
@@ -203,27 +203,27 @@ impl ChatSessions {
 
     pub(crate) async fn send(
         &self,
-        paths: &HostPaths,
+        database: &Database,
         session_key: &str,
         command: Value,
     ) -> Result<(), String> {
-        self.send_inner(paths, session_key, command, false)
+        self.send_inner(database, session_key, command, false)
             .await
             .map_err(PiCommandError::into_message)
     }
 
     pub(crate) async fn send_when_idle(
         &self,
-        paths: &HostPaths,
+        database: &Database,
         session_key: &str,
         command: Value,
     ) -> Result<(), PiCommandError> {
-        self.send_inner(paths, session_key, command, true).await
+        self.send_inner(database, session_key, command, true).await
     }
 
     async fn send_inner(
         &self,
-        paths: &HostPaths,
+        database: &Database,
         session_key: &str,
         mut command: Value,
         require_idle: bool,
@@ -461,13 +461,11 @@ impl ChatSessions {
             && result.is_ok()
             && let Some(path) = prompt_path
         {
-            let paths = paths.clone();
-            let unarchive = tokio::task::spawn_blocking(move || {
-                unarchive_session_on_prompt(&paths, &process.events, &process.project_id, &path)
-            })
-            .await
-            .map_err(|error| error.to_string())
-            .and_then(|result| result);
+            let unarchive = database
+                .write(move |db| {
+                    unarchive_session_on_prompt(db, &process.events, &process.project_id, &path)
+                })
+                .await;
             if let Err(error) = unarchive {
                 log::warn!(target: "session-index", "failed to unarchive session after prompt: {error}");
             }

@@ -182,8 +182,7 @@ mod tests {
     #[tokio::test]
     async fn failed_prompt_and_compaction_do_not_pin_idle_processes() {
         let sessions = ChatSessions::default();
-        let paths =
-            crate::host_paths::HostPaths::new(std::env::temp_dir(), std::env::temp_dir()).unwrap();
+        let database = crate::storage::Database::open_in_memory().unwrap();
         sessions
             .registry
             .lock()
@@ -193,7 +192,7 @@ mod tests {
         for command in ["prompt", "compact"] {
             assert!(
                 sessions
-                    .send(&paths, "idle", serde_json::json!({ "type": command }))
+                    .send(&database, "idle", serde_json::json!({ "type": command }))
                     .await
                     .is_err()
             );
@@ -208,8 +207,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_a_compaction_while_one_is_active() {
         let sessions = ChatSessions::default();
-        let paths =
-            crate::host_paths::HostPaths::new(std::env::temp_dir(), std::env::temp_dir()).unwrap();
+        let database = crate::storage::Database::open_in_memory().unwrap();
         let compacting = process(0);
         compacting.compacting.store(true, Ordering::Release);
         sessions
@@ -220,7 +218,7 @@ mod tests {
             .insert("compacting".to_owned(), Arc::clone(&compacting));
         let error = sessions
             .send(
-                &paths,
+                &database,
                 "compacting",
                 serde_json::json!({ "type": "compact" }),
             )

@@ -7,8 +7,9 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-use crate::{host_paths::HostPaths, storage};
+use crate::storage;
 use pilo_domain::RemoteDevice;
+use rusqlite::Connection;
 
 const PAIRING_TTL_MS: u64 = 10 * 60 * 1_000;
 const AUTH_CACHE_TOUCH_INTERVAL_MS: u64 = 60 * 1_000;
@@ -62,12 +63,11 @@ pub(crate) fn normalize_device_name(name: Option<&str>) -> String {
     normalized
 }
 
-pub(crate) fn issue_pairing(paths: &HostPaths) -> Result<PairingSecret, String> {
+pub(crate) fn issue_pairing(db: &Connection) -> Result<PairingSecret, String> {
     let now_ms = storage::now_ms();
     let secret = random_secret(32)?;
     let expires_at_ms = now_ms.saturating_add(PAIRING_TTL_MS);
-    let db = storage::open_with_paths(paths)?;
-    storage::replace_remote_pairing(&db, &hash_credential(&secret), expires_at_ms)?;
+    storage::replace_remote_pairing(db, &hash_credential(&secret), expires_at_ms)?;
     Ok(PairingSecret {
         secret,
         expires_at_ms,
@@ -96,7 +96,7 @@ pub(crate) fn create_device(
 /// Fast-path device auth backed by a short-lived in-memory cache keyed by
 /// `(db_path, token_hash)` and invalidated immediately on `auth_generation` bumps.
 pub(crate) fn authenticate_cached(
-    paths: &HostPaths,
+    db: &Connection,
     token: &str,
     auth_generation: u64,
 ) -> Result<Option<RemoteDevice>, String> {
@@ -105,7 +105,9 @@ pub(crate) fn authenticate_cached(
     }
     let now_ms = storage::now_ms();
     let token_hash = hash_credential(token);
-    let db_path = paths.database_path()?;
+    let Some(db_path) = db.path().filter(|path| !path.is_empty()).map(PathBuf::from) else {
+        return storage::authenticate_remote_device(db, &token_hash, now_ms);
+    };
     let cache_key = (db_path, token_hash.clone());
     if let Ok(cache) = auth_cache().lock()
         && let Some(entry) = cache.get(&cache_key)
@@ -115,8 +117,7 @@ pub(crate) fn authenticate_cached(
     {
         return Ok(Some(entry.device.clone()));
     }
-    let db = storage::open_with_paths(paths)?;
-    let device = storage::authenticate_remote_device(&db, &token_hash, now_ms)?;
+    let device = storage::authenticate_remote_device(db, &token_hash, now_ms)?;
     if let Ok(mut cache) = auth_cache().lock() {
         match &device {
             Some(device) => {
@@ -142,9 +143,8 @@ pub(crate) fn authenticate_cached(
 
 /// 把当前设备的有效期重置为从现在起的完整 TTL；token 不变。
 /// 设备已撤销或过期时返回 `None`。
-pub(crate) fn renew_device(paths: &HostPaths, device_id: &str) -> Result<Option<u64>, String> {
-    let mut db = storage::open_with_paths(paths)?;
-    storage::renew_remote_device(&mut db, device_id, storage::DEVICE_TOKEN_TTL_MS)
+pub(crate) fn renew_device(db: &mut Connection, device_id: &str) -> Result<Option<u64>, String> {
+    storage::renew_remote_device(db, device_id, storage::DEVICE_TOKEN_TTL_MS)
 }
 
 #[cfg(test)]

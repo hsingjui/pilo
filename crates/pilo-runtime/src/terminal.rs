@@ -539,16 +539,17 @@ impl TerminalManager {
     }
 
     /// Commits a started terminal if `check` succeeds; returns the session back for closing on error.
-    pub(crate) async fn commit_if<F, E>(
+    pub(crate) async fn commit_if<F, Fut, E>(
         &self,
         mut session: TerminalSession,
         check: F,
     ) -> Result<(), (E, Box<TerminalSession>)>
     where
-        F: FnOnce() -> Result<(), E>,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(), E>>,
     {
         let _gate = self.project_gate.lock().await;
-        if let Err(error) = check() {
+        if let Err(error) = check().await {
             return Err((error, Box::new(session)));
         }
         let retention = *self
@@ -896,17 +897,18 @@ impl TerminalManager {
     }
 
     /// Runs `remove_project` serialized with terminal commits, then closes taken sessions outside locks.
-    pub(crate) async fn remove_project_and_close<T, F>(
+    pub(crate) async fn remove_project_and_close<T, F, Fut>(
         &self,
         project_id: &str,
         remove_project: F,
     ) -> Result<T, String>
     where
-        F: FnOnce() -> Result<T, String>,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, String>>,
     {
         let (result, taken) = {
             let _gate = self.project_gate.lock().await;
-            let result = remove_project()?;
+            let result = remove_project().await?;
             let taken = {
                 let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
                 let ids = state

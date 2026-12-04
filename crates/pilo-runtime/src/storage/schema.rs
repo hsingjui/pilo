@@ -1,57 +1,12 @@
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection as SqliteConnection, Transaction, TransactionBehavior, params};
-
-use super::super::host_paths::HostPaths;
-static INITIALIZED_DATABASES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-pub fn open(paths: &HostPaths) -> Result<SqliteConnection, String> {
-    open_with_paths(paths)
-}
-
-pub(crate) fn open_with_paths(paths: &HostPaths) -> Result<SqliteConnection, String> {
-    let path = paths.database_path()?;
-    let database_existed = path.exists();
-    let connection = SqliteConnection::open(&path)
-        .map_err(|error| format!("failed to open Pilo SQLite index: {error}"))?;
-    connection
-        .busy_timeout(Duration::from_secs(2))
-        .map_err(|error| format!("failed to configure Pilo SQLite busy timeout: {error}"))?;
-    connection
-        .execute_batch(
-            "PRAGMA foreign_keys = ON;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA temp_store = MEMORY;
-             PRAGMA cache_size = -16000;",
-        )
-        .map_err(|error| format!("failed to configure Pilo SQLite connection: {error}"))?;
-    ensure_schema(&path, &connection, !database_existed)?;
-    Ok(connection)
-}
-
-fn ensure_schema(path: &Path, db: &SqliteConnection, force: bool) -> Result<(), String> {
-    let initialized = INITIALIZED_DATABASES.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut initialized = initialized
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !force && initialized.contains(path) {
-        return Ok(());
-    }
-    initialize_schema(db)?;
-    initialized.insert(path.to_owned());
-    Ok(())
 }
 
 pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {

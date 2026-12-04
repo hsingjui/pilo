@@ -86,14 +86,16 @@ async fn gateway_enforces_configured_origins_and_never_rate_limits_device_tokens
         );
     }
     let paired = super::super::auth::create_device(None, "127.0.0.1").unwrap();
-    let db = storage::open_with_paths(&runtime.paths).unwrap();
-    storage::insert_remote_device(
-        &db,
-        &paired.device,
-        &super::super::auth::hash_credential(&paired.token),
-    )
-    .unwrap();
-    drop(db);
+    runtime
+        .db
+        .write_blocking(|db| {
+            storage::insert_remote_device(
+                db,
+                &paired.device,
+                &super::super::auth::hash_credential(&paired.token),
+            )
+        })
+        .unwrap();
     assert_eq!(
         request(
             "/api/v1/auth/device",
@@ -103,6 +105,7 @@ async fn gateway_enforces_configured_origins_and_never_rate_limits_device_tokens
         200
     );
     runtime.remote.stop().await;
+    drop(runtime);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -178,19 +181,28 @@ async fn paired_device_survives_restart_and_revocation_invalidates_cache() {
         (running.pairing.clone(), running.auth_generation.subscribe())
     };
     let (secret, info) = pairing.snapshot().unwrap();
-    let paired = pairing
-        .exchange(
-            &runtime.paths,
-            &secret,
-            &info.addresses[0].address.id,
-            &"a".repeat(64),
-            None,
-            "127.0.0.1",
-        )
-        .ok()
+    let paired = runtime
+        .db
+        .write_blocking(|db| {
+            Ok(pairing
+                .exchange(
+                    db,
+                    &secret,
+                    &info.addresses[0].address.id,
+                    &"a".repeat(64),
+                    None,
+                    "127.0.0.1",
+                )
+                .ok())
+        })
+        .unwrap()
         .unwrap();
     let authenticate = || {
-        super::super::auth::authenticate_cached(&runtime.paths, &paired.token, *generation.borrow())
+        runtime
+            .db
+            .write_blocking(|db| {
+                super::super::auth::authenticate_cached(db, &paired.token, *generation.borrow())
+            })
             .unwrap()
     };
     assert_eq!(authenticate().unwrap().id, paired.device.id);
@@ -201,12 +213,16 @@ async fn paired_device_survives_restart_and_revocation_invalidates_cache() {
         inner.running.as_ref().unwrap().auth_generation.subscribe()
     };
     let check_current = || {
-        super::super::auth::authenticate_cached(
-            &runtime.paths,
-            &paired.token,
-            *current_generation.borrow(),
-        )
-        .unwrap()
+        runtime
+            .db
+            .write_blocking(|db| {
+                super::super::auth::authenticate_cached(
+                    db,
+                    &paired.token,
+                    *current_generation.borrow(),
+                )
+            })
+            .unwrap()
     };
     assert_eq!(check_current().unwrap().id, paired.device.id);
     let cleared = runtime.remote.revoke_all_devices(&runtime).await.unwrap();
@@ -234,13 +250,16 @@ async fn live_websocket_closes_on_revocation() {
     runtime.remote.start(&runtime, 0).await.unwrap();
     let port = runtime.remote.snapshot(&runtime).await.unwrap().port;
     let paired = super::super::auth::create_device(None, "127.0.0.1").unwrap();
-    let db = storage::open_with_paths(&runtime.paths).unwrap();
-    storage::insert_remote_device(
-        &db,
-        &paired.device,
-        &super::super::auth::hash_credential(&paired.token),
-    )
-    .unwrap();
+    runtime
+        .db
+        .write_blocking(|db| {
+            storage::insert_remote_device(
+                db,
+                &paired.device,
+                &super::super::auth::hash_credential(&paired.token),
+            )
+        })
+        .unwrap();
 
     let upgrade = format!(
         "GET /api/v2/events HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n\
@@ -300,8 +319,8 @@ async fn live_websocket_closes_on_revocation() {
         .expect("revoked WebSocket did not close before the periodic auth tick")
         .unwrap();
     assert_eq!(frame, [0x88, 0]);
-    drop(db);
     runtime.remote.stop().await;
+    drop(runtime);
     std::fs::remove_dir_all(root).unwrap();
 }
 

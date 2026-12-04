@@ -49,20 +49,33 @@ fn ensure_ssh_connection(connection: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-pub fn ssh_connection_list(runtime: &Runtime) -> Result<Vec<SshConnectionInfo>, String> {
-    let db = storage::open(&runtime.paths)?;
-    storage::list_connections(&db)?
-        .into_iter()
-        .filter(|connection| matches!(connection.kind, ConnectionKind::Ssh { .. }))
-        .map(|connection| {
-            Ok(SshConnectionInfo {
-                project_count: storage::connection_project_count(&db, &connection.id)?,
-                has_password: credentials::has_ssh_password(&connection.id),
-                local_pi_resources: storage::get_local_pi_resources(&db, &connection.id)?,
-                connection,
-            })
+pub async fn ssh_connection_list(runtime: &Runtime) -> Result<Vec<SshConnectionInfo>, String> {
+    let connections: Vec<SshConnectionInfo> = runtime
+        .db
+        .read(|db| {
+            storage::list_connections(db)?
+                .into_iter()
+                .filter(|connection| matches!(connection.kind, ConnectionKind::Ssh { .. }))
+                .map(|connection| {
+                    Ok(SshConnectionInfo {
+                        project_count: storage::connection_project_count(db, &connection.id)?,
+                        has_password: false,
+                        local_pi_resources: storage::get_local_pi_resources(db, &connection.id)?,
+                        connection,
+                    })
+                })
+                .collect()
         })
-        .collect()
+        .await?;
+    tokio::task::spawn_blocking(move || {
+        let mut connections = connections;
+        for info in &mut connections {
+            info.has_password = credentials::has_ssh_password(&info.connection.id);
+        }
+        connections
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 pub async fn ssh_connection_save(
@@ -84,38 +97,44 @@ pub async fn ssh_connection_save(
         return Err("SSH password is required".to_owned());
     }
     let _policy = runtime.pi_resource_policy.write().await;
-    let current = {
-        let db = storage::open(&runtime.paths)?;
-        storage::get_local_pi_resources(&db, &request.connection.id)?
-    };
+    let id = request.connection.id.clone();
+    let current = runtime
+        .db
+        .read(move |db| storage::get_local_pi_resources(db, &id))
+        .await?;
     let enabled = request.connection.pi_runtime == pilo_domain::PiRuntime::Local
         && request.local_pi_resources.unwrap_or(current);
     if current != enabled {
         crate::pi_workspace::stop_for_resource_change(
-            &runtime.paths,
+            &runtime.db,
             &runtime.core,
             &request.connection.id,
         )
         .await?;
     }
-    let mut db = storage::open(&runtime.paths)?;
-    let db = db.transaction().map_err(|error| error.to_string())?;
-    if password_auth {
-        if let Some(password) = request.password.as_deref() {
-            credentials::set_ssh_password(&request.connection.id, password)?;
-        }
-    } else {
-        credentials::delete_ssh_password(&request.connection.id)?;
-    }
-    storage::upsert_connection(&db, &request.connection)?;
-    storage::set_local_pi_resources(&db, &request.connection.id, enabled)?;
-    let info = SshConnectionInfo {
-        project_count: storage::connection_project_count(&db, &request.connection.id)?,
-        has_password: credentials::has_ssh_password(&request.connection.id),
-        local_pi_resources: enabled,
-        connection: request.connection,
-    };
-    db.commit().map_err(|error| error.to_string())?;
+    let info = runtime
+        .db
+        .write(move |db| {
+            let db = db.transaction().map_err(|error| error.to_string())?;
+            if password_auth {
+                if let Some(password) = request.password.as_deref() {
+                    credentials::set_ssh_password(&request.connection.id, password)?;
+                }
+            } else {
+                credentials::delete_ssh_password(&request.connection.id)?;
+            }
+            storage::upsert_connection(&db, &request.connection)?;
+            storage::set_local_pi_resources(&db, &request.connection.id, enabled)?;
+            let info = SshConnectionInfo {
+                project_count: storage::connection_project_count(&db, &request.connection.id)?,
+                has_password: credentials::has_ssh_password(&request.connection.id),
+                local_pi_resources: enabled,
+                connection: request.connection,
+            };
+            db.commit().map_err(|error| error.to_string())?;
+            Ok(info)
+        })
+        .await?;
     crate::connection_models::invalidate(&info.connection.id);
     runtime
         .events
@@ -125,30 +144,38 @@ pub async fn ssh_connection_save(
     Ok(info)
 }
 
-pub fn ssh_connection_password_get(
+pub async fn ssh_connection_password_get(
     runtime: &Runtime,
     id: String,
 ) -> Result<Option<String>, String> {
-    let db = storage::open(&runtime.paths)?;
-    let connection = storage::get_connection(&db, id.trim())?
+    let lookup = id.trim().to_owned();
+    let connection = runtime
+        .db
+        .read(move |db| storage::get_connection(db, &lookup))
+        .await?
         .ok_or_else(|| format!("SSH connection '{id}' was not found"))?;
     ensure_ssh_connection(&connection)?;
-    Ok(credentials::get_ssh_password(&connection.id).ok())
+    tokio::task::spawn_blocking(move || credentials::get_ssh_password(&connection.id).ok())
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub async fn ssh_connection_remove(runtime: &Runtime, id: String) -> Result<(), String> {
     let _policy = runtime.pi_resource_policy.write().await;
     stop_connection_projects(runtime, &id).await?;
-    let project_ids = {
-        let db = storage::open(&runtime.paths)?;
-        storage::list_projects(&db)?
-            .into_iter()
-            .filter(|project| project.connection.id == id)
-            .map(|project| project.id)
-            .collect::<Vec<_>>()
-    };
-    let db = storage::open(&runtime.paths)?;
-    storage::remove_connection(&db, &id)?;
+    let removed_id = id.clone();
+    let project_ids = runtime
+        .db
+        .write(move |db| {
+            let project_ids = storage::list_projects(db)?
+                .into_iter()
+                .filter(|project| project.connection.id == removed_id)
+                .map(|project| project.id)
+                .collect::<Vec<_>>();
+            storage::remove_connection(db, &removed_id)?;
+            Ok(project_ids)
+        })
+        .await?;
     credentials::delete_ssh_password(&id)?;
     for project_id in project_ids {
         let _ = crate::pi_workspace::remove_session_anchor(&runtime.paths, &project_id);
@@ -166,9 +193,13 @@ pub async fn ssh_connection_test(
     runtime: &Runtime,
     id: String,
 ) -> Result<ConnectionTestResult, String> {
-    let db = storage::open(&runtime.paths)?;
-    let connection = storage::get_connection(&db, &id)?
-        .ok_or_else(|| format!("SSH connection '{id}' was not found"))?;
+    let connection = runtime
+        .db
+        .read(move |db| {
+            storage::get_connection(db, &id)?
+                .ok_or_else(|| format!("SSH connection '{id}' was not found"))
+        })
+        .await?;
     ensure_ssh_connection(&connection)?;
     connection_test_result(runtime.servers.test_connection(&connection).await?)
 }

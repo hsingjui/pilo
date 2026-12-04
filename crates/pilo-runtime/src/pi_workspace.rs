@@ -14,21 +14,29 @@ pub(crate) async fn set_local_pi_resources(
     enabled: bool,
 ) -> Result<(), String> {
     let _policy = runtime.pi_resource_policy.write().await;
-    {
-        let db = storage::open(&runtime.paths)?;
-        let connection = storage::get_connection(&db, connection_id)?
-            .ok_or_else(|| "SSH connection not found".to_owned())?;
-        if connection.pi_runtime != PiRuntime::Local
-            || !matches!(connection.kind, ConnectionKind::Ssh { .. })
-        {
-            return Err("This setting requires an SSH connection using local Pi".to_owned());
-        }
-        if storage::get_local_pi_resources(&db, connection_id)? == enabled {
-            return Ok(());
-        }
+    let id = connection_id.to_owned();
+    let current = runtime
+        .db
+        .read(move |db| {
+            let connection = storage::get_connection(db, &id)?
+                .ok_or_else(|| "SSH connection not found".to_owned())?;
+            if connection.pi_runtime != PiRuntime::Local
+                || !matches!(connection.kind, ConnectionKind::Ssh { .. })
+            {
+                return Err("This setting requires an SSH connection using local Pi".to_owned());
+            }
+            storage::get_local_pi_resources(db, &id)
+        })
+        .await?;
+    if current == enabled {
+        return Ok(());
     }
-    stop_for_resource_change(&runtime.paths, runtime, connection_id).await?;
-    storage::set_local_pi_resources(&storage::open(&runtime.paths)?, connection_id, enabled)?;
+    stop_for_resource_change(&runtime.db, runtime, connection_id).await?;
+    let id = connection_id.to_owned();
+    runtime
+        .db
+        .write(move |db| storage::set_local_pi_resources(db, &id, enabled))
+        .await?;
     runtime
         .events
         .send(super::events::RuntimeEventEnvelope::global(
@@ -38,11 +46,13 @@ pub(crate) async fn set_local_pi_resources(
 }
 
 pub(crate) async fn stop_for_resource_change(
-    paths: &HostPaths,
+    database: &storage::Database,
     runtime: &super::PiloRuntime,
     connection_id: &str,
 ) -> Result<(), String> {
-    let projects = storage::list_projects(&storage::open(paths)?)?
+    let projects = database
+        .read(storage::list_projects)
+        .await?
         .into_iter()
         .filter(|project| project.connection.id == connection_id)
         .map(|project| project.id)
@@ -70,8 +80,9 @@ pub(crate) struct PiRuntimeProfile {
     pub disable_context_files: bool,
 }
 
-pub(crate) fn resolve_session_project_with_paths(
+pub(crate) async fn resolve_session_project_with_paths(
     paths: &HostPaths,
+    database: &storage::Database,
     project: &Project,
 ) -> Result<Project, String> {
     if project.default_workspace_pending() {
@@ -79,16 +90,17 @@ pub(crate) fn resolve_session_project_with_paths(
     }
     match project.connection.pi_runtime {
         PiRuntime::Workspace => Ok(normalize_local_pi_project(project.clone())),
-        PiRuntime::Local => local_runtime_project(paths, project),
+        PiRuntime::Local => local_runtime_project(paths, database, project).await,
     }
 }
 
 pub(crate) async fn resolve_checked_pi_runtime_with_paths(
     paths: &HostPaths,
+    database: &storage::Database,
     project: &Project,
     extensions: Vec<String>,
 ) -> Result<PiRuntimeProfile, String> {
-    let profile = resolve_pi_runtime_with_paths(paths, project, extensions)?;
+    let profile = resolve_pi_runtime_with_paths(paths, database, project, extensions).await?;
     if let (ConnectionKind::Ssh { target }, [BuiltinExtension::SshWorkspace { config }]) = (
         &project.connection.kind,
         profile.builtin_extensions.as_slice(),
@@ -98,8 +110,9 @@ pub(crate) async fn resolve_checked_pi_runtime_with_paths(
     Ok(profile)
 }
 
-fn resolve_pi_runtime_with_paths(
+async fn resolve_pi_runtime_with_paths(
     paths: &HostPaths,
+    database: &storage::Database,
     project: &Project,
     extensions: Vec<String>,
 ) -> Result<PiRuntimeProfile, String> {
@@ -113,7 +126,7 @@ fn resolve_pi_runtime_with_paths(
             disable_context_files: false,
         }),
         PiRuntime::Local => {
-            let runtime_project = local_runtime_project(paths, project)?;
+            let runtime_project = local_runtime_project(paths, database, project).await?;
             let ConnectionKind::Ssh { target } = &project.connection.kind else {
                 return Err("Local Pi with a remote workspace requires an SSH project".to_owned());
             };
@@ -123,10 +136,10 @@ fn resolve_pi_runtime_with_paths(
                         .to_owned(),
                 );
             }
-            let local_pi_resources = storage::get_local_pi_resources(
-                &storage::open_with_paths(paths)?,
-                &project.connection.id,
-            )?;
+            let id = project.connection.id.clone();
+            let local_pi_resources = database
+                .read(move |db| storage::get_local_pi_resources(db, &id))
+                .await?;
             let config = SshWorkspaceConfig {
                 label: project.connection.name.clone(),
                 remote_cwd: project.path.clone(),
@@ -146,12 +159,17 @@ fn resolve_pi_runtime_with_paths(
     }
 }
 
-fn local_runtime_project(paths: &HostPaths, project: &Project) -> Result<Project, String> {
+async fn local_runtime_project(
+    paths: &HostPaths,
+    database: &storage::Database,
+    project: &Project,
+) -> Result<Project, String> {
     if !matches!(project.connection.kind, ConnectionKind::Ssh { .. }) {
         return Err("Local Pi runtime is only valid for SSH projects".to_owned());
     }
-    let db = storage::open_with_paths(paths)?;
-    let local_connection = storage::ensure_local_connection(&db)?;
+    let local_connection = database
+        .write(|db| storage::ensure_local_connection(db))
+        .await?;
     let path = local_session_anchor(paths, &project.id)?;
     let mut runtime_project = project.clone();
     runtime_project.path = path.to_string_lossy().into_owned();
@@ -227,27 +245,31 @@ mod tests {
         }
     }
 
-    fn assert_workspace_adapters(project: &Project, expected_path: &str) {
+    async fn assert_workspace_adapters(project: &Project, expected_path: &str) {
         // Workspace adapters must not need a database or touch this directory.
         let paths = HostPaths::for_test("unused-pi-workspace-test".into());
+        let db = storage::Database::deferred(paths.clone());
         let mut expected = project.clone();
         expected.path = expected_path.to_owned();
         expected.metadata.cwd = expected_path.to_owned();
 
         assert_eq!(
-            resolve_session_project_with_paths(&paths, project).unwrap(),
+            resolve_session_project_with_paths(&paths, &db, project)
+                .await
+                .unwrap(),
             expected
         );
         assert_eq!(
-            resolve_pi_runtime_with_paths(&paths, project, Vec::new())
+            resolve_pi_runtime_with_paths(&paths, &db, project, Vec::new())
+                .await
                 .unwrap()
                 .project,
             expected
         );
     }
 
-    #[test]
-    fn local_workspace_adapters_agree_on_pi_cwd_without_changing_identity() {
+    #[tokio::test]
+    async fn local_workspace_adapters_agree_on_pi_cwd_without_changing_identity() {
         for (path, windows_path) in [
             (r"D:\work", r"D:\work"),
             (r"\\?\D:\work", r"D:\work"),
@@ -257,12 +279,12 @@ mod tests {
         ] {
             let project = test_project(ConnectionKind::Local, path);
             let expected_path = if cfg!(windows) { windows_path } else { path };
-            assert_workspace_adapters(&project, expected_path);
+            assert_workspace_adapters(&project, expected_path).await;
         }
     }
 
-    #[test]
-    fn remote_workspace_adapters_leave_paths_unchanged() {
+    #[tokio::test]
+    async fn remote_workspace_adapters_leave_paths_unchanged() {
         for kind in [
             ConnectionKind::Wsl {
                 distro: "Debian".to_owned(),
@@ -276,7 +298,7 @@ mod tests {
         ] {
             for path in ["/srv/work", r"\\?\D:\work", r"\\?\UNC\host\share\work"] {
                 let project = test_project(kind.clone(), path);
-                assert_workspace_adapters(&project, path);
+                assert_workspace_adapters(&project, path).await;
             }
         }
     }

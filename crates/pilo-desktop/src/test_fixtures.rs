@@ -1,9 +1,10 @@
 use std::{
+    collections::HashMap,
     fs::{self, DirBuilder, OpenOptions},
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -12,7 +13,16 @@ use nsh_core::prelude::*;
 use pilo_domain::{
     ConnectionNamingModel, Project, ProjectMetadata, ProjectModelCache, SessionIndexEntry,
 };
-use pilo_runtime::{host_paths::HostPaths, storage};
+use pilo_runtime::storage::{self, Database};
+
+fn databases() -> &'static Mutex<HashMap<PathBuf, Database>> {
+    static FIXTURES: OnceLock<Mutex<HashMap<PathBuf, Database>>> = OnceLock::new();
+    FIXTURES.get_or_init(Mutex::default)
+}
+
+pub(crate) fn database(path: &Path) -> Option<Database> {
+    databases().lock().unwrap().get(path).cloned()
+}
 
 pub(crate) fn register(registry: &mut Registry) {
     registry.module::<ImageFixture>();
@@ -47,13 +57,14 @@ impl ImageFixture {
 
 /// An isolated data directory owned by the native bootstrap fixture.
 #[class]
-struct BootstrapFixture(PathBuf);
+struct BootstrapFixture(PathBuf, Database);
 
 #[class]
 impl BootstrapFixture {
     /// Creates fixture storage without touching the installed application's data.
     pub fn new() -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        let db = Database::open_in_memory()?;
         let root = std::env::temp_dir();
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = DirBuilder::new();
@@ -66,7 +77,10 @@ impl BootstrapFixture {
             let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!("pilo-nsh-test-{}-{sequence}", std::process::id()));
             match builder.create(&path) {
-                Ok(()) => return Ok(Self(path)),
+                Ok(()) => {
+                    databases().lock().unwrap().insert(path.clone(), db.clone());
+                    return Ok(Self(path, db));
+                }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error.to_string()),
             }
@@ -80,7 +94,6 @@ impl BootstrapFixture {
 
     /// Seeds appearance settings from before the Host stored theme tokens.
     pub fn seed_legacy_theme_settings(&self, css: String) -> Result<(), String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
         let settings = serde_json::json!({
             "revision": 7,
             "themeFamily": "custom",
@@ -88,19 +101,18 @@ impl BootstrapFixture {
             "themeCustomName": "Legacy",
             "savedCustomThemes": [{ "name": "Legacy", "css": css }],
         });
-        storage::open(&paths)?
-            .execute(
+        self.1.write_blocking(|db| {
+            db.execute(
                 "INSERT INTO theme_settings (id, settings_json) VALUES (1, ?1)",
                 [settings.to_string()],
             )
             .map_err(|error| error.to_string())?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Seeds a saved project catalog without starting Pi.
     pub fn seed_model_cache(&self, project_id: String) -> Result<(), String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
-        let db = storage::open(&paths)?;
         let model = serde_json::json!({
             "id": "workspace-model",
             "name": "Workspace Model",
@@ -109,50 +121,52 @@ impl BootstrapFixture {
             "scopeOrder": 0,
             "scopeThinkingLevel": "low",
         });
-        storage::upsert_project_model_cache(
-            &db,
-            &ProjectModelCache {
-                project_id,
-                models: vec![model.clone()],
-                commands: Some(vec![serde_json::json!({
-                    "name": "fixture-command",
-                    "source": "extension",
-                    "sourceInfo": {
-                        "path": "fixture-command.ts",
-                        "source": "local",
-                        "scope": "project",
-                        "origin": "top-level",
-                    },
-                })]),
-                default_model: Some(model),
-                default_thinking_level: Some("medium".into()),
-                refreshed_at_ms: 123,
-            },
-        )
+        self.1.write_blocking(|db| {
+            storage::upsert_project_model_cache(
+                db,
+                &ProjectModelCache {
+                    project_id,
+                    models: vec![model.clone()],
+                    commands: Some(vec![serde_json::json!({
+                        "name": "fixture-command",
+                        "source": "extension",
+                        "sourceInfo": {
+                            "path": "fixture-command.ts",
+                            "source": "local",
+                            "scope": "project",
+                            "origin": "top-level",
+                        },
+                    })]),
+                    default_model: Some(model),
+                    default_thinking_level: Some("medium".into()),
+                    refreshed_at_ms: 123,
+                },
+            )
+        })
     }
 
     /// Seeds a model scope from before the Host stored default markers.
     pub fn seed_legacy_model_scope(&self, project_id: String) -> Result<(), String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
         let models = serde_json::json!([{
             "provider": "fixture",
             "modelId": "saved-model",
             "thinkingLevel": "high",
         }]);
-        storage::open(&paths)?
-            .execute(
+        self.1.write_blocking(|db| {
+            db.execute(
                 "INSERT INTO project_model_scopes (project_id, models_json, updated_at_ms)
                  VALUES (?1, ?2, 123)",
                 [project_id, models.to_string()],
             )
             .map_err(|error| error.to_string())?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Seeds two local model policies in reverse catalog order.
     pub fn seed_cache_keep_alive_settings(&self) -> Result<(), String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
-        storage::open(&paths)?
+        self.1.write_blocking(|db| {
+            db
             .execute(
                 "INSERT INTO model_cache_keep_alive_settings
                  (connection_id, provider, model_id, enabled, cache_ttl_seconds, idle_keep_alive_seconds, updated_at_ms)
@@ -161,79 +175,79 @@ impl BootstrapFixture {
                 [],
             )
             .map_err(|error| error.to_string())?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Seeds enabled next-prompt settings for the local connection.
     pub fn seed_next_prompt_settings(&self) -> Result<(), String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
-        storage::open(&paths)?
-            .execute(
+        self.1.write_blocking(|db| {
+            db.execute(
                 "INSERT INTO connection_next_prompt_settings
                  (connection_id, enabled, provider, model_id, updated_at_ms)
                  VALUES ('local', 1, 'fixture', 'prediction', 123)",
                 [],
             )
             .map_err(|error| error.to_string())?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Seeds enabled prompt enhancement settings for the local connection.
     pub fn seed_prompt_enhancement_settings(&self) -> Result<(), String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
-        storage::open(&paths)?
-            .execute(
+        self.1.write_blocking(|db| {
+            db.execute(
                 "INSERT INTO connection_prompt_enhancement_settings
                  (connection_id, enabled, provider, model_id, updated_at_ms)
                  VALUES ('local', 1, 'fixture', 'rewrite', 123)",
                 [],
             )
             .map_err(|error| error.to_string())?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Saves an indexed session for a fixture project without starting Pi.
     pub fn seed_indexed_session(&self, project_id: String, cwd: String) -> Result<(), String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
-        let db = storage::open(&paths)?;
-        storage::upsert_session(
-            &db,
-            &SessionIndexEntry {
-                connection_id: "local".into(),
-                project_id,
-                pi_session_id: "saved-session".into(),
-                session_path: self
-                    .0
-                    .join("saved-session.jsonl")
-                    .to_string_lossy()
-                    .into_owned(),
-                name: Some("Saved session".into()),
-                cwd,
-                created_at: "2026-01-01T00:00:00Z".into(),
-                updated_at: "2026-01-01T00:00:01Z".into(),
-                message_count: 1,
-                last_message_at: Some("2026-01-01T00:00:01Z".into()),
-                first_user_message_preview: None,
-                file_size: 100,
-                file_mtime_ns: 1_767_225_601_000_000_001,
-                last_offset: 100,
-                indexed_at_ms: 1_767_225_601_000,
-                pinned: false,
-                title_override: None,
-                archived_at: None,
-            },
-        )
+        self.1.write_blocking(|db| {
+            storage::upsert_session(
+                db,
+                &SessionIndexEntry {
+                    connection_id: "local".into(),
+                    project_id,
+                    pi_session_id: "saved-session".into(),
+                    session_path: self
+                        .0
+                        .join("saved-session.jsonl")
+                        .to_string_lossy()
+                        .into_owned(),
+                    name: Some("Saved session".into()),
+                    cwd,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                    updated_at: "2026-01-01T00:00:01Z".into(),
+                    message_count: 1,
+                    last_message_at: Some("2026-01-01T00:00:01Z".into()),
+                    first_user_message_preview: None,
+                    file_size: 100,
+                    file_mtime_ns: 1_767_225_601_000_000_001,
+                    last_offset: 100,
+                    indexed_at_ms: 1_767_225_601_000,
+                    pinned: false,
+                    title_override: None,
+                    archived_at: None,
+                },
+            )
+        })
     }
 
     /// Records a fixture session with two completed turns and no acknowledgment.
     pub fn seed_session_read_state(&self, project_id: String) -> Result<String, String> {
-        let paths = HostPaths::new(self.0.clone(), self.0.clone())?;
-        let mut db = storage::open(&paths)?;
         let session_path = self
             .0
             .join("read-state-session.jsonl")
             .to_string_lossy()
             .into_owned();
+        self.1.write_blocking(|db| {
         let transaction = db.transaction().map_err(|error| error.to_string())?;
         transaction
             .execute(
@@ -249,11 +263,13 @@ impl BootstrapFixture {
             .map_err(|error| error.to_string())?;
         transaction.commit().map_err(|error| error.to_string())?;
         Ok(session_path)
+        })
     }
 }
 
 impl Drop for BootstrapFixture {
     fn drop(&mut self) {
+        databases().lock().unwrap().remove(&self.0);
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -285,26 +301,26 @@ impl SessionFilesFixture {
     /// Creates a fixture project plus a uniquely named session file.
     pub fn new(jsonl: String) -> Result<Self, String> {
         let storage = BootstrapFixture::new()?;
-        let paths = HostPaths::new(storage.0.clone(), storage.0.clone())?;
-        let db = storage::open(&paths)?;
         let cwd = storage.data_dir();
-        storage::upsert_project(
-            &db,
-            &Project {
-                id: "session-files".into(),
-                name: "Session files fixture".into(),
-                path: cwd.clone(),
-                connection: storage::ensure_local_connection(&db)?,
-                metadata: ProjectMetadata {
-                    cwd: cwd.clone(),
-                    git_branch: None,
-                    pi_version: "test".into(),
-                    refreshed_at_ms: 1,
+        storage.1.write_blocking(|db| {
+            storage::upsert_project(
+                db,
+                &Project {
+                    id: "session-files".into(),
+                    name: "Session files fixture".into(),
+                    path: cwd.clone(),
+                    connection: storage::ensure_local_connection(db)?,
+                    metadata: ProjectMetadata {
+                        cwd: cwd.clone(),
+                        git_branch: None,
+                        pi_version: "test".into(),
+                        refreshed_at_ms: 1,
+                    },
+                    created_at_ms: 1,
+                    last_opened_at_ms: 1,
                 },
-                created_at_ms: 1,
-                last_opened_at_ms: 1,
-            },
-        )?;
+            )
+        })?;
         fs::write(storage.0.join("fixture.png"), ImageFixture::bytes())
             .map_err(|error| error.to_string())?;
 
@@ -386,32 +402,32 @@ impl ChatFixture {
     /// Seeds a test project, optionally using the installed Pi for a real smoke test.
     pub fn new(real_pi: bool) -> Result<Self, String> {
         let data = BootstrapFixture::new()?;
-        let paths = HostPaths::new(data.0.clone(), data.0.clone())?;
-        let db = storage::open(&paths)?;
-        let mut connection = storage::ensure_local_connection(&db)?;
-        if !real_pi {
-            let pi = write_fixture_pi(&data.0)?;
-            connection.pi_executable = Some(pi.to_string_lossy().into_owned());
-            storage::upsert_connection(&db, &connection)?;
-        }
+        let pi = (!real_pi).then(|| write_fixture_pi(&data.0)).transpose()?;
         let cwd = data.data_dir();
-        storage::upsert_project(
-            &db,
-            &Project {
-                id: "chat-fixture".into(),
-                name: "Chat fixture".into(),
-                path: cwd.clone(),
-                connection,
-                metadata: ProjectMetadata {
-                    cwd,
-                    git_branch: None,
-                    pi_version: "test".into(),
-                    refreshed_at_ms: 1,
+        data.1.write_blocking(|db| {
+            let mut connection = storage::ensure_local_connection(db)?;
+            if let Some(pi) = pi {
+                connection.pi_executable = Some(pi.to_string_lossy().into_owned());
+                storage::upsert_connection(db, &connection)?;
+            }
+            storage::upsert_project(
+                db,
+                &Project {
+                    id: "chat-fixture".into(),
+                    name: "Chat fixture".into(),
+                    path: cwd.clone(),
+                    connection,
+                    metadata: ProjectMetadata {
+                        cwd,
+                        git_branch: None,
+                        pi_version: "test".into(),
+                        refreshed_at_ms: 1,
+                    },
+                    created_at_ms: 1,
+                    last_opened_at_ms: 1,
                 },
-                created_at_ms: 1,
-                last_opened_at_ms: 1,
-            },
-        )?;
+            )
+        })?;
         Ok(Self {
             storage: data,
             transcript: Mutex::new(None),
@@ -446,18 +462,17 @@ impl ChatFixture {
 
     /// Selects the synthetic Pi naming model for this fixture connection.
     pub fn configure_naming_model(&self) -> Result<(), String> {
-        let dir = &self.storage.0;
-        let paths = HostPaths::new(dir.clone(), dir.clone())?;
-        let db = storage::open(&paths)?;
-        let connection = storage::ensure_local_connection(&db)?;
-        storage::upsert_connection_naming_model(
-            &db,
-            &ConnectionNamingModel {
-                connection_id: connection.id,
-                provider: "fixture".into(),
-                model_id: "naming".into(),
-            },
-        )
+        self.storage.1.write_blocking(|db| {
+            let connection = storage::ensure_local_connection(db)?;
+            storage::upsert_connection_naming_model(
+                db,
+                &ConnectionNamingModel {
+                    connection_id: connection.id,
+                    provider: "fixture".into(),
+                    model_id: "naming".into(),
+                },
+            )
+        })
     }
 
     /// Checks whether the local Pi child reported by the fixture is still alive.

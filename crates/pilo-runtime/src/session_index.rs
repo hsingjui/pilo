@@ -173,31 +173,34 @@ fn write_transaction(db: &mut SqliteConnection) -> Result<Transaction<'_>, Strin
         .map_err(|error| error.to_string())
 }
 
-pub fn list_cached(
-    host_paths: &HostPaths,
-    project_id: &str,
-) -> Result<Vec<SessionIndexEntry>, String> {
-    storage::list_sessions(&storage::open(host_paths)?, project_id)
-}
-
 pub(crate) async fn reconcile(
     host_paths: &HostPaths,
+    database: &storage::Database,
     client: SessionScanClient<'_>,
     project: &Project,
 ) -> Result<SessionReconcileWork, String> {
+    let id = project.id.clone();
     if project.default_workspace_pending() {
         return Ok(SessionReconcileWork {
             result: SessionReconcileResult {
-                sessions: list_cached(host_paths, &project.id)?,
+                sessions: database
+                    .read(move |db| storage::list_sessions(db, &id))
+                    .await?,
                 ..SessionReconcileResult::default()
             },
             deferred_paths: Vec::new(),
         });
     }
-    let session_project = pi_workspace::resolve_session_project_with_paths(host_paths, project)?;
-    let mut db = storage::open(host_paths)?;
-    let cached = storage::list_sessions(&db, &project.id)?;
-    let name_scans = storage::session_name_scans(&db, &project.id)?;
+    let session_project =
+        pi_workspace::resolve_session_project_with_paths(host_paths, database, project).await?;
+    let (cached, name_scans) = database
+        .read(move |db| {
+            Ok((
+                storage::list_sessions(db, &id)?,
+                storage::session_name_scans(db, &id)?,
+            ))
+        })
+        .await?;
     let files = scan_files(
         client,
         &session_project,
@@ -207,72 +210,83 @@ pub(crate) async fn reconcile(
         &[],
     )
     .await?;
-    let cached_by_path = cached
-        .iter()
-        .map(|session| (session.session_path.as_str(), session))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut result = SessionReconcileResult::default();
-    let mut seen = Vec::with_capacity(files.len());
-    let mut deferred_paths = Vec::new();
-    let transaction = write_transaction(&mut db)?;
+    let project = project.clone();
+    database
+        .write(move |db| {
+            let cached_by_path = cached
+                .iter()
+                .map(|session| (session.session_path.as_str(), session))
+                .collect::<std::collections::HashMap<_, _>>();
+            let mut result = SessionReconcileResult::default();
+            let mut seen = Vec::with_capacity(files.len());
+            let mut deferred_paths = Vec::new();
+            let transaction = write_transaction(db)?;
 
-    for file in files {
-        let previous = cached_by_path.get(file.path.as_str()).copied();
-        if file.unchanged {
-            if previous.is_some() {
-                seen.push(file.path);
-                result.unchanged += 1;
+            for file in files {
+                let previous = cached_by_path.get(file.path.as_str()).copied();
+                if file.unchanged {
+                    if previous.is_some() {
+                        seen.push(file.path);
+                        result.unchanged += 1;
+                    }
+                    continue;
+                }
+                if file.deferred {
+                    seen.push(file.path.clone());
+                    deferred_paths.push(file.path);
+                    continue;
+                }
+                if file.header.get("type").and_then(Value::as_str) != Some("session")
+                    || file
+                        .header
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                {
+                    // A parse failure is not a deletion; retain the last usable index entry.
+                    if previous.is_some() {
+                        seen.push(file.path);
+                    }
+                    continue;
+                }
+                if !session_cwd_matches(
+                    file.header.get("cwd").and_then(Value::as_str),
+                    &session_project.path,
+                ) {
+                    continue;
+                }
+
+                seen.push(file.path.clone());
+                let name_scan = file.name_scan();
+                let entry = build_index_entry(&project, file, previous)?;
+                storage::upsert_session(&transaction, &entry)?;
+                storage::set_session_name_scan(
+                    &transaction,
+                    &project.id,
+                    &entry.session_path,
+                    name_scan,
+                )?;
+                if previous.is_some() {
+                    result.updated += 1;
+                } else {
+                    result.added += 1;
+                }
             }
-            continue;
-        }
-        if file.deferred {
-            seen.push(file.path.clone());
-            deferred_paths.push(file.path);
-            continue;
-        }
-        if file.header.get("type").and_then(Value::as_str) != Some("session")
-            || file
-                .header
-                .get("id")
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty)
-        {
-            // A parse failure is not a deletion; retain the last usable index entry.
-            if previous.is_some() {
-                seen.push(file.path);
-            }
-            continue;
-        }
-        if !session_cwd_matches(
-            file.header.get("cwd").and_then(Value::as_str),
-            &session_project.path,
-        ) {
-            continue;
-        }
 
-        seen.push(file.path.clone());
-        let name_scan = file.name_scan();
-        let entry = build_index_entry(project, file, previous)?;
-        storage::upsert_session(&transaction, &entry)?;
-        storage::set_session_name_scan(&transaction, &project.id, &entry.session_path, name_scan)?;
-        if previous.is_some() {
-            result.updated += 1;
-        } else {
-            result.added += 1;
-        }
-    }
-
-    result.removed = storage::remove_missing_sessions(&transaction, &project.id, &seen)?;
-    transaction.commit().map_err(|error| error.to_string())?;
-    result.sessions = storage::list_sessions(&db, &project.id)?;
-    Ok(SessionReconcileWork {
-        result,
-        deferred_paths,
-    })
+            result.removed = storage::remove_missing_sessions(&transaction, &project.id, &seen)?;
+            transaction.commit().map_err(|error| error.to_string())?;
+            result.sessions = storage::list_sessions(db, &project.id)?;
+            Ok(SessionReconcileWork {
+                result,
+                deferred_paths,
+            })
+        })
+        .await
 }
 
 pub(crate) async fn reconcile_paths(
     host_paths: &HostPaths,
+    database: &storage::Database,
     client: SessionScanClient<'_>,
     project: &Project,
     paths: &[String],
@@ -281,48 +295,59 @@ pub(crate) async fn reconcile_paths(
     if paths.is_empty() && removed_paths.is_empty() {
         return Ok(0);
     }
-    let session_project = pi_workspace::resolve_session_project_with_paths(host_paths, project)?;
+    let session_project =
+        pi_workspace::resolve_session_project_with_paths(host_paths, database, project).await?;
     let files = if paths.is_empty() {
         Vec::new()
     } else {
         scan_files(client, &session_project, &[], &HashMap::new(), None, paths).await?
     };
-    let mut db = storage::open(host_paths)?;
-    let transaction = write_transaction(&mut db)?;
-    let mut changed = 0_usize;
-    for path in removed_paths {
-        if storage::remove_session_for_project(&transaction, &project.id, path)? {
-            changed += 1;
-        }
-    }
-    for file in files {
-        if file.unchanged || file.deferred {
-            continue;
-        }
-        if file.header.get("type").and_then(Value::as_str) != Some("session")
-            || file
-                .header
-                .get("id")
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty)
-        {
-            continue;
-        }
-        if !session_cwd_matches(
-            file.header.get("cwd").and_then(Value::as_str),
-            &session_project.path,
-        ) {
-            continue;
-        }
-        let previous = storage::get_session(&transaction, &file.path, Some(&project.id))?;
-        let name_scan = file.name_scan();
-        let entry = build_index_entry(project, file, previous.as_ref())?;
-        storage::upsert_session(&transaction, &entry)?;
-        storage::set_session_name_scan(&transaction, &project.id, &entry.session_path, name_scan)?;
-        changed += 1;
-    }
-    transaction.commit().map_err(|error| error.to_string())?;
-    Ok(changed)
+    let project = project.clone();
+    let removed_paths = removed_paths.to_vec();
+    database
+        .write(move |db| {
+            let transaction = write_transaction(db)?;
+            let mut changed = 0_usize;
+            for path in &removed_paths {
+                if storage::remove_session_for_project(&transaction, &project.id, path)? {
+                    changed += 1;
+                }
+            }
+            for file in files {
+                if file.unchanged || file.deferred {
+                    continue;
+                }
+                if file.header.get("type").and_then(Value::as_str) != Some("session")
+                    || file
+                        .header
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                {
+                    continue;
+                }
+                if !session_cwd_matches(
+                    file.header.get("cwd").and_then(Value::as_str),
+                    &session_project.path,
+                ) {
+                    continue;
+                }
+                let previous = storage::get_session(&transaction, &file.path, Some(&project.id))?;
+                let name_scan = file.name_scan();
+                let entry = build_index_entry(&project, file, previous.as_ref())?;
+                storage::upsert_session(&transaction, &entry)?;
+                storage::set_session_name_scan(
+                    &transaction,
+                    &project.id,
+                    &entry.session_path,
+                    name_scan,
+                )?;
+                changed += 1;
+            }
+            transaction.commit().map_err(|error| error.to_string())?;
+            Ok(changed)
+        })
+        .await
 }
 
 async fn scan_files(
@@ -694,40 +719,36 @@ mod tests {
 
     #[test]
     fn name_scan_fingerprints_round_trip_through_the_index() {
-        let root = std::env::temp_dir().join(format!(
-            "pilo-session-name-scans-{}-{}",
-            std::process::id(),
-            storage::now_ms()
-        ));
-        let paths = HostPaths::new(root.clone(), root.join("resources")).unwrap();
-        let db = storage::open(&paths).unwrap();
-        let mut project = test_project();
-        project.connection = storage::ensure_local_connection(&db).unwrap();
-        storage::upsert_project(&db, &project).unwrap();
-        let session = indexed(None, 100, 7);
-        storage::upsert_session(&db, &session).unwrap();
-        assert!(
-            storage::session_name_scans(&db, &project.id)
-                .unwrap()
-                .is_empty()
-        );
+        let db = storage::Database::open_in_memory().unwrap();
+        db.write_blocking(|db| {
+            let mut project = test_project();
+            project.connection = storage::ensure_local_connection(db).unwrap();
+            storage::upsert_project(db, &project).unwrap();
+            let session = indexed(None, 100, 7);
+            storage::upsert_session(db, &session).unwrap();
+            assert!(
+                storage::session_name_scans(db, &project.id)
+                    .unwrap()
+                    .is_empty()
+            );
 
-        storage::set_session_name_scan(&db, &project.id, &session.session_path, Some((100, 7)))
-            .unwrap();
-        // Reindexing the row keeps the fingerprint; only an explicit write replaces it.
-        storage::upsert_session(&db, &session).unwrap();
-        assert_eq!(
-            storage::session_name_scans(&db, &project.id).unwrap(),
-            HashMap::from([(session.session_path.clone(), (100, 7))])
-        );
+            storage::set_session_name_scan(db, &project.id, &session.session_path, Some((100, 7)))
+                .unwrap();
+            // Reindexing the row keeps the fingerprint; only an explicit write replaces it.
+            storage::upsert_session(db, &session).unwrap();
+            assert_eq!(
+                storage::session_name_scans(db, &project.id).unwrap(),
+                HashMap::from([(session.session_path.clone(), (100, 7))])
+            );
 
-        storage::set_session_name_scan(&db, &project.id, &session.session_path, None).unwrap();
-        assert!(
-            storage::session_name_scans(&db, &project.id)
-                .unwrap()
-                .is_empty()
-        );
-        drop(db);
-        std::fs::remove_dir_all(root).unwrap();
+            storage::set_session_name_scan(db, &project.id, &session.session_path, None).unwrap();
+            assert!(
+                storage::session_name_scans(db, &project.id)
+                    .unwrap()
+                    .is_empty()
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 }

@@ -19,24 +19,39 @@ pub async fn connection_models_get(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<Vec<Value>, String> {
-    super::connection_models::load(&runtime.paths, &runtime.core, &connection_id).await
+    super::connection_models::load(runtime, &connection_id).await
 }
 
 pub fn connection_naming_model_list(
     runtime: &Runtime,
 ) -> Result<Vec<ConnectionNamingModel>, String> {
-    storage::list_connection_naming_models(&storage::open(&runtime.paths)?)
+    runtime
+        .db
+        .read_blocking(storage::list_connection_naming_models)
 }
 
 pub fn connection_naming_model_get(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<Option<ConnectionNamingModel>, String> {
-    storage::get_connection_naming_model(&storage::open(&runtime.paths)?, &connection_id)
+    runtime
+        .db
+        .read_blocking(|db| storage::get_connection_naming_model(db, &connection_id))
 }
 
 pub fn connection_naming_model_set(
     runtime: &Runtime,
+    connection_id: String,
+    provider: Option<String>,
+    model_id: Option<String>,
+) -> Result<Option<ConnectionNamingModel>, String> {
+    runtime
+        .db
+        .write_blocking(|db| set_naming_model(db, connection_id, provider, model_id))
+}
+
+pub(crate) fn set_naming_model(
+    db: &rusqlite::Connection,
     connection_id: String,
     provider: Option<String>,
     model_id: Option<String>,
@@ -46,10 +61,9 @@ pub fn connection_naming_model_set(
         return Err("connection id cannot be empty".to_owned());
     }
 
-    let db = storage::open(&runtime.paths)?;
     match (provider, model_id) {
         (None, None) => {
-            storage::clear_connection_naming_model(&db, connection_id)?;
+            storage::clear_connection_naming_model(db, connection_id)?;
             Ok(None)
         }
         (Some(provider), Some(model_id)) => {
@@ -63,28 +77,32 @@ pub fn connection_naming_model_set(
                 provider: provider.to_owned(),
                 model_id: model_id.to_owned(),
             };
-            storage::upsert_connection_naming_model(&db, &model)?;
+            storage::upsert_connection_naming_model(db, &model)?;
             Ok(Some(model))
         }
         _ => Err("provider and model id must be set together".to_owned()),
     }
 }
 
-pub fn connection_shown_in_home_set(
+pub async fn connection_shown_in_home_set(
     runtime: &Runtime,
     id: String,
     shown: bool,
 ) -> Result<Connection, String> {
-    let id = id.trim();
+    let id = id.trim().to_owned();
     if id.is_empty() {
         return Err("connection id is required".to_owned());
     }
-    let db = storage::open(&runtime.paths)?;
-    if !storage::set_connection_shown_in_home(&db, id, shown)? {
-        return Err(format!("Connection '{id}' was not found"));
-    }
-    let connection = storage::get_connection(&db, id)?
-        .ok_or_else(|| format!("Connection '{id}' was not found"))?;
+    let connection = runtime
+        .db
+        .write(move |db| {
+            if !storage::set_connection_shown_in_home(db, &id, shown)? {
+                return Err(format!("Connection '{id}' was not found"));
+            }
+            storage::get_connection(db, &id)?
+                .ok_or_else(|| format!("Connection '{id}' was not found"))
+        })
+        .await?;
     runtime.events.send(RuntimeEventEnvelope::global(
         RuntimeEvent::ConfigurationChanged,
     ));
@@ -92,32 +110,34 @@ pub fn connection_shown_in_home_set(
 }
 
 pub fn local_connection_get(runtime: &Runtime) -> Result<Connection, String> {
-    storage::ensure_local_connection(&storage::open(&runtime.paths)?)
+    runtime
+        .db
+        .write_blocking(|db| storage::ensure_local_connection(db))
 }
 
-pub fn connection_settings_update(
+pub async fn connection_settings_update(
     runtime: &Runtime,
     id: String,
     name: String,
     pi_executable: Option<String>,
 ) -> Result<Connection, String> {
-    let id = id.trim();
-    let name = name.trim();
+    let id = id.trim().to_owned();
+    let name = name.trim().to_owned();
     if id.is_empty() || name.is_empty() {
         return Err("connection id and name are required".to_owned());
     }
-    let db = storage::open(&runtime.paths)?;
-    let mut connection = if id == "local" {
-        storage::ensure_local_connection(&db)?
-    } else {
-        storage::get_connection(&db, id)?
-            .ok_or_else(|| format!("Connection '{id}' was not found"))?
-    };
-    connection.name = name.to_owned();
-    connection.pi_executable = pi_executable
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
-    storage::upsert_connection(&db, &connection)?;
+    let connection = runtime
+        .db
+        .write(move |db| {
+            let mut connection = connection_by_id(db, &id)?;
+            connection.name = name;
+            connection.pi_executable = pi_executable
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            storage::upsert_connection(db, &connection)?;
+            Ok(connection)
+        })
+        .await?;
     crate::connection_models::invalidate(&connection.id);
     runtime.events.send(RuntimeEventEnvelope::global(
         RuntimeEvent::ConfigurationChanged,
@@ -130,13 +150,7 @@ pub async fn connection_pi_probe(
     id: String,
     executable: Option<String>,
 ) -> Result<PiExecutableInfo, String> {
-    let db = storage::open(&runtime.paths)?;
-    let connection = if id == "local" {
-        storage::ensure_local_connection(&db)?
-    } else {
-        storage::get_connection(&db, &id)?
-            .ok_or_else(|| format!("Connection '{id}' was not found"))?
-    };
+    let connection = get_connection(runtime, &id).await?;
     runtime
         .servers
         .request_typed(
@@ -166,12 +180,23 @@ pub struct ConnectionHealth {
     pub pi_error: Option<String>,
 }
 
-fn get_connection(runtime: &Runtime, id: &str) -> Result<Connection, String> {
-    let db = storage::open(&runtime.paths)?;
+async fn get_connection(runtime: &Runtime, id: &str) -> Result<Connection, String> {
+    let id = id.to_owned();
     if id == "local" {
-        storage::ensure_local_connection(&db)
+        runtime
+            .db
+            .write(|db| storage::ensure_local_connection(db))
+            .await
     } else {
-        storage::get_connection(&db, id)?.ok_or_else(|| format!("Connection '{id}' was not found"))
+        runtime.db.read(move |db| connection_by_id(db, &id)).await
+    }
+}
+
+fn connection_by_id(db: &rusqlite::Connection, id: &str) -> Result<Connection, String> {
+    if id == "local" {
+        storage::ensure_local_connection(db)
+    } else {
+        storage::get_connection(db, id)?.ok_or_else(|| format!("Connection '{id}' was not found"))
     }
 }
 
@@ -195,7 +220,7 @@ pub async fn connection_health_get(
     runtime: &Runtime,
     id: String,
 ) -> Result<ConnectionHealth, String> {
-    let connection = get_connection(runtime, id.trim())?;
+    let connection = get_connection(runtime, id.trim()).await?;
     let started = Instant::now();
     if let Err(error) = runtime.servers.client(&connection).await {
         return Ok(ConnectionHealth {
@@ -265,7 +290,10 @@ pub async fn local_connection_test(runtime: &Runtime) -> Result<ConnectionTestRe
 }
 
 async fn stop_connection_projects(runtime: &Runtime, connection_id: &str) -> Result<(), String> {
-    let project_ids = storage::list_projects(&storage::open(&runtime.paths)?)?
+    let project_ids = runtime
+        .db
+        .read(storage::list_projects)
+        .await?
         .into_iter()
         .filter(|project| project.connection.id == connection_id)
         .map(|project| project.id)
@@ -285,18 +313,22 @@ mod tests {
     use super::*;
     use crate::host_paths::HostPaths;
 
-    #[test]
-    fn connection_functions_preserve_catalog_validation_and_empty_lists() {
+    #[tokio::test]
+    async fn connection_functions_preserve_catalog_validation_and_empty_lists() {
         let root =
             std::env::temp_dir().join(format!("pilo-runtime-connections-{}", std::process::id()));
         let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
         assert!(connection_naming_model_list(&runtime).unwrap().is_empty());
-        assert!(ssh::ssh_connection_list(&runtime).unwrap().is_empty());
+        assert!(ssh::ssh_connection_list(&runtime).await.unwrap().is_empty());
         assert!(wsl::wsl_connection_list(&runtime).unwrap().is_empty());
         let local = local_connection_get(&runtime).unwrap();
         assert_eq!(local.id, "local");
-        assert!(wsl::wsl_connection_save(&runtime, local).is_err());
-        assert!(connection_settings_update(&runtime, "".into(), "name".into(), None).is_err());
+        assert!(wsl::wsl_connection_save(&runtime, local).await.is_err());
+        assert!(
+            connection_settings_update(&runtime, "".into(), "name".into(), None)
+                .await
+                .is_err()
+        );
         assert!(
             connection_naming_model_set(&runtime, "local".into(), Some("provider".into()), None)
                 .is_err()

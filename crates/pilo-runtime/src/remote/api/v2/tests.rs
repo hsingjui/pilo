@@ -74,6 +74,7 @@ impl TestHost {
             local.name,
             Some(pi.to_string_lossy().into_owned()),
         )
+        .await
         .unwrap();
         host
     }

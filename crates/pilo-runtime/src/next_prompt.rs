@@ -10,28 +10,18 @@ use super::{
     Runtime, RuntimeEventBus,
     debug_trace::runtime_trace,
     events::{RuntimeEvent, RuntimeEventEnvelope},
-    host_paths::HostPaths,
     pi_event_adapters::adapt_extension_ui_request,
     session_api, session_history, storage,
 };
 
-pub(crate) fn load(paths: &HostPaths, connection_id: &str) -> Result<NextPromptSettings, String> {
-    storage::get_next_prompt_settings(&storage::open_with_paths(paths)?, connection_id)
-}
-
 pub(crate) fn save(
-    paths: &HostPaths,
+    db: &rusqlite::Connection,
     events: &RuntimeEventBus,
     connection_id: &str,
     enabled: bool,
     model: Option<NextPromptModel>,
 ) -> Result<NextPromptSettings, String> {
-    let settings = storage::set_next_prompt_settings(
-        &storage::open_with_paths(paths)?,
-        connection_id,
-        enabled,
-        model,
-    )?;
+    let settings = storage::set_next_prompt_settings(db, connection_id, enabled, model)?;
     events.send(RuntimeEventEnvelope {
         session_key: None,
         project_id: None,
@@ -44,9 +34,8 @@ pub(crate) fn save(
     Ok(settings)
 }
 
-pub(crate) async fn request(
-    paths: &HostPaths,
-    runtime: &PiloRuntime,
+pub async fn next_prompt_request(
+    runtime: &Runtime,
     request: NextPromptRequest,
 ) -> Result<(), String> {
     if request.request_id.is_empty()
@@ -77,12 +66,15 @@ pub(crate) async fn request(
             );
             "prediction session is not running".to_owned()
         })?;
-    let settings = {
-        let db = storage::open_with_paths(paths)?;
-        let project = storage::get_project(&db, &state.project_id)?
-            .ok_or_else(|| "prediction project was not found".to_owned())?;
-        storage::get_next_prompt_settings(&db, &project.connection.id)?
-    };
+    let project_id = state.project_id.clone();
+    let settings = runtime
+        .db
+        .read(move |db| {
+            let project = storage::get_project(db, &project_id)?
+                .ok_or_else(|| "prediction project was not found".to_owned())?;
+            storage::get_next_prompt_settings(db, &project.connection.id)
+        })
+        .await?;
     if !request.cancel && (!settings.enabled || settings.updated_at_ms != request.revision) {
         runtime_trace(
             "next_prompt.reject",
@@ -123,7 +115,9 @@ pub fn next_prompt_settings_get(
     runtime: &Runtime,
     connection_id: String,
 ) -> Result<NextPromptSettings, String> {
-    load(&runtime.paths, &connection_id)
+    runtime
+        .db
+        .read_blocking(|db| storage::get_next_prompt_settings(db, &connection_id))
 }
 
 pub fn next_prompt_settings_set(
@@ -132,13 +126,9 @@ pub fn next_prompt_settings_set(
     enabled: bool,
     model: Option<NextPromptModel>,
 ) -> Result<NextPromptSettings, String> {
-    save(
-        &runtime.paths,
-        &runtime.events,
-        &connection_id,
-        enabled,
-        model,
-    )
+    runtime
+        .db
+        .write_blocking(|db| save(db, &runtime.events, &connection_id, enabled, model))
 }
 
 fn notify(runtime: &Runtime, project_id: &str, session_id: String) {
@@ -160,13 +150,7 @@ async fn saved_session_fingerprint(
     session_path: &str,
     previous: Option<session_history::PredictionFingerprint>,
 ) -> Result<Option<session_history::PredictionFingerprint>, String> {
-    let host = runtime.clone();
-    let project_id = project_id.to_owned();
-    let project = tokio::task::spawn_blocking(move || {
-        session_api::session_runtime_project(&host, &project_id)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let project = session_api::session_runtime_project(runtime, project_id).await?;
     // The index can lag changes made by another Pi process; probe the file itself.
     session_history::prediction_fingerprint(&runtime.servers, &project, session_path, previous)
         .await
@@ -178,14 +162,12 @@ pub async fn next_prompt_get(
     session_id: String,
 ) -> Result<Option<SavedNextPrompt>, String> {
     validate_saved_identity(&session_id, None)?;
-    let paths = runtime.paths.clone();
     let project = project_id.clone();
     let id = session_id.clone();
-    let record = tokio::task::spawn_blocking(move || {
-        storage::get_saved_next_prompt(&storage::open_with_paths(&paths)?, &project, &id)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let record = runtime
+        .db
+        .read(move |db| storage::get_saved_next_prompt(db, &project, &id))
+        .await?;
     let Some(record) = record else {
         return Ok(None);
     };
@@ -201,33 +183,34 @@ pub async fn next_prompt_get(
         return Ok(Some(record.suggestion));
     }
     // A newer result might have arrived during the probe. Remove only this request.
-    let paths = runtime.paths.clone();
-    tokio::task::spawn_blocking(move || {
-        storage::dismiss_saved_next_prompt(
-            &storage::open_with_paths(&paths)?,
-            &project_id,
-            &session_id,
-            &record.suggestion.request_id,
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    runtime
+        .db
+        .write(move |db| {
+            storage::dismiss_saved_next_prompt(
+                db,
+                &project_id,
+                &session_id,
+                &record.suggestion.request_id,
+            )
+        })
+        .await?;
     Ok(None)
 }
 
-pub fn next_prompt_dismiss(
+pub async fn next_prompt_dismiss(
     runtime: &Runtime,
     project_id: String,
     session_id: String,
     request_id: String,
 ) -> Result<(), String> {
     validate_saved_identity(&session_id, Some(&request_id))?;
-    if storage::dismiss_saved_next_prompt(
-        &storage::open_with_paths(&runtime.paths)?,
-        &project_id,
-        &session_id,
-        &request_id,
-    )? {
+    let project = project_id.clone();
+    let session = session_id.clone();
+    if runtime
+        .db
+        .write(move |db| storage::dismiss_saved_next_prompt(db, &project, &session, &request_id))
+        .await?
+    {
         notify(runtime, &project_id, session_id);
     }
     Ok(())
@@ -241,11 +224,4 @@ fn validate_saved_identity(session_id: &str, request_id: Option<&str>) -> Result
         return Err("invalid saved prediction identity".to_owned());
     }
     Ok(())
-}
-
-pub async fn next_prompt_request(
-    runtime: &Runtime,
-    request: NextPromptRequest,
-) -> Result<(), String> {
-    self::request(&runtime.paths, runtime, request).await
 }

@@ -1,23 +1,20 @@
 use super::{RemoteHostState, RemoteServerManager, access};
-use crate::host_paths::HostPaths;
 use crate::{Runtime, storage};
 use pilo_domain::{RemoteAccessAddress, RemoteAccessConfig, RemoteHostConfig};
 use rusqlite::Connection as SqliteConnection;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
 pub(super) async fn read_host_access(
-    paths: &HostPaths,
+    database: &storage::Database,
 ) -> Result<(RemoteHostConfig, storage::StoredRemoteAccess), String> {
-    let paths = paths.clone();
-    tokio::task::spawn_blocking(move || {
-        let db = storage::open_with_paths(&paths)?;
-        Ok((
-            storage::get_remote_host_config(&db)?,
-            storage::get_remote_access_config(&db)?,
-        ))
-    })
-    .await
-    .map_err(|_| "Remote WebUI address task failed".to_owned())?
+    database
+        .write(|db| {
+            Ok((
+                storage::get_remote_host_config(db)?,
+                storage::get_remote_access_config(db)?,
+            ))
+        })
+        .await
 }
 
 pub(super) fn load_access_config(
@@ -100,8 +97,7 @@ impl RemoteServerManager {
     ) -> Result<RemoteHostState, String> {
         let config = access::normalize_config(config)?;
         let _lifecycle = self.lifecycle.lock().await;
-        let paths = runtime.paths.clone();
-        let (host, stored) = read_host_access(&paths).await?;
+        let (host, stored) = read_host_access(&runtime.db).await?;
         let mut inner = self.inner.lock().await;
         let port = inner
             .running
@@ -155,26 +151,23 @@ impl RemoteServerManager {
             };
         let pairing = inner.running.as_ref().map(|r| r.pairing.clone());
         let origins = inner.running.as_ref().map(|r| r.origins.clone());
-        tokio::task::spawn_blocking(move || {
-            let changed = access::targets_changed(&before, &config);
-            if changed && let Some(pairing) = &pairing {
-                pairing.invalidate();
-            }
-            storage::set_remote_access_config(
-                &storage::open_with_paths(&paths)?,
-                &config,
-                &managed_lan_ip,
-            )?;
-            if let Some(origins) = origins {
-                origins.send_replace(config.addresses.clone());
-            }
-            if changed && let Some(pairing) = &pairing {
-                pairing.regenerate(&paths, config.addresses)?;
-            }
-            Ok::<_, String>(())
-        })
-        .await
-        .map_err(|_| "Remote WebUI address task failed".to_owned())??;
+        runtime
+            .db
+            .write(move |db| {
+                let changed = access::targets_changed(&before, &config);
+                if changed && let Some(pairing) = &pairing {
+                    pairing.invalidate();
+                }
+                storage::set_remote_access_config(db, &config, &managed_lan_ip)?;
+                if let Some(origins) = origins {
+                    origins.send_replace(config.addresses.clone());
+                }
+                if changed && let Some(pairing) = &pairing {
+                    pairing.regenerate(db, config.addresses)?;
+                }
+                Ok::<_, String>(())
+            })
+            .await?;
         drop(inner);
         self.snapshot(runtime).await
     }
@@ -185,22 +178,21 @@ impl RemoteServerManager {
         entry_address_id: String,
     ) -> Result<RemoteHostState, String> {
         let _lifecycle = self.lifecycle.lock().await;
-        let paths = runtime.paths.clone();
         let inner = self.inner.lock().await;
         let running = inner
             .running
             .as_ref()
             .ok_or("Remote WebUI is not running")?;
         let lan_base_url = running.lan_base_url.clone();
-        tokio::task::spawn_blocking(move || {
-            let db = storage::open_with_paths(&paths)?;
-            let mut config = load_access_config(&db, lan_base_url.as_deref())?;
-            config.entry_address_id = entry_address_id;
-            let config = access::normalize_config(config)?;
-            storage::set_remote_entry_address(&db, &config.entry_address_id)
-        })
-        .await
-        .map_err(|_| "Remote WebUI address task failed".to_owned())??;
+        runtime
+            .db
+            .write(move |db| {
+                let mut config = load_access_config(db, lan_base_url.as_deref())?;
+                config.entry_address_id = entry_address_id;
+                let config = access::normalize_config(config)?;
+                storage::set_remote_entry_address(db, &config.entry_address_id)
+            })
+            .await?;
         drop(inner);
         self.snapshot(runtime).await
     }

@@ -46,6 +46,7 @@ pub struct Runtime(Arc<RuntimeState>);
 pub struct RuntimeState {
     lifetime: tokio::sync::watch::Sender<()>,
     pub(crate) paths: HostPaths,
+    pub(crate) db: super::storage::Database,
     pub(crate) events: RuntimeEventBus,
     pub(crate) terminal_events: super::terminal::TerminalEventBus,
     shell: OnceLock<Arc<dyn HostShell>>,
@@ -95,10 +96,21 @@ impl Runtime {
     }
 
     pub fn new(paths: HostPaths) -> Self {
+        let db = super::storage::Database::deferred(paths.clone());
+        Self::from_database(paths, db)
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn with_test_database(paths: HostPaths, db: super::storage::Database) -> Self {
+        Self::from_database(paths, db)
+    }
+
+    fn from_database(paths: HostPaths, db: super::storage::Database) -> Self {
         let events = RuntimeEventBus::for_host();
-        events.initialize_session_reads(paths.clone());
+        events.initialize_session_reads(db.clone());
         let runtime = Self(Arc::new(RuntimeState {
             lifetime: tokio::sync::watch::channel(()).0,
+            db,
             paths,
             events,
             terminal_events: super::terminal::TerminalEventBus::default(),
@@ -111,6 +123,10 @@ impl Runtime {
         }));
         runtime.servers.initialize_runtime(&runtime);
         runtime
+    }
+
+    pub fn database(&self) -> &super::storage::Database {
+        &self.db
     }
 
     pub fn with_shell(self, shell: Arc<dyn HostShell>) -> Result<Self, String> {
@@ -198,10 +214,10 @@ impl Runtime {
 pub async fn session_read_states(
     runtime: &Runtime,
 ) -> Result<Vec<pilo_domain::SessionReadState>, String> {
-    let events = runtime.events.clone();
-    tokio::task::spawn_blocking(move || events.session_read_states())
+    runtime
+        .db
+        .read(super::storage::list_session_read_states)
         .await
-        .map_err(|error| format!("failed to load session read states: {error}"))?
 }
 
 pub async fn session_mark_read(
@@ -211,11 +227,10 @@ pub async fn session_mark_read(
     revision: u64,
 ) -> Result<pilo_domain::SessionReadState, String> {
     let events = runtime.events.clone();
-    tokio::task::spawn_blocking(move || {
-        events.mark_session_read(&project_id, &session_path, revision)
-    })
-    .await
-    .map_err(|error| format!("failed to mark session read: {error}"))?
+    runtime
+        .db
+        .write(move |db| events.mark_session_read(db, &project_id, &session_path, revision))
+        .await
 }
 
 #[cfg(test)]
@@ -271,28 +286,32 @@ mod tests {
         let cloned = runtime.clone();
         assert!(Arc::ptr_eq(&runtime.0, &cloned.0));
         assert!(session_read_states(&runtime).await.unwrap().is_empty());
-        let db = super::super::storage::open(&runtime.paths).unwrap();
-        let connection = super::super::storage::ensure_local_connection(&db).unwrap();
-        super::super::storage::upsert_project(
-            &db,
-            &pilo_domain::Project {
-                id: "project".into(),
-                name: "project".into(),
-                path: "/project".into(),
-                connection,
-                metadata: pilo_domain::ProjectMetadata {
-                    cwd: "/project".into(),
-                    git_branch: None,
-                    pi_version: String::new(),
-                    refreshed_at_ms: 0,
-                },
-                created_at_ms: 0,
-                last_opened_at_ms: 0,
-            },
-        )
-        .unwrap();
-        let completed =
-            super::super::storage::complete_session_turn(&db, "project", "session").unwrap();
+        let completed = runtime
+            .db
+            .write(|db| {
+                let connection = super::super::storage::ensure_local_connection(db).unwrap();
+                super::super::storage::upsert_project(
+                    db,
+                    &pilo_domain::Project {
+                        id: "project".into(),
+                        name: "project".into(),
+                        path: "/project".into(),
+                        connection,
+                        metadata: pilo_domain::ProjectMetadata {
+                            cwd: "/project".into(),
+                            git_branch: None,
+                            pi_version: String::new(),
+                            refreshed_at_ms: 0,
+                        },
+                        created_at_ms: 0,
+                        last_opened_at_ms: 0,
+                    },
+                )
+                .unwrap();
+                super::super::storage::complete_session_turn(db, "project", "session")
+            })
+            .await
+            .unwrap();
         let state = session_mark_read(
             &cloned,
             "project".into(),
@@ -328,7 +347,8 @@ mod tests {
             events[0].event.event,
             super::super::events::RuntimeEvent::PreferencesChanged { .. }
         ));
-        drop(db);
+        drop(cloned);
+        drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
