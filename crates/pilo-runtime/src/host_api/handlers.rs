@@ -502,7 +502,7 @@ register! {
         match client_request_id {
             // A prompt with a request id waits for Pi's reply and reaches Pi at most once.
             Some(client_request_id) if command["type"] == "prompt" => {
-                let response = chat_queue::prompt(rt, session_key, command, client_request_id).await.map_err(HostApiError::invalid)?;
+                let response = chat_queue::prompt(rt, session_key, command, client_request_id).await.map_err(session_ops::command_error)?;
                 json(serde_json::json!({ "response": response }))
             }
             _ => json(runtime_api::chat_session_send_rpc(rt, session_key, command).await.map_err(HostApiError::invalid)?),

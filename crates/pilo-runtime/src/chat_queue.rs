@@ -262,8 +262,9 @@ pub(crate) async fn prompt(
     session_key: String,
     command: Value,
     client_request_id: String,
-) -> Result<Value, String> {
-    let request = request_key(&session_key, &client_request_id)?;
+) -> Result<Value, PiCommandError> {
+    let request =
+        request_key(&session_key, &client_request_id).map_err(PiCommandError::NotAccepted)?;
     let runtime_task = runtime.clone();
     runtime
         .chat_sessions
@@ -278,7 +279,6 @@ pub(crate) async fn prompt(
             session_ops::call(&runtime_task, &session_key, command, false).await
         })
         .await
-        .map_err(PiCommandError::into_message)
 }
 
 /// The cache key of one client request; every prompt path for a session shares it.

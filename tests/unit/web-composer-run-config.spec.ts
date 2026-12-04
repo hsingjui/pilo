@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { HostClient } from "@shared/api/host-client";
-import type { RunConfig, RunConfigPartial } from "@shared/api/host-methods";
-import type { PiloClientEventOptions } from "@shared/api/pilo-client";
+import {
+	HostApiError,
+	type RunConfig,
+	type RunConfigPartial,
+} from "@shared/api/host-methods";
 import { ChatRunConfigStore } from "../../app/state/chat-run-config.ts";
 import { WebComposerController } from "../../web/src/composer/web-composer-controller.ts";
 import { HostChatQueueStore } from "../../web/src/remote/host-chat-queue.ts";
@@ -13,9 +16,12 @@ const unused = () => {
 	throw new Error("Unexpected call");
 };
 
-async function setup(t: TestContext, failStart = false) {
+async function setup(
+	t: TestContext,
+	failStart = false,
+	promptError?: HostApiError,
+) {
 	const calls: { method: string; params: unknown }[] = [];
-	const listeners = new Set<PiloClientEventOptions>();
 	const initial = {
 		model: null,
 		thinking: null,
@@ -54,21 +60,8 @@ async function setup(t: TestContext, failStart = false) {
 					if (failStart) throw new Error("Host could not start chat");
 					break;
 				case "chat.rpc": {
-					const { command } = params as { command: { id: string } };
-					for (const listener of listeners) {
-						listener.onMessage({
-							type: "events",
-							events: [
-								{
-									type: "rpc_message",
-									sequence: 1,
-									generation: 1,
-									sessionKey: target.sessionKey,
-									message: { type: "response", id: command.id, success: true },
-								},
-							],
-						});
-					}
+					if (promptError) throw promptError;
+					reply = { response: { disposition: "started" } };
 					break;
 				}
 				default:
@@ -80,11 +73,8 @@ async function setup(t: TestContext, failStart = false) {
 		download: unused,
 		events: () => ({
 			subscribeEvents(options) {
-				listeners.add(options);
 				options.onStatus(true);
-				return () => {
-					listeners.delete(options);
-				};
+				return () => undefined;
 			},
 			subscribeTerminal: unused,
 		}),
@@ -157,4 +147,22 @@ test("a Host start error restores the React composer draft without sending a pro
 	);
 	assert.equal(composer.state().value, "retry me");
 	assert.equal(composer.state().status, "Host could not start chat");
+});
+
+test("React restores a refused prompt but not one with an unknown outcome", async (t) => {
+	const check = async (code: "conflict" | "outcome_unknown", value: string) => {
+		const { composer } = await setup(
+			t,
+			false,
+			new HostApiError(code, "prompt refused"),
+		);
+		composer.setValue("retry me");
+		await composer.send();
+		assert.equal(composer.state().value, value);
+		assert.ok(composer.state().status);
+	};
+	await Promise.all([
+		check("conflict", "retry me"),
+		check("outcome_unknown", ""),
+	]);
 });
