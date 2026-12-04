@@ -447,6 +447,42 @@ test("a temporary chat keeps completed turns while hidden and polls until discar
 	expect(store.watchedSessions()).toEqual([]);
 });
 
+test("an evicted temporary transcript recovers completed turns from the Host snapshot", async () => {
+	const { store, answers, snapshots, texts, histories } = fakeClient();
+	const key = JSON.stringify(["p1", "temporary-session-recovery"]);
+	await store.open({ sessionKey: key, projectId: "p1" }, true);
+	answers.sync = async () => ({
+		type: "session.snapshot",
+		snapshot: { sessionKey: key, version: 260, state: { transcript: {} } },
+	});
+	const recovery = store.pollSession(key, 15_000);
+	await settle();
+	snapshots[0]?.resolve({
+		...snapshot(260),
+		sessionKey: key,
+		history: history(),
+		completedTurns: [
+			{
+				events: [
+					{ type: "user_message_start", text: "asked", generation: 1 },
+					{ type: "assistant_text_delta", delta: "reply", generation: 1 },
+					{
+						type: "assistant_message_end",
+						generation: 1,
+						stopReason: "stop",
+						errorMessage: null,
+						usage: null,
+					},
+				],
+			},
+		],
+	});
+	expect(await recovery).toBe(true);
+	expect(texts()).toEqual(["asked", "reply"]);
+	expect(histories.length).toBe(0);
+	expect(store.hasLiveTurn(key)).toBe(false);
+});
+
 test("Web long polls one session in order and stops after the in-flight result", async () => {
 	const { store, answers, texts } = fakeClient();
 	await store.open(target, true, { freshDraft: true });

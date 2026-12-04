@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    events::turn_projection::{ProjectedUserImages, TurnLive},
+    events::{
+        RuntimeEvent,
+        turn_projection::{ProjectedUserImages, TurnLive},
+    },
     handle::Runtime,
 };
 
@@ -29,6 +32,8 @@ pub struct TranscriptSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<u64>,
     pub history: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) completed_turns: Option<Arc<Vec<CompletedTranscriptTurn>>>,
     pub live: TurnLive,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) live_user_images: Option<Arc<Vec<ProjectedUserImages>>>,
@@ -39,6 +44,18 @@ pub struct TranscriptSnapshot {
     /// Stop is still unconfirmed at this cut, independent of live replay.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub abort_unconfirmed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompletedTranscriptTurn {
+    pub events: Arc<Vec<Arc<RuntimeEvent>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_images: Option<Arc<Vec<ProjectedUserImages>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at_ms: Option<i64>,
 }
 
 impl Runtime {

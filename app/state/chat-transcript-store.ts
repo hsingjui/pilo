@@ -47,6 +47,7 @@ import type {
 import { isTemporarySessionKey } from "./app-state";
 import {
 	applyChatEvents,
+	conversationFromCompletedTurns,
 	conversationFromHistory,
 	applyTurnTiming,
 } from "./chat-transcript";
@@ -1309,12 +1310,17 @@ export class ChatTranscriptStore {
 				if (snapshot.live.type !== "truncated") {
 					this.acknowledgeSavedLocal(snapshot.history.history);
 					if (snapshot.live.type === "idle") clearAcceptedIfIdle();
-					const base = temporary
-						? this.temporaryBase(
-								snapshot.live.type === "active",
-								shown.conversation,
+					const base = snapshot.completedTurns
+						? conversationFromCompletedTurns(
+								snapshot.completedTurns,
+								this.context,
 							)
-						: conversationFromHistory(snapshot.history.history, this.context);
+						: temporary
+							? this.temporaryBase(
+									snapshot.live.type === "active",
+									shown.conversation,
+								)
+							: conversationFromHistory(snapshot.history.history, this.context);
 					const snapshotPath = runtime.sessionPath ?? target.sessionPath;
 					if (snapshotPath) {
 						this.historyMetaSignal.set({
