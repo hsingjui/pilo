@@ -1,4 +1,4 @@
-use pilo_domain::{RemoteAccessAddress, RemoteAccessConfig, RemoteScopes};
+use pilo_domain::{RemoteAccessAddress, RemoteAccessConfig};
 
 use super::RemoteHostState;
 use crate::Runtime;
@@ -49,11 +49,8 @@ pub async fn remote_set_entry_address(
         .await
 }
 
-pub async fn remote_pairing_regenerate(
-    runtime: &Runtime,
-    scopes: RemoteScopes,
-) -> Result<RemoteHostState, String> {
-    runtime.remote.regenerate_pairing(runtime, scopes).await
+pub async fn remote_pairing_regenerate(runtime: &Runtime) -> Result<RemoteHostState, String> {
+    runtime.remote.regenerate_pairing(runtime).await
 }
 
 pub async fn remote_device_revoke(
@@ -71,17 +68,6 @@ pub async fn remote_device_rename(
     runtime
         .remote
         .rename_device(runtime, &device_id, &name)
-        .await
-}
-
-pub async fn remote_device_set_scopes(
-    runtime: &Runtime,
-    device_id: String,
-    scopes: RemoteScopes,
-) -> Result<RemoteHostState, String> {
-    runtime
-        .remote
-        .set_device_scopes(runtime, &device_id, scopes)
         .await
 }
 
@@ -112,11 +98,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(
-            remote_pairing_regenerate(&runtime, RemoteScopes::Chat)
-                .await
-                .is_err()
-        );
+        assert!(remote_pairing_regenerate(&runtime).await.is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use pilo_domain::{RemoteAccessAddress, RemoteAccessConfig, RemoteDevice, RemoteScopes};
+use pilo_domain::{RemoteAccessAddress, RemoteAccessConfig, RemoteDevice};
 use serde::Serialize;
 use tokio::{
     sync::{Mutex, watch},
@@ -33,7 +33,6 @@ pub struct RemoteHostState {
     pub pairing_expires_at_ms: Option<u64>,
     pub pairing_remaining_uses: usize,
     pub pairing_total_uses: usize,
-    pub pairing_scopes: Option<RemoteScopes>,
     pub last_error: Option<String>,
     pub devices: Vec<RemoteDevice>,
 }
@@ -57,7 +56,6 @@ struct RemoteServerInner {
 }
 
 const MIN_REMOTE_PORT: u16 = 1024;
-const DEFAULT_PAIRING_SCOPES: RemoteScopes = RemoteScopes::ChatWorkspace;
 
 fn next_auth_generation() -> u64 {
     // The auth cache outlives listeners, so starts and revocations share one sequence.
@@ -292,7 +290,6 @@ impl RemoteServerManager {
             base_url,
             public_base_url: host.public_base_url,
             pairing_expires_at_ms: pairing.as_ref().map(|(_, info)| info.expires_at_ms),
-            pairing_scopes: pairing.as_ref().map(|(_, info)| info.scopes),
             pairing_remaining_uses: pairing.as_ref().map_or(0, |(_, info)| info.remaining_uses),
             pairing_total_uses: pairing.as_ref().map_or_else(
                 || access::pairing_addresses(&config).len(),
@@ -391,7 +388,7 @@ impl RemoteServerManager {
         let pairing_for_init = pairing.clone();
         let addresses = tokio::task::spawn_blocking(move || {
             let addresses = access::pairing_addresses(&config);
-            pairing_for_init.regenerate(&paths, addresses.clone(), DEFAULT_PAIRING_SCOPES)?;
+            pairing_for_init.regenerate(&paths, addresses.clone())?;
             Ok::<_, String>(addresses)
         })
         .await

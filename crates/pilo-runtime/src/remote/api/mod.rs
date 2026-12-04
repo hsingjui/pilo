@@ -505,7 +505,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let principal = Principal::Device {
             id: "test-device".into(),
-            scopes: pilo_domain::RemoteScopes::ChatWorkspace,
         };
         parts.extensions.insert(principal.clone());
         let request = HostRequest::from_request_parts(&mut parts, &state)

@@ -9,7 +9,6 @@ import type {
 	PiloClientEventOptions,
 	PiloQueueUpdate,
 } from "@shared/api/pilo-client";
-import type { RemoteScopes } from "@shared/api/remote-types";
 
 export type HostCapabilities = {
 	platform: string;
@@ -23,8 +22,9 @@ export type HostHelloMessage = {
 	hostId: string;
 	hostName: string;
 	deviceId?: string;
+	/** Sent only by older Hosts that still limit devices to chat. */
+	scopes?: "chat" | "chat,workspace";
 	protocolVersion: string;
-	scopes: RemoteScopes;
 	latestSequence: number;
 	queueSnapshot?: PiloQueueUpdate[];
 	capabilities: HostCapabilities;

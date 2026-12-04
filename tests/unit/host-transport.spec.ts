@@ -134,7 +134,6 @@ function makeHello(overrides: Record<string, unknown> = {}) {
 		hostName: "Host A",
 		deviceId: "dev-1",
 		protocolVersion: "2.0",
-		scopes: "chat,workspace",
 		latestSequence: 10,
 		capabilities: {
 			platform: "macos",
@@ -176,7 +175,7 @@ describe("HttpTransport & HostClient", () => {
 						ok: false,
 						error: {
 							code: "forbidden",
-							message: "missing workspace scope",
+							message: "local access is required",
 							retryable: false,
 						},
 					}),
@@ -243,7 +242,6 @@ describe("HttpTransport & HostClient", () => {
 		sockets[0]!.emitMessage(
 			makeHello({
 				protocolVersion: "2.4",
-				scopes: "chat",
 				capabilities: {
 					methods: [
 						"project.list",

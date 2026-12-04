@@ -2,7 +2,6 @@
 
 use std::{future::Future, io, pin::Pin, time::Duration};
 
-use pilo_domain::RemoteScopes;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -46,24 +45,21 @@ pub fn method_table_json() -> Value {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
+    /// Methods available to paired devices, including workspace methods.
     Chat,
-    Workspace,
     Admin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Principal {
     Local,
-    Device { id: String, scopes: RemoteScopes },
+    Device { id: String },
 }
 
 impl Principal {
     pub(crate) fn allows(&self, scope: Scope) -> bool {
         match (self, scope) {
             (Self::Local, _) | (Self::Device { .. }, Scope::Chat) => true,
-            (Self::Device { scopes, .. }, Scope::Workspace) => {
-                *scopes == RemoteScopes::ChatWorkspace
-            }
             (Self::Device { .. }, Scope::Admin) => false,
         }
     }
@@ -378,30 +374,23 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn registry_enforces_scopes_before_decoding_parameters() {
+    async fn registry_enforces_local_only_methods_before_decoding_parameters() {
         let runtime = Runtime::new(crate::host_paths::HostPaths::for_test(
             std::path::PathBuf::new(),
         ));
         let params = || serde_json::json!({});
-        let chat = Principal::Device {
-            id: "chat".into(),
-            scopes: RemoteScopes::Chat,
+        let device = Principal::Device {
+            id: "device".into(),
         };
-        let workspace = Principal::Device {
-            id: "workspace".into(),
-            scopes: RemoteScopes::ChatWorkspace,
-        };
-        for principal in [&chat, &workspace] {
-            for method in ["session.status", "session.create", "session.send"] {
-                assert_eq!(
-                    call(&runtime, principal, method, params())
-                        .await
-                        .unwrap_err()
-                        .code,
-                    ErrorCode::Forbidden,
-                    "{method}"
-                );
-            }
+        for method in ["session.status", "session.create", "session.send"] {
+            assert_eq!(
+                call(&runtime, &device, method, params())
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Forbidden,
+                "{method}"
+            );
         }
         assert_eq!(
             call(&runtime, &Principal::Local, "session.status", params())
@@ -410,14 +399,9 @@ mod tests {
                 .code,
             ErrorCode::InvalidParams
         );
-        for (principal, workspace_error, admin_error) in [
-            (
-                &Principal::Local,
-                ErrorCode::InvalidParams,
-                ErrorCode::InvalidParams,
-            ),
-            (&chat, ErrorCode::Forbidden, ErrorCode::Forbidden),
-            (&workspace, ErrorCode::InvalidParams, ErrorCode::Forbidden),
+        for (principal, admin_error) in [
+            (&Principal::Local, ErrorCode::InvalidParams),
+            (&device, ErrorCode::Forbidden),
         ] {
             assert_eq!(
                 call(&runtime, principal, "chat.rpc", params())
@@ -431,7 +415,7 @@ mod tests {
                     .await
                     .unwrap_err()
                     .code,
-                workspace_error
+                ErrorCode::InvalidParams
             );
             assert_eq!(
                 call(&runtime, principal, "connection.namingModels.set", params())
@@ -445,21 +429,6 @@ mod tests {
 
     #[test]
     fn every_method_has_a_unique_name_and_the_expected_scope() {
-        let mut workspace = HashSet::from([
-            "chat.mcp.approve",
-            "connection.readDir",
-            "git.diff",
-            "git.status",
-            "project.add",
-            "project.file.preview",
-            "project.remove",
-            "terminal.attach",
-            "terminal.close",
-            "terminal.open",
-            "terminal.resize",
-            "terminal.snapshot",
-            "terminal.write",
-        ]);
         let mut admin = HashSet::from([
             "connection.local.test",
             "connection.localPiResources.set",
@@ -484,7 +453,6 @@ mod tests {
             "remote.device.rename",
             "remote.device.revoke",
             "remote.devices.revokeAll",
-            "remote.devices.setScopes",
             "remote.enabled.set",
             "remote.lanAddresses",
             "remote.pairing.regenerate",
@@ -504,9 +472,7 @@ mod tests {
         let mut names = HashSet::new();
         for spec in methods() {
             assert!(names.insert(spec.name), "duplicate method {}", spec.name);
-            let scope = if workspace.remove(spec.name) {
-                Scope::Workspace
-            } else if admin.remove(spec.name) {
+            let scope = if admin.remove(spec.name) {
                 Scope::Admin
             } else {
                 Scope::Chat
@@ -519,7 +485,7 @@ mod tests {
                 spec.name
             );
         }
-        assert!(workspace.is_empty() && admin.is_empty());
+        assert!(admin.is_empty());
         assert!(names.contains("host.bootstrap"));
     }
 

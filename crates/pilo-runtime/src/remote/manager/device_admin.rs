@@ -1,6 +1,5 @@
 use super::{RemoteHostState, RemoteServerManager, next_auth_generation};
 use crate::{Runtime, storage};
-use pilo_domain::RemoteScopes;
 
 impl RemoteServerManager {
     pub(crate) async fn revoke_device(
@@ -35,29 +34,6 @@ impl RemoteServerManager {
             return Err(format!(
                 "Remote device '{device_id}' was not found or already revoked"
             ));
-        }
-        self.snapshot(runtime).await
-    }
-
-    pub(crate) async fn set_device_scopes(
-        &self,
-        runtime: &Runtime,
-        device_id: &str,
-        scopes: RemoteScopes,
-    ) -> Result<RemoteHostState, String> {
-        let inner = self.inner.lock().await;
-        let db = storage::open_with_paths(&runtime.paths)?;
-        if !storage::set_remote_device_scopes(&db, device_id, scopes)? {
-            return Err(format!(
-                "Remote device '{device_id}' was not found or already revoked"
-            ));
-        }
-        if let Some(running) = inner.running.as_ref() {
-            running.auth_generation.send_replace(next_auth_generation());
-        }
-        drop(inner);
-        if scopes != RemoteScopes::ChatWorkspace {
-            runtime.terminals.close_by_device(device_id).await;
         }
         self.snapshot(runtime).await
     }

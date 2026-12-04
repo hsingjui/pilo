@@ -34,7 +34,6 @@ import type { Project } from "@shared/api/projects-types";
 import type {
 	RemoteAccessAddress,
 	RemoteHostState,
-	RemoteScopes,
 } from "@shared/api/remote-types";
 import type {
 	ConnectionNamingModel,
@@ -72,7 +71,7 @@ import type {
 
 export const HOST_API_PROTOCOL_VERSION = "2.0";
 
-export type HostApiScope = "chat" | "workspace" | "admin";
+export type HostApiScope = "chat" | "admin";
 export type HostApiMethodKind = "json" | "binary_in" | "binary_out";
 
 export type HostApiMethodSpec = {
@@ -315,7 +314,7 @@ export type HostApiMethods = {
 		result: RemoteHostState;
 	};
 	"remote.pairing.regenerate": {
-		params: { scopes: RemoteScopes };
+		params: EmptyParams;
 		result: RemoteHostState;
 	};
 	"remote.device.revoke": {
@@ -324,10 +323,6 @@ export type HostApiMethods = {
 	};
 	"remote.device.rename": {
 		params: { deviceId: string; name: string };
-		result: RemoteHostState;
-	};
-	"remote.devices.setScopes": {
-		params: { deviceId: string; scopes: RemoteScopes };
 		result: RemoteHostState;
 	};
 	"remote.devices.revokeAll": {
@@ -590,24 +585,24 @@ export const HOST_API_METHOD_META: Record<
 	"host.bootstrap": { scope: "chat", kind: "json" },
 	"host.shutdown": { scope: "admin", kind: "json" },
 	"project.list": { scope: "chat", kind: "json" },
-	"project.add": { scope: "workspace", kind: "json" },
-	"project.remove": { scope: "workspace", kind: "json" },
-	"project.file.preview": { scope: "workspace", kind: "json" },
-	"git.status": { scope: "workspace", kind: "json" },
-	"git.diff": { scope: "workspace", kind: "json" },
-	"terminal.open": { scope: "workspace", kind: "json" },
-	"terminal.write": { scope: "workspace", kind: "binary_in" },
-	"terminal.resize": { scope: "workspace", kind: "json" },
-	"terminal.close": { scope: "workspace", kind: "json" },
-	"terminal.attach": { scope: "workspace", kind: "json" },
-	"terminal.snapshot": { scope: "workspace", kind: "json" },
+	"project.add": { scope: "chat", kind: "json" },
+	"project.remove": { scope: "chat", kind: "json" },
+	"project.file.preview": { scope: "chat", kind: "json" },
+	"git.status": { scope: "chat", kind: "json" },
+	"git.diff": { scope: "chat", kind: "json" },
+	"terminal.open": { scope: "chat", kind: "json" },
+	"terminal.write": { scope: "chat", kind: "binary_in" },
+	"terminal.resize": { scope: "chat", kind: "json" },
+	"terminal.close": { scope: "chat", kind: "json" },
+	"terminal.attach": { scope: "chat", kind: "json" },
+	"terminal.snapshot": { scope: "chat", kind: "json" },
 	"connection.list": { scope: "chat", kind: "json" },
 	"connection.local.get": { scope: "chat", kind: "json" },
 	"connection.health": { scope: "chat", kind: "json" },
 	"connection.models": { scope: "chat", kind: "json" },
 	"connection.namingModels.list": { scope: "chat", kind: "json" },
 	"connection.namingModels.set": { scope: "admin", kind: "json" },
-	"connection.readDir": { scope: "workspace", kind: "json" },
+	"connection.readDir": { scope: "chat", kind: "json" },
 	"connection.settings.update": { scope: "admin", kind: "json" },
 	"connection.shownInHome.set": { scope: "admin", kind: "json" },
 	"connection.pi.probe": { scope: "admin", kind: "json" },
@@ -635,7 +630,6 @@ export const HOST_API_METHOD_META: Record<
 	"remote.pairing.regenerate": { scope: "admin", kind: "json" },
 	"remote.device.revoke": { scope: "admin", kind: "json" },
 	"remote.device.rename": { scope: "admin", kind: "json" },
-	"remote.devices.setScopes": { scope: "admin", kind: "json" },
 	"remote.devices.revokeAll": { scope: "admin", kind: "json" },
 	"device.revokeSelf": { scope: "chat", kind: "json" },
 	"preferences.get": { scope: "chat", kind: "json" },
@@ -682,7 +676,7 @@ export const HOST_API_METHOD_META: Record<
 	"chat.state": { scope: "chat", kind: "json" },
 	"chat.transcript": { scope: "chat", kind: "json" },
 	"chat.rpc": { scope: "chat", kind: "json" },
-	"chat.mcp.approve": { scope: "workspace", kind: "json" },
+	"chat.mcp.approve": { scope: "chat", kind: "json" },
 	"files.search": { scope: "chat", kind: "json" },
 	"files.image": { scope: "chat", kind: "binary_out" },
 	"chat.files.upload": { scope: "chat", kind: "binary_in" },

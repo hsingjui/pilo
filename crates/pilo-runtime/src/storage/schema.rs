@@ -192,7 +192,6 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
          CREATE TABLE IF NOT EXISTS remote_pairing (
            id INTEGER PRIMARY KEY CHECK(id=1),
            secret_hash TEXT NOT NULL,
-           scopes TEXT NOT NULL DEFAULT 'chat',
            expires_at_ms INTEGER NOT NULL,
            consumed_at_ms INTEGER
          );
@@ -200,7 +199,6 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
            id TEXT PRIMARY KEY,
            name TEXT NOT NULL,
            pair_ip TEXT NOT NULL DEFAULT '',
-           scopes TEXT NOT NULL DEFAULT 'chat',
            token_hash TEXT NOT NULL UNIQUE,
            created_at_ms INTEGER NOT NULL,
            last_seen_at_ms INTEGER NOT NULL,
@@ -224,6 +222,7 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
     ensure_project_model_cache_columns(db)?;
     ensure_persistent_project_model_scopes(db)?;
     ensure_remote_device_columns(db)?;
+    migrate_remote_device_access(db)?;
     ensure_remote_host_config_columns(db)?;
     if !column_exists(db, "desktop_settings", "show_shortcut")? {
         db.execute_batch("ALTER TABLE desktop_settings ADD COLUMN show_shortcut TEXT;")
@@ -368,19 +367,46 @@ fn ensure_remote_device_columns(db: &SqliteConnection) -> Result<(), String> {
         db.execute_batch("ALTER TABLE remote_devices ADD COLUMN display_name TEXT;")
             .map_err(|error| error.to_string())?;
     }
-    if !column_exists(db, "remote_devices", "scopes")? {
-        db.execute_batch(
-            "ALTER TABLE remote_devices ADD COLUMN scopes TEXT NOT NULL DEFAULT 'chat';",
-        )
-        .map_err(|error| error.to_string())?;
-    }
-    if !column_exists(db, "remote_pairing", "scopes")? {
-        db.execute_batch(
-            "ALTER TABLE remote_pairing ADD COLUMN scopes TEXT NOT NULL DEFAULT 'chat';",
-        )
-        .map_err(|error| error.to_string())?;
-    }
     Ok(())
+}
+
+fn migrate_remote_device_access(db: &SqliteConnection) -> Result<(), String> {
+    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+    let version: u32 = transaction
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if column_exists(&transaction, "remote_devices", "scopes")? {
+        // Do not grant workspace access to credentials that were never approved for it.
+        transaction
+            .execute(
+                "UPDATE remote_devices SET revoked_at_ms=?1
+             WHERE revoked_at_ms IS NULL AND scopes<>'chat,workspace'",
+                [now_ms()],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute_batch("ALTER TABLE remote_devices DROP COLUMN scopes;")
+            .map_err(|error| error.to_string())?;
+    } else if version == 0 {
+        // Devices predating the scopes column had chat access only. A fresh DB has no devices.
+        super::remote::revoke_all_remote_devices(&transaction, now_ms())?;
+    }
+    let legacy_pairing = column_exists(&transaction, "remote_pairing", "scopes")?;
+    if legacy_pairing || version == 0 {
+        super::remote::clear_remote_pairing(&transaction)?;
+    }
+    if legacy_pairing {
+        transaction
+            .execute_batch("ALTER TABLE remote_pairing DROP COLUMN scopes;")
+            .map_err(|error| error.to_string())?;
+    }
+    if version == 0 {
+        transaction
+            .pragma_update(None, "user_version", 1)
+            .map_err(|error| error.to_string())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())
 }
 
 fn ensure_connection_columns(db: &SqliteConnection) -> Result<(), String> {

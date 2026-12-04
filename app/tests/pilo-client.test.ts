@@ -93,12 +93,10 @@ function fakeNative(
 test("HostClient forwards pairing and device permissions via NativeTransport.call", async () => {
 	const { pilo, calls } = fakeNative();
 	const client = createNativeHostClient(pilo);
-	await client.remotePairingRegenerate("chat,workspace");
-	await client.remoteDeviceSetScopes("device-1", "chat");
+	await client.remotePairingRegenerate();
 	await client.remoteDevicesRevokeAll();
 	expect(calls).toEqual([
-		["remote.pairing.regenerate", { scopes: "chat,workspace" }],
-		["remote.devices.setScopes", { deviceId: "device-1", scopes: "chat" }],
+		["remote.pairing.regenerate", {}],
 		["remote.devices.revokeAll", {}],
 	]);
 });

@@ -11,10 +11,7 @@ import {
 	type WebSocketFactory,
 	type WebSocketLike,
 } from "@shared/api/host-transport";
-import type {
-	RemoteAccessAddress,
-	RemoteScopes,
-} from "@shared/api/remote-types";
+import type { RemoteAccessAddress } from "@shared/api/remote-types";
 import { hostStorageKey, LOCAL_HOST_ID } from "@shared/host-id";
 import {
 	parseRemoteHostRecords,
@@ -153,12 +150,9 @@ class StorageCursorStore implements CursorStore {
 	}
 }
 
-function scopedAccess(
-	hello: HostHelloMessage | null,
-	record: RemoteHostRecord,
-): HostAccess {
+function hostAccess(hello: HostHelloMessage | null): HostAccess {
 	return {
-		scopes: hello?.scopes ?? record.scopes,
+		legacyChatOnly: hello?.scopes === "chat",
 		methods: hello?.capabilities?.methods ?? null,
 	};
 }
@@ -719,10 +713,9 @@ export class HostRegistry {
 		});
 		const hello = signal<HostHelloMessage | null>(null);
 		const state = signal<HostTransportConnectionState>("connecting");
-		const access = computed(
-			() => scopedAccess(hello(), this.record(hostId) ?? record),
-			{ equals: sameHostAccess },
-		);
+		const access = computed(() => hostAccess(hello()), {
+			equals: sameHostAccess,
+		});
 		let offlineTimer: ReturnType<typeof setTimeout> | undefined;
 		let recheckTimer: ReturnType<typeof setTimeout> | undefined;
 		let recheckAttempts = 0;
@@ -779,7 +772,6 @@ export class HostRegistry {
 				const next = {
 					...current,
 					name: message.hostName || current.name,
-					scopes: message.scopes,
 					platform: message.capabilities?.platform ?? current.platform,
 					preferredAddressId: current.preferredAddressId,
 				};
@@ -964,7 +956,6 @@ export class HostRegistry {
 		preferredAddressId: string;
 		token: string;
 		deviceId: string;
-		scopes: RemoteScopes;
 		/** Plain-http addresses the user agreed to. */
 		plaintextAddressIds?: string[];
 		proxy?: RemoteHostProxy;
@@ -989,7 +980,6 @@ export class HostRegistry {
 			})),
 			preferredAddressId: preferred.id,
 			deviceId: hello.deviceId ?? input.deviceId,
-			scopes: hello.scopes ?? input.scopes,
 			platform: hello.capabilities?.platform,
 			plaintextAddressIds: input.plaintextAddressIds ?? [],
 			...(input.proxy ? { proxyMode: input.proxy.mode } : {}),

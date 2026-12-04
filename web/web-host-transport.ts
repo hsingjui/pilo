@@ -8,7 +8,6 @@ import {
 	type HostTransportConnectionState,
 	type NetworkSignals,
 } from "@shared/api/host-transport";
-import type { RemoteScopes } from "@shared/api/remote-types";
 import { hostStorageKey, LOCAL_HOST_ID } from "@shared/host-id";
 import {
 	browserGlobal,
@@ -25,14 +24,10 @@ export type WebRemoteConnectionState = HostTransportConnectionState;
 export type WebRemoteRecoveryState = "idle" | "reconnecting" | "recovered";
 
 export function canUseWebWorkspace(
-	scopes: RemoteScopes | undefined,
 	client: Pick<HostClient, "hasMethod">,
 	...methods: HostApiMethodName[]
 ) {
-	return (
-		scopes === "chat,workspace" &&
-		methods.every((method) => client.hasMethod(method))
-	);
+	return methods.every((method) => client.hasMethod(method));
 }
 
 export const webCursorStore: CursorStore = {

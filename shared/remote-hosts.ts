@@ -1,5 +1,5 @@
 import type { HostTransportConnectionState } from "./api/host-transport";
-import type { RemoteAccessAddress, RemoteScopes } from "./api/remote-types";
+import type { RemoteAccessAddress } from "./api/remote-types";
 
 export type RemoteHostProxy =
 	| { mode: "system" }
@@ -14,8 +14,6 @@ export type RemoteHostRecord = {
 	addresses: RemoteAccessAddress[];
 	preferredAddressId: string;
 	deviceId: string;
-	/** The scopes granted at pairing, until a hello reports the current ones. */
-	scopes: RemoteScopes;
 	/** The Host's platform as its last hello reported (`macos`, `windows`, `linux`). */
 	platform?: string;
 	/** Plain-http addresses the user agreed to connect through. */
@@ -85,7 +83,6 @@ function parseRecord(value: unknown): RemoteHostRecord | null {
 		addresses,
 		preferredAddressId,
 		deviceId: value.deviceId,
-		scopes: value.scopes === "chat,workspace" ? "chat,workspace" : "chat",
 		...(typeof value.platform === "string" ? { platform: value.platform } : {}),
 		...(proxyMode ? { proxyMode } : {}),
 		...(typeof value.shownInHome === "boolean"
@@ -306,11 +303,4 @@ export function resolveRemoteHostStatus(
 				? "offline"
 				: "connecting";
 	}
-}
-
-export function hasRemoteScope(
-	scopes: RemoteScopes | null | undefined,
-	scope: "chat" | "workspace",
-): boolean {
-	return (scopes ?? "").split(",").includes(scope);
 }

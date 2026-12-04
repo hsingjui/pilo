@@ -252,7 +252,7 @@ export function RemotePane(props: {
 		if (busy() || savingAddresses) return;
 		busy.set("pairing");
 		try {
-			state.set(await client.remotePairingRegenerate("chat,workspace"));
+			state.set(await client.remotePairingRegenerate());
 			error.set(null);
 		} catch (caught) {
 			fail(caught);

@@ -120,10 +120,7 @@ mod tests {
     use serde_json::json;
 
     fn device() -> Principal {
-        Principal::Device {
-            id: "test".into(),
-            scopes: pilo_domain::RemoteScopes::Chat,
-        }
+        Principal::Device { id: "test".into() }
     }
 
     #[test]

@@ -93,19 +93,21 @@ class FakeSocket implements WebSocketLike {
 	}
 }
 
-function hello(hostId: string, scopes = "chat,workspace") {
+function hello(
+	hostId: string,
+	methods = ["project.add", "project.remove", "terminal.open"],
+) {
 	return {
 		type: "hello",
 		hostId,
 		hostName: hostId,
 		deviceId: "device-1",
 		protocolVersion: "2.0",
-		scopes,
 		latestSequence: 0,
 		capabilities: {
 			platform: "linux",
 			wsl: false,
-			methods: ["project.add", "project.remove", "terminal.open"],
+			methods,
 			methodsHash: "m",
 		},
 	};
@@ -136,7 +138,6 @@ function harness(
 		addresses: [LAN, HTTPS],
 		preferredAddressId: "lan",
 		deviceId: "device-1",
-		scopes: "chat,workspace",
 		...record,
 	};
 	const storage = new Map<string, string>([
@@ -304,7 +305,7 @@ test("plain-http fallbacks outside private networks need consent from pairing", 
 	await allowed.registry.shutdown();
 });
 
-test("a reconnect with the same scopes keeps the Host's access, so the shell stays mounted", async () => {
+test("a reconnect with the same methods keeps the Host's access, so the shell stays mounted", async () => {
 	const h = harness();
 	h.tokenStatus.set(LAN.baseUrl, 200);
 	h.hellos.set(LAN.baseUrl, hello("host-b"));
@@ -321,11 +322,11 @@ test("a reconnect with the same scopes keeps the Host's access, so the shell sta
 	expect(h.registry.access("host-b")).toBe(access);
 	expect(h.registry.entries()[1]?.session).toBe(session);
 
-	h.hellos.set(LAN.baseUrl, hello("host-b", "chat"));
+	h.hellos.set(LAN.baseUrl, hello("host-b", ["project.add"]));
 	count = h.sockets.length;
 	h.sockets.at(-1)?.emitClose();
 	await until(() => h.sockets.length > count && h.status() === "connected");
-	await until(() => h.registry.access("host-b").scopes === "chat");
+	await until(() => h.registry.access("host-b").methods?.length === 1);
 	expect(h.registry.access("host-b")).not.toBe(access);
 	await h.registry.shutdown();
 });

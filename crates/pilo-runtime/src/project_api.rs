@@ -248,19 +248,15 @@ fn verify_remote_terminal_owner(
             "remote access is disabled",
         ));
     }
-    match crate::storage::get_active_remote_device_scopes(&db, device_id, crate::storage::now_ms())
+    if !crate::storage::is_remote_device_active(&db, device_id, crate::storage::now_ms())
         .map_err(crate::host_api::HostApiError::internal)?
     {
-        Some(pilo_domain::RemoteScopes::ChatWorkspace) => Ok(()),
-        Some(_) => Err(crate::host_api::HostApiError::new(
-            crate::host_api::ErrorCode::Forbidden,
-            "remote device lacks workspace scope",
-        )),
-        None => Err(crate::host_api::HostApiError::new(
+        return Err(crate::host_api::HostApiError::new(
             crate::host_api::ErrorCode::Forbidden,
             "remote device is revoked or expired",
-        )),
+        ));
     }
+    Ok(())
 }
 
 struct CancelOnDrop(Arc<std::sync::atomic::AtomicBool>);

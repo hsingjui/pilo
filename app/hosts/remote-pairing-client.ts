@@ -1,8 +1,5 @@
 import type { FetchLike } from "@shared/api/host-transport";
-import type {
-	RemoteAccessAddress,
-	RemoteScopes,
-} from "@shared/api/remote-types";
+import type { RemoteAccessAddress } from "@shared/api/remote-types";
 import {
 	parseRemotePairingInfo,
 	parseRemotePairResponse,
@@ -13,7 +10,6 @@ import type { DesktopPairingLink } from "@shared/remote-hosts";
 export type DesktopPairResult = {
 	token: string;
 	deviceId: string;
-	scopes: RemoteScopes;
 	expiresAtMs: number;
 };
 
@@ -47,10 +43,6 @@ async function postJson(
 		throw new Error(message);
 	}
 	return parsed;
-}
-
-function parseScopes(value: unknown): RemoteScopes {
-	return value === "chat,workspace" ? "chat,workspace" : "chat";
 }
 
 /** Reads the access addresses offered by a Host's pairing link. */
@@ -108,6 +100,5 @@ export async function pairDesktop(
 		token,
 		expiresAtMs,
 		deviceId: typeof device.id === "string" ? device.id : "",
-		scopes: parseScopes(device.scopes),
 	};
 }

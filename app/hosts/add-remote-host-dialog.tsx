@@ -186,7 +186,6 @@ export function AddRemoteHostDialog(props: {
 				preferredAddressId: target.id,
 				token: paired.token,
 				deviceId: paired.deviceId,
-				scopes: paired.scopes,
 				proxy: config,
 			});
 			if (current !== version) return;

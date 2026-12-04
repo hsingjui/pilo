@@ -44,7 +44,6 @@ import type { Project } from "@shared/api/projects-types";
 import type {
 	RemoteAccessAddress,
 	RemoteHostState,
-	RemoteScopes,
 } from "@shared/api/remote-types";
 import type {
 	ConnectionNamingModel,
@@ -678,8 +677,8 @@ export class HostClient implements PiloClient {
 		);
 	}
 
-	remotePairingRegenerate(scopes: RemoteScopes): Promise<RemoteHostState> {
-		return this.call("remote.pairing.regenerate", { scopes });
+	remotePairingRegenerate(): Promise<RemoteHostState> {
+		return this.call("remote.pairing.regenerate", {});
 	}
 
 	remoteDeviceRevoke(deviceId: string): Promise<RemoteHostState> {
@@ -688,13 +687,6 @@ export class HostClient implements PiloClient {
 
 	remoteDevicesRevokeAll(): Promise<RemoteHostState> {
 		return this.call("remote.devices.revokeAll", {});
-	}
-
-	remoteDeviceSetScopes(
-		deviceId: string,
-		scopes: RemoteScopes,
-	): Promise<RemoteHostState> {
-		return this.call("remote.devices.setScopes", { deviceId, scopes });
 	}
 
 	remoteDeviceRename(deviceId: string, name: string): Promise<RemoteHostState> {

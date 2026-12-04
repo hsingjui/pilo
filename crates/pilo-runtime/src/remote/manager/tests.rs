@@ -85,7 +85,7 @@ async fn gateway_enforces_configured_origins_and_never_rate_limits_device_tokens
             401
         );
     }
-    let paired = super::super::auth::create_device(None, "127.0.0.1", RemoteScopes::Chat).unwrap();
+    let paired = super::super::auth::create_device(None, "127.0.0.1").unwrap();
     let db = storage::open_with_paths(&runtime.paths).unwrap();
     storage::insert_remote_device(
         &db,
@@ -163,26 +163,21 @@ async fn disabling_gateway_cancels_an_in_flight_http_call() {
 }
 
 #[tokio::test]
-async fn pair_scope_is_cached_until_runtime_scope_update_and_revocation() {
+async fn paired_device_survives_restart_and_revocation_invalidates_cache() {
     let root = std::env::temp_dir().join(format!(
-        "pilo-remote-scopes-{}-{}",
+        "pilo-remote-device-cache-{}-{}",
         std::process::id(),
         storage::now_ms()
     ));
     let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
     runtime.remote.start(&runtime, 0).await.unwrap();
-    runtime
-        .remote
-        .regenerate_pairing(&runtime, RemoteScopes::ChatWorkspace)
-        .await
-        .unwrap();
+    runtime.remote.regenerate_pairing(&runtime).await.unwrap();
     let (pairing, generation) = {
         let inner = runtime.remote.inner.lock().await;
         let running = inner.running.as_ref().unwrap();
         (running.pairing.clone(), running.auth_generation.subscribe())
     };
     let (secret, info) = pairing.snapshot().unwrap();
-    assert_eq!(info.scopes, RemoteScopes::ChatWorkspace);
     let paired = pairing
         .exchange(
             &runtime.paths,
@@ -198,15 +193,7 @@ async fn pair_scope_is_cached_until_runtime_scope_update_and_revocation() {
         super::super::auth::authenticate_cached(&runtime.paths, &paired.token, *generation.borrow())
             .unwrap()
     };
-    assert_eq!(authenticate().unwrap().scopes, RemoteScopes::ChatWorkspace);
-    let snapshot = runtime
-        .remote
-        .set_device_scopes(&runtime, &paired.device.id, RemoteScopes::Chat)
-        .await
-        .unwrap();
-    assert!(generation.has_changed().unwrap());
-    assert_eq!(snapshot.devices[0].scopes, RemoteScopes::Chat);
-    assert_eq!(authenticate().unwrap().scopes, RemoteScopes::Chat);
+    assert_eq!(authenticate().unwrap().id, paired.device.id);
     runtime.remote.set_enabled(&runtime, false).await.unwrap();
     runtime.remote.start(&runtime, 0).await.unwrap();
     let current_generation = {
@@ -221,7 +208,7 @@ async fn pair_scope_is_cached_until_runtime_scope_update_and_revocation() {
         )
         .unwrap()
     };
-    assert_eq!(check_current().unwrap().scopes, RemoteScopes::Chat);
+    assert_eq!(check_current().unwrap().id, paired.device.id);
     let cleared = runtime.remote.revoke_all_devices(&runtime).await.unwrap();
     assert!(cleared.running);
     assert!(cleared.pairing_url.is_none());
@@ -237,7 +224,7 @@ async fn pair_scope_is_cached_until_runtime_scope_update_and_revocation() {
 }
 
 #[tokio::test]
-async fn live_websocket_reauthenticates_after_scope_change_and_closes_on_revocation() {
+async fn live_websocket_closes_on_revocation() {
     let root = std::env::temp_dir().join(format!(
         "pilo-remote-ws-auth-{}-{}",
         std::process::id(),
@@ -246,8 +233,7 @@ async fn live_websocket_reauthenticates_after_scope_change_and_closes_on_revocat
     let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
     runtime.remote.start(&runtime, 0).await.unwrap();
     let port = runtime.remote.snapshot(&runtime).await.unwrap().port;
-    let paired =
-        super::super::auth::create_device(None, "127.0.0.1", RemoteScopes::ChatWorkspace).unwrap();
+    let paired = super::super::auth::create_device(None, "127.0.0.1").unwrap();
     let db = storage::open_with_paths(&runtime.paths).unwrap();
     storage::insert_remote_device(
         &db,
@@ -298,42 +284,9 @@ async fn live_websocket_reauthenticates_after_scope_change_and_closes_on_revocat
         .unwrap();
         (socket, hello)
     };
-    let (mut socket, hello) = connect().await;
-    assert_eq!(hello["scopes"], "chat,workspace");
-
-    // Only socket reauthentication can touch this timestamp before the 15 s auth tick.
-    db.execute(
-        "UPDATE remote_devices SET last_seen_at_ms = 0 WHERE id = ?1",
-        [&paired.device.id],
-    )
-    .unwrap();
-    runtime
-        .remote
-        .set_device_scopes(&runtime, &paired.device.id, RemoteScopes::Chat)
-        .await
-        .unwrap();
-    tokio::time::timeout(timeout, async {
-        loop {
-            let devices = storage::list_remote_devices(&db).unwrap();
-            assert_eq!(devices[0].scopes, RemoteScopes::Chat);
-            if devices[0].last_seen_at_ms != 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scope update did not trigger WebSocket reauthentication");
-
+    let (mut socket, _) = connect().await;
     let mut frame = [0; 2];
-    tokio::time::timeout(timeout, socket.read_exact(&mut frame))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(frame, [0x88, 0]);
-    let (mut socket, hello) = connect().await;
-    assert_eq!(hello["scopes"], "chat");
-    // An empty masked Ping must get a Pong on the renegotiated stream.
+    // An empty masked Ping must get a Pong before revocation.
     socket.write_all(&[0x89, 0x80, 1, 2, 3, 4]).await.unwrap();
     tokio::time::timeout(timeout, socket.read_exact(&mut frame))
         .await
@@ -381,19 +334,15 @@ async fn dropping_runtime_stops_remote_listener_without_shutdown() {
 }
 
 #[tokio::test]
-async fn changing_addresses_keeps_the_pairing_scope() {
+async fn changing_addresses_regenerates_the_pairing_link() {
     let root = std::env::temp_dir().join(format!(
-        "pilo-remote-address-scope-{}-{}",
+        "pilo-remote-address-pairing-{}-{}",
         std::process::id(),
         storage::now_ms()
     ));
     let runtime = Runtime::new(HostPaths::new(root.clone(), root.join("resources")).unwrap());
     runtime.remote.start(&runtime, 0).await.unwrap();
-    runtime
-        .remote
-        .regenerate_pairing(&runtime, RemoteScopes::ChatWorkspace)
-        .await
-        .unwrap();
+    let previous = runtime.remote.regenerate_pairing(&runtime).await.unwrap();
     let state = runtime
         .remote
         .set_addresses(
@@ -409,7 +358,9 @@ async fn changing_addresses_keeps_the_pairing_scope() {
         )
         .await
         .unwrap();
-    assert_eq!(state.pairing_scopes, Some(RemoteScopes::ChatWorkspace));
+    let url = state.pairing_url.unwrap();
+    assert!(url.starts_with("https://remote.example.com/"));
+    assert_ne!(Some(url), previous.pairing_url);
     runtime.remote.stop().await;
     std::fs::remove_dir_all(root).unwrap();
 }

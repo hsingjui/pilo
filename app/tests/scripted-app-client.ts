@@ -26,7 +26,6 @@ import type { ConnectionNamingModel } from "@shared/api/sessions-types";
 import type {
 	RemoteAccessAddress,
 	RemoteHostState,
-	RemoteScopes,
 } from "@shared/api/remote-types";
 import type { CacheKeepAliveSettings } from "@shared/cache-keep-alive";
 import type {
@@ -144,7 +143,6 @@ export type ScriptedSettingsClient = Pick<
 	| "remotePairingRegenerate"
 	| "remoteDeviceRevoke"
 	| "remoteDevicesRevokeAll"
-	| "remoteDeviceSetScopes"
 	| "remoteDeviceRename"
 	| "connectEvents"
 >;
@@ -277,7 +275,6 @@ const DEFAULT_REMOTE_HOST: RemoteHostState = {
 	addressConfigError: null,
 	pairingRemainingUses: 0,
 	pairingTotalUses: 0,
-	pairingScopes: null,
 	pairingUrl: null,
 	pairingExpiresAtMs: null,
 	lastError: null,
@@ -786,10 +783,9 @@ export function scriptedClient(script: AppScript = {}) {
 			emit({ type: "configuration_changed" });
 			return Promise.resolve(remoteHost);
 		},
-		remotePairingRegenerate(scopes: RemoteScopes) {
+		remotePairingRegenerate() {
 			remoteHost = {
 				...remoteHost,
-				pairingScopes: scopes,
 				pairingUrl: `${remoteHost.pairingUrl}-regen`,
 			};
 			emit({ type: "configuration_changed" });
@@ -809,23 +805,12 @@ export function scriptedClient(script: AppScript = {}) {
 			remoteHost = {
 				...remoteHost,
 				pairingUrl: null,
-				pairingScopes: null,
 				pairingExpiresAtMs: null,
 				pairingRemainingUses: 0,
 				devices: remoteHost.devices.map((device) => ({
 					...device,
 					revokedAtMs: device.revokedAtMs ?? 1,
 				})),
-			};
-			emit({ type: "configuration_changed" });
-			return Promise.resolve(remoteHost);
-		},
-		remoteDeviceSetScopes(deviceId: string, scopes: RemoteScopes) {
-			remoteHost = {
-				...remoteHost,
-				devices: remoteHost.devices.map((device) =>
-					device.id === deviceId ? { ...device, scopes } : device,
-				),
 			};
 			emit({ type: "configuration_changed" });
 			return Promise.resolve(remoteHost);

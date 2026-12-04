@@ -1,7 +1,7 @@
 use pilo_domain::{
     CacheKeepAliveSettings, Connection, ModelScopeThinkingLevel, NextPromptModel,
     NextPromptRequest, ProjectModelCache, ProjectScopedModel, PromptEnhancementModel,
-    RemoteAccessAddress, RemoteScopes, SessionUiStateUpdate, ThemeSettingsUpdate,
+    RemoteAccessAddress, SessionUiStateUpdate, ThemeSettingsUpdate,
 };
 use pilo_protocol::{BuiltinExtension, MAX_CHAT_FILE_BYTES};
 use serde::Deserialize;
@@ -82,25 +82,25 @@ register! {
     "project.list": Chat Json |rt, _who| () {
         json(database(rt, project_api::project_list).await?)
     }
-    "project.add": Workspace Json |rt, _who| (connection_id: String, path: String) {
+    "project.add": Chat Json |rt, _who| (connection_id: String, path: String) {
         json(project_api::project_add(rt, connection_id, path).await.map_err(HostApiError::invalid)?)
     }
     "desktop.open": Admin Json |rt, _who| (path: Option<String>, session_id: Option<String>) {
         json(navigation::open(rt, path, session_id).await?)
     }
-    "project.remove": Workspace Json |rt, _who| (project_id: String) {
+    "project.remove": Chat Json |rt, _who| (project_id: String) {
         json(project_api::project_remove(rt, project_id).await.map_err(HostApiError::invalid)?)
     }
-    "project.file.preview": Workspace Json |rt, _who| (project_id: String, url: String) {
+    "project.file.preview": Chat Json |rt, _who| (project_id: String, url: String) {
         json(project_api::project_file_link_open(rt, project_id, url, true).await.map_err(HostApiError::invalid)?)
     }
-    "git.status": Workspace Json |rt, _who| (project_id: String) {
+    "git.status": Chat Json |rt, _who| (project_id: String) {
         json(project_api::project_git_status(rt, project_id).await.map_err(HostApiError::invalid)?)
     }
-    "git.diff": Workspace Json |rt, _who| (project_id: String, path: Option<String>, staged: bool) {
+    "git.diff": Chat Json |rt, _who| (project_id: String, path: Option<String>, staged: bool) {
         json(project_api::project_git_diff(rt, project_id, path, staged).await.map_err(HostApiError::invalid)?)
     }
-    "terminal.open": Workspace Json |rt, who| (project_id: String, cols: u16, rows: u16) {
+    "terminal.open": Chat Json |rt, who| (project_id: String, cols: u16, rows: u16) {
         validate_terminal_size(cols, rows)?;
         let owner = crate::terminal::TerminalOwner::from_principal(who);
         let info = project_api::project_terminal_open_for_owner(rt, project_id.clone(), cols, rows, owner.clone())
@@ -108,27 +108,27 @@ register! {
         log::info!(target: "terminal", "terminal opened id={} projectId={} owner={owner:?}", info.id, project_id);
         json(info)
     }
-    "terminal.write": Workspace BinaryIn(super::MAX_TERMINAL_WRITE_BYTES) |rt, who, data| (terminal_id: String) {
+    "terminal.write": Chat BinaryIn(super::MAX_TERMINAL_WRITE_BYTES) |rt, who, data| (terminal_id: String) {
         let owner = crate::terminal::TerminalOwner::from_principal(who);
         rt.terminals.write(&owner, &terminal_id, data).await.map_err(terminal_access_error)?;
         json(())
     }
-    "terminal.resize": Workspace Json |rt, who| (terminal_id: String, cols: u16, rows: u16) {
+    "terminal.resize": Chat Json |rt, who| (terminal_id: String, cols: u16, rows: u16) {
         validate_terminal_size(cols, rows)?;
         let owner = crate::terminal::TerminalOwner::from_principal(who);
         rt.terminals.resize(&owner, &terminal_id, cols, rows).await.map_err(terminal_access_error)?;
         json(())
     }
-    "terminal.close": Workspace Json |rt, who| (terminal_id: String) {
+    "terminal.close": Chat Json |rt, who| (terminal_id: String) {
         let owner = crate::terminal::TerminalOwner::from_principal(who);
         rt.terminals.close(&owner, &terminal_id).await.map_err(terminal_access_error)?;
         json(())
     }
-    "terminal.attach": Workspace Json |rt, who| (terminal_id: String) {
+    "terminal.attach": Chat Json |rt, who| (terminal_id: String) {
         let owner = crate::terminal::TerminalOwner::from_principal(who);
         json(rt.terminals.attach(&owner, &terminal_id).map_err(terminal_access_error)?)
     }
-    "terminal.snapshot": Workspace Json |rt, who| (terminal_id: String) {
+    "terminal.snapshot": Chat Json |rt, who| (terminal_id: String) {
         let owner = crate::terminal::TerminalOwner::from_principal(who);
         json(rt.terminals.snapshot(&owner, &terminal_id).map_err(terminal_access_error)?)
     }
@@ -151,7 +151,7 @@ register! {
     "connection.namingModels.set": Admin Json |rt, _who| (connection_id: String, provider: Option<String>, model_id: Option<String>) {
         json(database(rt, move |rt| connections::connection_naming_model_set(rt, connection_id, provider, model_id)).await?)
     }
-    "connection.readDir": Workspace Json |rt, _who| (connection_id: String, path: String) {
+    "connection.readDir": Chat Json |rt, _who| (connection_id: String, path: String) {
         json(project_api::connection_fs_read_dir(rt, connection_id, path).await.map_err(HostApiError::invalid)?)
     }
     "connection.settings.update": Admin Json |rt, _who| (id: String, name: String, pi_executable: Option<String>) {
@@ -231,17 +231,14 @@ register! {
         };
         json(state.map_err(HostApiError::invalid)?)
     }
-    "remote.pairing.regenerate": Admin Json |rt, _who| (scopes: RemoteScopes) {
-        json(remote::remote_pairing_regenerate(rt, scopes).await.map_err(HostApiError::invalid)?)
+    "remote.pairing.regenerate": Admin Json |rt, _who| () {
+        json(remote::remote_pairing_regenerate(rt).await.map_err(HostApiError::invalid)?)
     }
     "remote.device.revoke": Admin Json |rt, _who| (device_id: String) {
         json(remote::remote_device_revoke(rt, device_id).await.map_err(HostApiError::invalid)?)
     }
     "remote.device.rename": Admin Json |rt, _who| (device_id: String, name: String) {
         json(remote::remote_device_rename(rt, device_id, name).await.map_err(HostApiError::invalid)?)
-    }
-    "remote.devices.setScopes": Admin Json |rt, _who| (device_id: String, scopes: RemoteScopes) {
-        json(remote::remote_device_set_scopes(rt, device_id, scopes).await.map_err(HostApiError::invalid)?)
     }
     "remote.devices.revokeAll": Admin Json |rt, _who| () {
         json(remote::remote_devices_revoke_all(rt).await.map_err(HostApiError::invalid)?)
@@ -428,7 +425,7 @@ register! {
         validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
         json(runtime_api::chat_session_send_rpc(rt, session_key, command).await.map_err(HostApiError::invalid)?)
     }
-    "chat.mcp.approve": Workspace Json |rt, _who| (project_id: String, server_name: String) {
+    "chat.mcp.approve": Chat Json |rt, _who| (project_id: String, server_name: String) {
         json(runtime_api::project_mcp_server_approve(rt, project_id, server_name).await.map_err(HostApiError::invalid)?)
     }
     "files.search": Chat Json |rt, _who| (project_id: String, query: String) {

@@ -377,7 +377,7 @@ Public:
 
 ```text
 GET  /api/v2/health         -> { ok, service }
-POST /api/v1/auth/pairing    -> { addresses: [{ id, name, baseUrl, issued }], expiresAtMs, remainingUses, scopes }
+POST /api/v1/auth/pairing    -> { addresses: [{ id, name, baseUrl, issued }], expiresAtMs, remainingUses }
                               body: { secret }
 POST /api/v1/auth/pair       -> { token, device }
                               body: { secret, addressId, requestId, deviceName? }
@@ -434,13 +434,16 @@ index file through the same response path.
 - Subprotocols: `pilo`, `pilo-token.<token>`.
 - Client may pass `?after=<sequence>` for replay.
 - Server frames: `{ type: "hello", hostId, hostName, deviceId, protocolVersion,
-  scopes, capabilities, latestSequence }`,
+  capabilities, latestSequence }`,
   `{ type: "events", events: SequencedRuntimeEvent[] }`,
   `{ type: "resyncRequired", latestSequence }`.
 - Transport-only heartbeat: client `{ type: "ping" }`, server `{ type: "pong" }`.
   The Web adapter consumes pong; it is not a sequenced runtime event or a resync.
 - Business requests wait at most 15 seconds for the current socket's compatible
   hello, including after reconnect. The method list governs capability checks.
+  The desktop additionally hides workspace actions if an older Host sends
+  `scopes: "chat"`: those Hosts advertised methods even when the device could
+  not use them. New Hosts omit `scopes`.
   Aborting the request also cancels the hello wait. The client bounds ordinary
   JSON requests at 50 seconds and binary transfers at 60 seconds; the long-running
   chat start, prompt enhancement and title generation use the Gateway's deadline
@@ -620,19 +623,15 @@ remote_devices(id, name, pair_ip, token_hash, created_at_ms, last_seen_at_ms, ex
   so the same 80-char bound applies. Renaming requires the device to exist and
   not be revoked and clears `display_name` in the same update.
 - Native adapters use `host_api::Principal::Local`. Remote middleware inserts
-  `Principal::Device { id, scopes }` from the authenticated device. `HostRequest`
-  passes this extension to the Registry for JSON and binary operations. Both device
-  permission sets allow Chat. Workspace requires `RemoteScopes::ChatWorkspace`,
-  serialized as `"chat,workspace"`. New links created on listener start or from
-  desktop settings grant Chat and Workspace to both desktop and WebUI clients,
-  without a scope picker. Address edits preserve the scope of a live batch and use
-  the new-link default when no batch remains. Existing devices keep their
-  scopes; a chat-only device must pair again to gain Workspace. Admin requires
-  Local, including connection configuration, device management and pairing
-  regeneration. Scope denial returns `HostApiError` with
-  code `forbidden` and HTTP 403 on v1. WebSocket reauthentication refreshes
-  `AuthSession` when the auth generation changes and closes the connection if
-  the token is no longer valid.
+  `Principal::Device { id }` from the authenticated device. `HostRequest`
+  passes this extension to the registry for JSON and binary operations. All
+  paired devices may use chat and workspace methods. Admin methods still
+  require Local, including connection configuration, device management and
+  pairing regeneration. They return `forbidden` (HTTP 403) for remote devices.
+  The SQLite migration preserves tokens already authorized for workspace access,
+  revokes legacy chat-only tokens before dropping the old scopes columns, and
+  clears pending legacy pairing secrets. Those devices must pair again.
+  WebSocket reauthentication closes the connection if its token is no longer valid.
 - **Auth rate limiting**: pairing and device-token failures have separate
   per-IP budgets (5 failures / 60 s). Authenticate a presented device token
   before consulting the budget: valid credentials pass regardless of the IP's
@@ -649,8 +648,8 @@ remote_devices(id, name, pair_ip, token_hash, created_at_ms, last_seen_at_ms, ex
   `host_api/validation.rs`). The registry validates the command before calling the same
   `runtime_api::chat_session_send_rpc` operation as the desktop bridge. Chat stop and
   state use the corresponding Runtime operations too; HTTP owns status/JSON mapping.
-  There is no generic command proxy. Workspace devices can use the separately
-  scoped directory browser, file preview, Git and terminal methods.
+  There is no generic command proxy. Paired devices can use the directory browser,
+  file preview, Git and terminal methods.
 - **Files surfaces**: `POST /api/v2/call/files.search` forwards host `fs.search`
   and returns paths only. `GET /api/v2/blob/files.image` reads project images
   for Markdown replies (see below).

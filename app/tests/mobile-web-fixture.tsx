@@ -523,16 +523,16 @@ async function run() {
 		capabilities: {
 			platform: "macos",
 			wsl: false,
-			methods: ["project.add", "connection.list"],
+			methods:
+				scenario === "workspace" ? ["project.add", "connection.list"] : [],
 			methodsHash: "fixture",
 		},
 	});
-	const workspaceScope = scenario === "workspace" ? "chat,workspace" : "chat";
 	const shellProps = {
 		store,
 		workspaceClient,
 		canUseWorkspace: (...methods: HostApiMethodName[]) =>
-			canUseWebWorkspace(workspaceScope, workspaceClient, ...methods),
+			canUseWebWorkspace(workspaceClient, ...methods),
 		chat,
 		composer,
 		queue,

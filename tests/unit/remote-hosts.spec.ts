@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
 	desktopDeviceName,
-	hasRemoteScope,
 	isPlaintextRemoteAddress,
 	isPrivateLanHost,
 	parseDesktopPairingLink,
@@ -27,7 +26,6 @@ const record: RemoteHostRecord = {
 	],
 	preferredAddressId: "ts",
 	deviceId: "device-1",
-	scopes: "chat,workspace",
 	platform: "linux",
 };
 
@@ -42,7 +40,6 @@ test("records round-trip and malformed or duplicate entries are skipped", () => 
 			...record,
 			hostId: "host-c",
 			preferredAddressId: "missing",
-			scopes: "admin",
 			addresses: [
 				{ id: "bad", name: "Bad", baseUrl: "ftp://c" },
 				{ id: "ok", name: "OK", baseUrl: "http://10.0.0.3:7890/" },
@@ -56,7 +53,6 @@ test("records round-trip and malformed or duplicate entries are skipped", () => 
 		{ id: "ok", name: "OK", baseUrl: "http://10.0.0.3:7890" },
 	]);
 	assert.equal(parsed[1].preferredAddressId, "ok");
-	assert.equal(parsed[1].scopes, "chat");
 	assert.deepEqual(parseRemoteHostRecords("not json"), []);
 	assert.deepEqual(parseRemoteHostRecords(null), []);
 });
@@ -179,11 +175,4 @@ test("a reconnect that does not come back shows offline", () => {
 	assert.equal(resolveRemoteHostStatus("offline", 0), "offline");
 	assert.equal(resolveRemoteHostStatus("unauthorized", 0), "unauthorized");
 	assert.equal(resolveRemoteHostStatus("incompatible", 0), "incompatible");
-});
-
-test("scopes are matched as a comma list", () => {
-	assert.equal(hasRemoteScope("chat", "chat"), true);
-	assert.equal(hasRemoteScope("chat", "workspace"), false);
-	assert.equal(hasRemoteScope("chat,workspace", "workspace"), true);
-	assert.equal(hasRemoteScope(null, "chat"), false);
 });

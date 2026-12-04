@@ -1,7 +1,6 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use pilo_domain::RemoteScopes;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -79,11 +78,11 @@ impl TestHost {
         host
     }
 
-    async fn pair(&self, scopes: RemoteScopes, device_name: &str) -> (String, String) {
+    async fn pair(&self, device_name: &str) -> (String, String) {
         let state = self
             .runtime
             .remote
-            .regenerate_pairing(&self.runtime, scopes)
+            .regenerate_pairing(&self.runtime)
             .await
             .unwrap();
         let pairing_url = state.pairing_url.expect("pairing url");
@@ -344,16 +343,13 @@ fn locate_pilo_server_binary() -> Option<PathBuf> {
 }
 
 #[tokio::test]
-async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
+async fn v2_dual_host_pairing_calls_admin_origin_and_event_replay() {
     let host_a = TestHost::start_ephemeral("host-a").await;
     let host_b = TestHost::start_ephemeral("host-b").await;
     assert_ne!(host_a.port, host_b.port);
 
-    let (token_a, _) = host_a.pair(RemoteScopes::Chat, "HostA-Client").await;
-    let (token_b_chat, device_b_chat) = host_b.pair(RemoteScopes::Chat, "HostB-Chat").await;
-    let (token_b_ws, _) = host_b
-        .pair(RemoteScopes::ChatWorkspace, "HostB-Workspace")
-        .await;
+    let (token_a, _) = host_a.pair("HostA-Client").await;
+    let (token_b, device_b) = host_b.pair("HostB-Client").await;
 
     // Distinct persisted hostIds across Host A and Host B.
     let mut ws_a = WsClient::connect(host_a.port, "/api/v2/events", &token_a).await;
@@ -361,11 +357,10 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
     assert_eq!(hello_a["type"], "hello");
     assert_eq!(hello_a["protocolVersion"], PROTOCOL_VERSION);
 
-    let mut ws_b = WsClient::connect(host_b.port, "/api/v2/events", &token_b_chat).await;
+    let mut ws_b = WsClient::connect(host_b.port, "/api/v2/events", &token_b).await;
     let hello_b = ws_b.recv_json().await;
     assert_eq!(hello_b["type"], "hello");
-    assert_eq!(hello_b["deviceId"], device_b_chat);
-    assert_eq!(hello_b["scopes"], "chat");
+    assert_eq!(hello_b["deviceId"], device_b);
     assert_eq!(hello_b["protocolVersion"], PROTOCOL_VERSION);
     assert_ne!(hello_a["hostId"], hello_b["hostId"]);
     assert!(hello_b["hostName"].as_str().is_some_and(|s| !s.is_empty()));
@@ -384,23 +379,14 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
         ("GET", "/api/v1/files/image"),
         ("GET", "/api/v1/events"),
     ] {
-        let response = http_raw(
-            host_b.port,
-            method,
-            path,
-            Some(&token_b_chat),
-            None,
-            None,
-            &[],
-        )
-        .await;
+        let response = http_raw(host_b.port, method, path, Some(&token_b), None, None, &[]).await;
         assert_eq!(response.0, 404, "{method} {path}");
     }
     let (status, device) = http_json(
         host_b.port,
         "GET",
         "/api/v1/auth/device",
-        Some(&token_b_chat),
+        Some(&token_b),
         None,
         &json!({}),
     )
@@ -411,7 +397,7 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
         host_b.port,
         "POST",
         "/api/v1/auth/device/renew",
-        Some(&token_b_chat),
+        Some(&token_b),
         None,
         &json!({}),
     )
@@ -423,12 +409,12 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
     ws_b.send_text(&json!({ "type": "ping" })).await;
     assert_eq!(ws_b.recv_json().await["type"], "pong");
 
-    // Chat scope can call bootstrap & read-only connections (no credentials).
+    // A paired device can call bootstrap and view read-only connections (no credentials).
     let (status, bootstrap) = http_json(
         host_b.port,
         "POST",
         "/api/v2/call/host.bootstrap",
-        Some(&token_b_chat),
+        Some(&token_b),
         None,
         &json!({}),
     )
@@ -440,7 +426,7 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
         host_b.port,
         "POST",
         "/api/v2/call/connection.list",
-        Some(&token_b_chat),
+        Some(&token_b),
         None,
         &json!({}),
     )
@@ -453,25 +439,25 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
             .is_some_and(|a| !a.is_empty())
     );
 
-    // Scope enforcement: Chat denied workspace & admin; Workspace denied admin.
+    // Workspace methods accept a paired device, while admin methods remain local-only.
     let (status, err) = http_json(
         host_b.port,
         "POST",
         "/api/v2/call/project.add",
-        Some(&token_b_chat),
+        Some(&token_b),
         None,
-        &json!({ "connectionId": "local", "path": host_b.root }),
+        &json!({}),
     )
     .await;
-    assert_eq!(status, 403);
+    assert_eq!(status, 400);
     assert_eq!(err["ok"], false);
-    assert_eq!(err["error"]["code"], "forbidden");
+    assert_eq!(err["error"]["code"], "invalid_params");
 
     let (status, err) = http_json(
         host_b.port,
         "POST",
         "/api/v2/call/connection.ssh.password",
-        Some(&token_b_ws),
+        Some(&token_b),
         None,
         &json!({ "id": "ssh:test" }),
     )
@@ -484,7 +470,7 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
         host_b.port,
         "POST",
         "/api/v2/call/host.shutdown",
-        Some(&token_b_ws),
+        Some(&token_b),
         None,
         &json!({}),
     )
@@ -492,21 +478,19 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
     assert_eq!(status, 403);
     assert_eq!(err["error"]["code"], "forbidden");
 
-    // CLI session methods are local-only: paired devices of any scope are refused.
-    for token in [&token_b_chat, &token_b_ws] {
-        for method in ["session.status", "session.create", "session.trash"] {
-            let (status, err) = http_json(
-                host_b.port,
-                "POST",
-                &format!("/api/v2/call/{method}"),
-                Some(token),
-                None,
-                &json!({ "projectId": "p", "sessionId": "s" }),
-            )
-            .await;
-            assert_eq!(status, 403, "{method}");
-            assert_eq!(err["error"]["code"], "forbidden", "{method}");
-        }
+    // CLI session methods remain local-only.
+    for method in ["session.status", "session.create", "session.trash"] {
+        let (status, err) = http_json(
+            host_b.port,
+            "POST",
+            &format!("/api/v2/call/{method}"),
+            Some(&token_b),
+            None,
+            &json!({ "projectId": "p", "sessionId": "s" }),
+        )
+        .await;
+        assert_eq!(status, 403, "{method}");
+        assert_eq!(err["error"]["code"], "forbidden", "{method}");
     }
 
     // Origin enforcement.
@@ -514,7 +498,7 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
         host_b.port,
         "POST",
         "/api/v2/call/host.bootstrap",
-        Some(&token_b_chat),
+        Some(&token_b),
         Some("https://evil.example"),
         &json!({}),
     )
@@ -546,7 +530,7 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
     let mut ws_b_reconnected = WsClient::connect(
         host_b.port,
         &format!("/api/v2/events?after={seq1}"),
-        &token_b_chat,
+        &token_b,
     )
     .await;
     let hello2 = ws_b_reconnected.recv_json().await;
@@ -566,7 +550,7 @@ async fn v2_dual_host_pairing_calls_scopes_origin_and_event_replay() {
 #[tokio::test]
 async fn project_mutations_notify_native_and_web_clients() {
     let host = TestHost::start_with_local_projects("project-events").await;
-    let (token, _) = host.pair(RemoteScopes::ChatWorkspace, "Workspace").await;
+    let (token, _) = host.pair("Workspace").await;
     let mut web = WsClient::connect(host.port, "/api/v2/events", &token).await;
     assert_eq!(web.recv_json().await["type"], "hello");
     let mut native = host.runtime.subscribe_events(EventQueueLimits {
@@ -644,8 +628,8 @@ async fn v2_terminal_ownership_disconnect_retention_snapshot_toggle_and_revoke()
         .terminals
         .set_disconnect_retention(Duration::from_secs(5));
 
-    let (token_dev1, dev1_id) = host.pair(RemoteScopes::ChatWorkspace, "Dev1").await;
-    let (token_dev2, _) = host.pair(RemoteScopes::ChatWorkspace, "Dev2").await;
+    let (token_dev1, dev1_id) = host.pair("Dev1").await;
+    let (token_dev2, _) = host.pair("Dev2").await;
 
     let project_dir = host.root.join("proj");
     std::fs::create_dir_all(&project_dir).unwrap();
@@ -877,14 +861,14 @@ async fn v2_terminal_ownership_disconnect_retention_snapshot_toggle_and_revoke()
 }
 
 #[tokio::test]
-async fn v2_terminal_open_rejects_downgraded_revoked_disabled_and_expires_headless_terminal() {
+async fn v2_terminal_open_rejects_revoked_disabled_and_expires_headless_terminal() {
     let host = TestHost::start_with_local_projects("term-race").await;
     let project_dir = host.root.join("term-race-proj");
     std::fs::create_dir_all(&project_dir).unwrap();
     let project_path = project_dir.to_string_lossy().to_string();
 
-    let (token_dev1, dev1_id) = host.pair(RemoteScopes::ChatWorkspace, "Dev1").await;
-    let (_token_dev2, dev2_id) = host.pair(RemoteScopes::ChatWorkspace, "Dev2").await;
+    let (token_dev1, dev1_id) = host.pair("Dev1").await;
+    let (_token_dev2, dev2_id) = host.pair("Dev2").await;
 
     let (status, added) = http_json(
         host.port,
@@ -977,43 +961,7 @@ async fn v2_terminal_open_rejects_downgraded_revoked_disabled_and_expires_headle
     assert!(terminals.owns(&TerminalOwner::Device(dev1_id.clone()), sub_id));
     drop(ws1);
 
-    // 3. Re-validation at commit_if rejects downgraded, revoked, and disabled remote access.
-    //    Also test concurrent open + scope downgrade / revoke leaves no orphaned PTY.
-    let (open_res, downgrade_res) = tokio::join!(
-        crate::project_api::project_terminal_open_for_owner(
-            &host.runtime,
-            project_id.clone(),
-            80,
-            24,
-            TerminalOwner::Device(dev1_id.clone()),
-        ),
-        host.runtime
-            .remote
-            .set_device_scopes(&host.runtime, &dev1_id, RemoteScopes::Chat),
-    );
-    downgrade_res.unwrap();
-    if let Ok(info) = open_res {
-        // If open committed before downgrade, downgrade must have closed it immediately.
-        assert!(
-            !host
-                .runtime
-                .terminals
-                .owns(&TerminalOwner::Device(dev1_id.clone()), &info.id),
-            "concurrent downgrade must not leave a terminal owned by a downgraded device"
-        );
-    }
-    // Subsequent open for downgraded device fails with Forbidden.
-    let downgraded_err = crate::project_api::project_terminal_open_for_owner(
-        &host.runtime,
-        project_id.clone(),
-        80,
-        24,
-        TerminalOwner::Device(dev1_id.clone()),
-    )
-    .await
-    .expect_err("downgraded device must be rejected");
-    assert_eq!(downgraded_err.code, ErrorCode::Forbidden);
-
+    // 3. Re-validation at commit_if rejects revoked and disabled remote access.
     // Concurrent open + revoke for Dev2.
     let (open_res2, revoke_res) = tokio::join!(
         crate::project_api::project_terminal_open_for_owner(
@@ -1047,7 +995,7 @@ async fn v2_terminal_open_rejects_downgraded_revoked_disabled_and_expires_headle
     assert_eq!(revoked_err.code, ErrorCode::Forbidden);
 
     // Disabling remote access rejects open with Unavailable.
-    let (_token_dev3, dev3_id) = host.pair(RemoteScopes::ChatWorkspace, "Dev3").await;
+    let (_token_dev3, dev3_id) = host.pair("Dev3").await;
     host.runtime
         .remote
         .set_enabled(&host.runtime, false)
@@ -1068,13 +1016,13 @@ async fn v2_terminal_open_rejects_downgraded_revoked_disabled_and_expires_headle
 }
 
 #[tokio::test]
-async fn v2_terminal_open_barrier_concurrency_ws_drop_downgrade_and_cancellation() {
+async fn v2_terminal_open_barrier_concurrency_ws_drop_revocation_and_cancellation() {
     let host = TestHost::start_with_local_projects("term-barrier").await;
     let project_dir = host.root.join("barrier-proj");
     std::fs::create_dir_all(&project_dir).unwrap();
     let project_path = project_dir.to_string_lossy().to_string();
 
-    let (token_dev1, dev1_id) = host.pair(RemoteScopes::ChatWorkspace, "BarrierDev1").await;
+    let (token_dev1, dev1_id) = host.pair("BarrierDev1").await;
     let (status, added) = http_json(
         host.port,
         "POST",
@@ -1130,7 +1078,7 @@ async fn v2_terminal_open_barrier_concurrency_ws_drop_downgrade_and_cancellation
     );
     assert_eq!(host.runtime.terminals.session_count(), 0);
 
-    // 2. Barrier between PTY start and commit_if while device scope is downgraded ->
+    // 2. Barrier between PTY start and commit_if while the device is revoked ->
     //    commit_if must reject with Forbidden and close the PTY (0 sessions left).
     let barrier = Arc::new(tokio::sync::Barrier::new(2));
     host.runtime
@@ -1154,7 +1102,7 @@ async fn v2_terminal_open_barrier_concurrency_ws_drop_downgrade_and_cancellation
     tokio::time::sleep(Duration::from_millis(80)).await;
     host.runtime
         .remote
-        .set_device_scopes(&host.runtime, &dev1_id, RemoteScopes::Chat)
+        .revoke_device(&host.runtime, &dev1_id)
         .await
         .unwrap();
     barrier.wait().await;
@@ -1163,14 +1111,14 @@ async fn v2_terminal_open_barrier_concurrency_ws_drop_downgrade_and_cancellation
     let err = open_handle
         .await
         .unwrap()
-        .expect_err("downgraded device must be rejected at commit_if");
+        .expect_err("revoked device must be rejected at commit_if");
     assert_eq!(err.code, ErrorCode::Forbidden);
     assert_eq!(host.runtime.terminals.session_count(), 0);
 
     // 3. Barrier between PTY start and commit_if while the caller future is cancelled/dropped
     //    (e.g. remote switch disabled mid-flight) -> detached task must close the PTY and
     //    leave 0 sessions in TerminalManager.
-    let (_token_dev2, dev2_id) = host.pair(RemoteScopes::ChatWorkspace, "BarrierDev2").await;
+    let (_token_dev2, dev2_id) = host.pair("BarrierDev2").await;
     let barrier = Arc::new(tokio::sync::Barrier::new(2));
     host.runtime
         .terminals
@@ -1212,8 +1160,7 @@ async fn v2_binary_limits_enforce_terminal_write_1mib_and_blob_10mib() {
     std::fs::create_dir_all(&project_dir).unwrap();
     let project_path = project_dir.to_string_lossy().to_string();
 
-    let (token_ws, _) = host.pair(RemoteScopes::ChatWorkspace, "WsDev").await;
-    let (token_chat, _) = host.pair(RemoteScopes::Chat, "ChatDev").await;
+    let (token_ws, _) = host.pair("WsDev").await;
 
     let (status, added) = http_json(
         host.port,
@@ -1227,8 +1174,7 @@ async fn v2_binary_limits_enforce_terminal_write_1mib_and_blob_10mib() {
     assert_eq!(status, 200);
     let project_id = added["result"]["id"].as_str().unwrap().to_owned();
 
-    // 1. terminal.write > 1 MiB returns 413 with invalid_params for workspace device,
-    //    and 403 forbidden for chat-only device.
+    // 1. terminal.write > 1 MiB returns 413 with invalid_params.
     let oversized_write = vec![b'a'; host_api::MAX_TERMINAL_WRITE_BYTES + 1];
     let (status, body) = http_raw(
         host.port,
@@ -1244,20 +1190,6 @@ async fn v2_binary_limits_enforce_terminal_write_1mib_and_blob_10mib() {
     let parsed: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(parsed["ok"], false);
     assert_eq!(parsed["error"]["code"], "invalid_params");
-
-    let (status, body) = http_raw(
-        host.port,
-        "POST",
-        "/api/v2/upload/terminal.write?terminalId=term-1",
-        Some(&token_chat),
-        None,
-        Some("application/octet-stream"),
-        &oversized_write,
-    )
-    .await;
-    assert_eq!(status, 403);
-    let parsed: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(parsed["error"]["code"], "forbidden");
 
     // Uploads to unknown or non-binary methods fail before the body is read,
     // so a body over every upload limit still gets the method error.
@@ -1318,7 +1250,7 @@ async fn v2_binary_limits_enforce_terminal_write_1mib_and_blob_10mib() {
         host.port,
         "POST",
         "/api/v2/call/session.history",
-        Some(&token_chat),
+        Some(&token_ws),
         None,
         &json!({ "projectId": project_id, "sessionPath": session_path_str }),
     )
@@ -1335,7 +1267,7 @@ async fn v2_binary_limits_enforce_terminal_write_1mib_and_blob_10mib() {
         host.port,
         "GET",
         &format!("/api/v2/blob/session.historyImage?{query}"),
-        Some(&token_chat),
+        Some(&token_ws),
         None,
         Some("application/octet-stream"),
         &[],

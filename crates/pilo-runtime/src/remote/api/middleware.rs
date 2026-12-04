@@ -291,7 +291,6 @@ pub(super) async fn require_auth(
         Ok(Ok(Some(device))) => {
             request.extensions_mut().insert(Principal::Device {
                 id: device.id.clone(),
-                scopes: device.scopes,
             });
             request
                 .extensions_mut()

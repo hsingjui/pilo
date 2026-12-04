@@ -2,9 +2,7 @@ import { effect } from "nsh";
 
 import type { HostClient } from "@shared/api/host-client";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
-import type { RemoteScopes } from "@shared/api/remote-types";
 import { LOCAL_HOST_ID } from "@shared/host-id";
-import { hasRemoteScope } from "@shared/remote-hosts";
 import { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import type { ComposerStore } from "../composer/composer-store";
 import { AppStore } from "../state/app-store";
@@ -35,19 +33,23 @@ import {
 } from "../shell/session-notifications";
 import { SidebarSettingsStore } from "../shell/sidebar-settings";
 
-/** What a Host lets this window do: everything locally, its paired scopes remotely. */
+/** What a Host lets this window do. */
 export type HostAccess = {
-	scopes: RemoteScopes | null;
+	/** Old Hosts advertise workspace methods even to chat-only devices. */
+	legacyChatOnly: boolean;
 	/** The Host API methods the Host offers; `null` when it did not say. */
 	methods: readonly string[] | null;
 };
 
-export const LOCAL_HOST_ACCESS: HostAccess = { scopes: null, methods: null };
+export const LOCAL_HOST_ACCESS: HostAccess = {
+	legacyChatOnly: false,
+	methods: null,
+};
 
-/** Equal access keeps the shell mounted: a reconnect's hello with the same scopes and methods. */
+/** Equal access keeps the shell mounted across reconnects. */
 export function sameHostAccess(previous: HostAccess, next: HostAccess) {
 	return (
-		previous.scopes === next.scopes &&
+		previous.legacyChatOnly === next.legacyChatOnly &&
 		(previous.methods === null) === (next.methods === null) &&
 		(previous.methods ?? []).join("\n") === (next.methods ?? []).join("\n")
 	);
@@ -243,10 +245,10 @@ export class HostSession {
 	): Omit<AppShellProps, "desktop" | "remoteHostPairing"> {
 		const { client, store } = this;
 		const local = this.kind === "local";
-		const offers = (method: string) =>
-			access.methods === null || access.methods.includes(method);
-		const workspaceScope = local || hasRemoteScope(access.scopes, "workspace");
-		const preview = workspaceScope && offers("project.file.preview");
+		const offersWorkspace = (method: string) =>
+			(local || !access.legacyChatOnly) &&
+			(access.methods === null || access.methods.includes(method));
+		const preview = offersWorkspace("project.file.preview");
 		return {
 			store,
 			chat: this.chat,
@@ -259,22 +261,20 @@ export class HostSession {
 			forker: this.forker,
 			searchSessions: client,
 			settings: client,
-			projectClient:
-				workspaceScope && offers("project.add") ? client : undefined,
-			canRemoveProjects: workspaceScope && offers("project.remove"),
+			projectClient: offersWorkspace("project.add") ? client : undefined,
+			canRemoveProjects: offersWorkspace("project.remove"),
 			shell: local ? shell : { ...shell, pickLocalProjectDirectory: undefined },
 			sidebarSettings: this.sidebarSettings,
 			toasts: this.toasts,
 			workspace: this.workspace,
-			terminals:
-				workspaceScope && offers("terminal.open") ? this.terminals : undefined,
+			terminals: offersWorkspace("terminal.open") ? this.terminals : undefined,
 			// A remote Host's paths mean nothing to this machine's apps.
 			openProjectInApp: local ? shell.openProjectInApp : undefined,
 			previewFileLink: preview
 				? (projectId, url) => client.previewFileLink(projectId, url)
 				: undefined,
 			openFileLink: local ? shell.openFileLink : undefined,
-			git: workspaceScope && offers("git.status") ? client : undefined,
+			git: offersWorkspace("git.status") ? client : undefined,
 			onRenameSession: (projectId, sessionPath, title) =>
 				store.renameSession(projectId, sessionPath, title),
 			onPauseCacheKeepAlive: (sessionKey) =>

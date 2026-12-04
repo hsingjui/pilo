@@ -129,7 +129,7 @@ export function MobileRemoteWorkspace(props: MobileRemoteWorkspaceProps) {
 						connectionState={connectionState}
 						recoveryState={recoveryState}
 						canUseWorkspace={(...methods) =>
-							canUseWebWorkspace(hello()?.scopes, client, ...methods)
+							hello() !== null && canUseWebWorkspace(client, ...methods)
 						}
 						onReconnect={reconnect}
 						onSignOut={props.onSignOut}

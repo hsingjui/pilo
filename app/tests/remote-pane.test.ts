@@ -52,13 +52,10 @@ test("editing the port saves a valid value and rejects an invalid one", async ()
 	await app.waitFor("text:Port must be an integer between 1024 and 65535");
 });
 
-test("regenerating creates a new pairing link with workspace access", async () => {
+test("regenerating creates a new pairing link", async () => {
 	const app = await openPane();
 	await app.press("id:remote-pairing-regenerate");
 	await app.waitFor("text:http://192.168.1.5:48001/pair?code=PAIR-CODE-regen");
-	await app.waitUntil(
-		() => app.storage()["pilo.test.pairingScopes"] === "chat,workspace",
-	);
 });
 
 test("all devices can be revoked together", async () => {

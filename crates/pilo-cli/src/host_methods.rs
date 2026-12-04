@@ -329,7 +329,6 @@ pub const REMOTE_ADDRESSES_SET: Method = Method {
 pub const REMOTE_PAIRING_REGENERATE: Method = Method {
     name: "remote.pairing.regenerate",
     params: &[
-        Param { name: "scopes", ty: "RemoteScopes", optional: false },
     ],
 };
 
@@ -345,14 +344,6 @@ pub const REMOTE_DEVICE_RENAME: Method = Method {
     params: &[
         Param { name: "deviceId", ty: "String", optional: false },
         Param { name: "name", ty: "String", optional: false },
-    ],
-};
-
-pub const REMOTE_DEVICES_SET_SCOPES: Method = Method {
-    name: "remote.devices.setScopes",
-    params: &[
-        Param { name: "deviceId", ty: "String", optional: false },
-        Param { name: "scopes", ty: "RemoteScopes", optional: false },
     ],
 };
 

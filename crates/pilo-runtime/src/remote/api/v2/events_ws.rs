@@ -8,7 +8,6 @@ use axum::{
     response::Response,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use pilo_domain::RemoteScopes;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
@@ -138,7 +137,6 @@ async fn event_socket_v2(
 
     let mut receiver = events.subscribe_web();
     let (snapshot_sequence, queue_snapshot) = events.web_chat_queue_snapshot();
-    let scopes = auth_session.device.scopes;
     log::info!(
         target: "remote-v2",
         "v2 event socket opened deviceId={} after={after:?} latestSequence={snapshot_sequence}",
@@ -153,7 +151,6 @@ async fn event_socket_v2(
             "hostName": host_name(),
             "deviceId": auth_session.device.id,
             "protocolVersion": PROTOCOL_VERSION,
-            "scopes": scopes.as_str(),
             "latestSequence": snapshot_sequence,
             "queueSnapshot": queue_snapshot,
             "capabilities": host_capabilities(),
@@ -219,10 +216,6 @@ async fn event_socket_v2(
                     let _ = socket.send(Message::Close(None)).await;
                     break "authentication expired";
                 }
-                if auth_session.device.scopes != scopes {
-                    let _ = socket.send(Message::Close(None)).await;
-                    break "device scopes changed";
-                }
             }
             changed = auth_generation.changed() => {
                 let current_gen = *auth_generation.borrow();
@@ -231,10 +224,6 @@ async fn event_socket_v2(
                 {
                     let _ = socket.send(Message::Close(None)).await;
                     break "authentication changed";
-                }
-                if auth_session.device.scopes != scopes {
-                    let _ = socket.send(Message::Close(None)).await;
-                    break "device scopes changed";
                 }
             }
             incoming = socket.recv() => {
@@ -261,11 +250,7 @@ async fn event_socket_v2(
                             }
                             Some("terminal.subscribe") => {
                                 if let Some(terminal_id) = message.get("terminalId").and_then(Value::as_str) {
-                                    let result = if auth_session.device.scopes == RemoteScopes::ChatWorkspace {
-                                        ws_guard.subscribe(terminal_id)
-                                    } else {
-                                        Some(Err(TerminalAccessError::Forbidden("workspace scope is required".into())))
-                                    };
+                                    let result = ws_guard.subscribe(terminal_id);
                                     if message["ack"] == true && let Some(result) = result {
                                         let mut ack = json!({ "type": "terminal.subscribed", "terminalId": terminal_id });
                                         match result {

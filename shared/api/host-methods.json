@@ -60,7 +60,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -95,7 +95,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -115,7 +115,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -130,7 +130,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -155,7 +155,7 @@
 					"type": "bool"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -180,7 +180,7 @@
 					"type": "u16"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -195,7 +195,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -220,7 +220,7 @@
 					"type": "u16"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -235,7 +235,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -250,7 +250,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -265,7 +265,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -367,7 +367,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{
@@ -716,13 +716,7 @@
 			"maxBinaryInputBytes": null,
 			"maxRequestBytes": 33554432,
 			"name": "remote.pairing.regenerate",
-			"params": [
-				{
-					"name": "scopes",
-					"optional": false,
-					"type": "RemoteScopes"
-				}
-			],
+			"params": [],
 			"scope": "admin",
 			"timeoutMs": 45000
 		},
@@ -756,26 +750,6 @@
 					"name": "name",
 					"optional": false,
 					"type": "String"
-				}
-			],
-			"scope": "admin",
-			"timeoutMs": 45000
-		},
-		{
-			"kind": "json",
-			"maxBinaryInputBytes": null,
-			"maxRequestBytes": 33554432,
-			"name": "remote.devices.setScopes",
-			"params": [
-				{
-					"name": "deviceId",
-					"optional": false,
-					"type": "String"
-				},
-				{
-					"name": "scopes",
-					"optional": false,
-					"type": "RemoteScopes"
 				}
 			],
 			"scope": "admin",
@@ -1713,7 +1687,7 @@
 					"type": "String"
 				}
 			],
-			"scope": "workspace",
+			"scope": "chat",
 			"timeoutMs": 45000
 		},
 		{

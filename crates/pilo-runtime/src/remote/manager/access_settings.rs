@@ -1,4 +1,4 @@
-use super::{DEFAULT_PAIRING_SCOPES, RemoteHostState, RemoteServerManager, access};
+use super::{RemoteHostState, RemoteServerManager, access};
 use crate::host_paths::HostPaths;
 use crate::{Runtime, storage};
 use pilo_domain::{RemoteAccessAddress, RemoteAccessConfig, RemoteHostConfig};
@@ -157,10 +157,6 @@ impl RemoteServerManager {
         let origins = inner.running.as_ref().map(|r| r.origins.clone());
         tokio::task::spawn_blocking(move || {
             let changed = access::targets_changed(&before, &config);
-            let scopes = pairing
-                .as_ref()
-                .and_then(|pairing| pairing.snapshot())
-                .map_or(DEFAULT_PAIRING_SCOPES, |(_, info)| info.scopes);
             if changed && let Some(pairing) = &pairing {
                 pairing.invalidate();
             }
@@ -173,7 +169,7 @@ impl RemoteServerManager {
                 origins.send_replace(config.addresses.clone());
             }
             if changed && let Some(pairing) = &pairing {
-                pairing.regenerate(&paths, config.addresses, scopes)?;
+                pairing.regenerate(&paths, config.addresses)?;
             }
             Ok::<_, String>(())
         })
