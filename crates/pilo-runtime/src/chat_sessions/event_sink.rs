@@ -276,6 +276,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_closed_pis_stop_cannot_reset_its_successors_queue() {
+        let sink = ChatEventSink {
+            turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),
+            events: RuntimeEventBus::default(),
+            session_key: r#"["p","s"]"#.into(),
+            project_id: "p".into(),
+            control_reply: Arc::default(),
+            initialization_stderr: Arc::default(),
+            session_path: Arc::default(),
+            active_turn: Arc::default(),
+            compacting: Arc::default(),
+            pending_prompt_id: Arc::default(),
+            closed: Arc::default(),
+            queues: Arc::default(),
+        };
+        let key = &sink.session_key;
+        let queues = &sink.queues;
+        queues.instance(key).unwrap();
+        sink.closed.store(true, Ordering::Release);
+        queues.forget_session("p", &["s"]);
+        queues.revive(key);
+        let successor = queues.instance(key).unwrap();
+        queues
+            .try_update_instance(&successor, |queue| {
+                queue.observe_pi(&[], &["successor".into()]);
+                (true, ())
+            })
+            .unwrap();
+        sink.send(RuntimeEvent::ProcessState {
+            generation: 1,
+            state: PiProcessState::Stopped,
+        });
+        assert_eq!(
+            successor.read(|q| q.entries().len()),
+            1,
+            "old Pi stop erased the successor's observed input"
+        );
+    }
+
+    #[test]
     fn compaction_completion_does_not_clear_an_active_turn() {
         let sink = ChatEventSink {
             turn: Arc::new(super::super::turn_projection::SessionTurn::new(true)),

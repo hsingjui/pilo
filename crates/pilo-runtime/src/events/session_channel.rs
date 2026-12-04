@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unread_desktop_feed_stays_within_its_byte_budget() {
+    fn an_unread_desktop_feed_stays_within_its_serialized_budget() {
         let channels = SessionChannels::default();
         let mut desktop = channels.subscribe_all();
         for _ in 0..5 {
@@ -440,11 +440,16 @@ mod tests {
             );
         }
         let mut retained = 0;
+        let mut count = 0;
         while let Ok(patch) = desktop.try_recv() {
-            assert!(patch.truncated && patch.body.is_null());
-            retained += patch.bytes();
+            count += 1;
+            retained += serde_json::to_vec(&patch).unwrap().len();
         }
-        assert!(retained <= 16 * 1024 * 1024, "retained {retained} bytes");
+        assert_eq!(count, 5);
+        assert!(
+            retained <= 16 * 1024 * 1024,
+            "serialized unread bytes: {retained}"
+        );
     }
 
     #[test]

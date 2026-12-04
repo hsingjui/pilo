@@ -588,32 +588,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelled_edit_resumes_pi_reconciliation() {
-        let runtime = Runtime::in_memory_for_test();
-        let key = "session".to_owned();
-        let queues = runtime.chat_sessions.queues();
-        let mut original = new_entry(
-            QueueKind::FollowUp,
-            json!({"text": "original"}),
-            "device".into(),
-        )
-        .unwrap();
-        original.state = QueueEntryState::ObservedByPi;
-        let id = original.id.clone();
-        queues.update(&key, |queue| {
-            queue.push(original, "request".into());
-            (true, ())
-        });
-        let policy = runtime.pi_resource_policy.write().await;
-        let mut edit = Box::pin(remove(&runtime, key.clone(), id.clone()));
-        poll_pending(edit.as_mut()).await;
-        drop(edit);
-        drop(policy);
-        queues.observe_pi(&key, &[], &[]);
-        assert!(queues.read(&key, |queue| queue.entry(&id).is_none()));
-    }
-
-    #[tokio::test]
     async fn cancel_before_replay_write_keeps_unsent_entry_pending() {
         let runtime = Runtime::in_memory_for_test();
         let queues = runtime.chat_sessions.queues();
@@ -692,26 +666,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queue_work_waiting_at_shutdown_changes_nothing() {
-        let runtime = Runtime::in_memory_for_test();
-        let key = r#"["p","s"]"#;
-        let gate = runtime.chat_sessions.queues().gate(key);
-        let guard = gate.lock().await;
-        let mut request = Box::pin(enqueue(
-            &runtime,
-            key.into(),
-            "follow_up".into(),
-            json!({"text": "stale"}),
-            "request".into(),
-            "device".into(),
-        ));
-        poll_pending(request.as_mut()).await;
-        runtime.shutdown().await;
-        drop(guard);
-        assert!(request.await.is_err());
-    }
-
-    #[tokio::test]
     async fn queue_work_for_a_deleted_session_never_reaches_its_successor() {
         let runtime = Runtime::in_memory_for_test();
         let key = r#"["p","s"]"#;
@@ -733,6 +687,80 @@ mod tests {
         drop(guard);
         assert!(request.await.is_err());
         assert!(queues.read(key, |queue| queue.entries().is_empty()));
+    }
+
+    #[tokio::test]
+    async fn an_old_interrupt_cannot_cancel_its_successors_start() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = r#"["p","s"]"#;
+        let queues = runtime.chat_sessions.queues();
+        let gate = queues.gate(key);
+        let guard = gate.lock().await;
+        let mut interrupt = Box::pin(interrupt_now(&runtime, key.into()));
+        poll_pending(interrupt.as_mut()).await;
+        queues.forget_session("p", &["s"]);
+        queues.revive(key);
+        let successor = runtime.chat_sessions.begin_start(key).await;
+        drop(guard);
+        assert!(interrupt.await.is_err());
+        assert!(
+            !*successor.borrow(),
+            "old interrupt cancelled the successor's start"
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_queue_work_already_bound_to_an_instance() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = r#"["p","s"]"#;
+        let queues = runtime.chat_sessions.queues();
+        let gate = queues.gate(key);
+        let guard = gate.lock().await;
+        let mut request = Box::pin(enqueue(
+            &runtime,
+            key.into(),
+            "follow_up".into(),
+            json!({"text":"stale"}),
+            "request".into(),
+            "device".into(),
+        ));
+        poll_pending(request.as_mut()).await;
+        tokio::task::yield_now().await;
+        let instance = queues.instance(key).unwrap();
+        runtime.shutdown().await;
+        drop(guard);
+        assert!(request.await.is_err());
+        assert!(instance.read(|queue| queue.entries().is_empty()));
+    }
+
+    #[tokio::test]
+    async fn cancelled_edit_resumes_pi_reconciliation() {
+        let runtime = Runtime::in_memory_for_test();
+        let key = "session";
+        let queues = runtime.chat_sessions.queues();
+        let mut original = new_entry(
+            QueueKind::FollowUp,
+            json!({"text": "original"}),
+            "device".into(),
+        )
+        .unwrap();
+        original.state = QueueEntryState::ObservedByPi;
+        let id = original.id.clone();
+        queues.update(key, |queue| {
+            queue.push(original, "request".into());
+            (true, ())
+        });
+        let instance = queues.instance(key).unwrap();
+        let policy = runtime.pi_resource_policy.write().await;
+        // The rebuild holds Pi's reports, then is cancelled while it waits to clear Pi.
+        let mut edit = Box::pin(rebuild(&runtime, &instance, |queue| {
+            queue.remove(&id);
+        }));
+        poll_pending(edit.as_mut()).await;
+        drop(edit);
+        drop(policy);
+        queues.observe_pi(key, &[], &[]);
+        assert!(queues.read(key, |queue| queue.entry(&id).is_none()));
     }
 
     #[tokio::test]

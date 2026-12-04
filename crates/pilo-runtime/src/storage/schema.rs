@@ -224,6 +224,23 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+#[test]
+fn the_instance_migration_keeps_older_queue_rows() {
+    let db = SqliteConnection::open_in_memory().unwrap();
+    initialize_schema(&db).unwrap();
+    db.execute_batch(
+        "ALTER TABLE session_queue DROP COLUMN instance_id;
+         INSERT INTO connections(id,name,kind_json,updated_at_ms) VALUES('local','Local','{\"type\":\"local\"}',0);
+         INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms) VALUES('p','local','P','/p','{}',0,0);
+         INSERT INTO session_queue(project_id,session_key,entry_id,position,kind,submission_json,owner,state,created_at_ms)
+         VALUES('p','key','legacy',0,'follow_up','{\"text\":\"legacy\"}','device','observed_by_pi',0);"
+    ).unwrap();
+    initialize_schema(&db).unwrap();
+    let rows = super::session_queue::list_session_queues(&db).unwrap();
+    assert_eq!((rows[0].2, rows[0].3.entry_id.as_str()), (0, "legacy"));
+}
+
 // Paths are local to a connection, not globally unique. Keep indexed UI preferences
 // attached to their owning project when upgrading the legacy path-only tables.
 fn ensure_session_project_keys(db: &SqliteConnection) -> Result<(), String> {

@@ -1226,68 +1226,113 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_old_instances_cleanup_keeps_the_new_instances_rows() {
+    async fn an_old_instances_cleanup_deletes_only_its_own_rows() {
         const KEY: &str = r#"["p","/s.jsonl"]"#;
-        let database = Database::open_in_memory().unwrap();
-        database
-            .write_blocking(|db| {
-                db.execute_batch(
-                    "INSERT INTO connections(id,name,kind_json,updated_at_ms)
-                       VALUES('local','Local','{\"type\":\"local\"}',0);
-                     INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
-                       VALUES('p','local','P','/p','{}',0,0);
-                     CREATE TABLE removed_queue_rows(id TEXT);
-                     CREATE TRIGGER audit_queue_delete AFTER DELETE ON session_queue
-                       BEGIN INSERT INTO removed_queue_rows VALUES (old.entry_id); END;",
-                )
-                .map_err(|error| error.to_string())
-            })
-            .unwrap();
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
         let queues = ChatQueues::default();
         queues
             .store
-            .set((database.clone(), RuntimeEventBus::for_host()))
+            .set((db.clone(), RuntimeEventBus::for_host()))
             .ok();
-        // The old instance's cleanup stays queued until this test yields.
-        queues.forget_session("p", &["/s.jsonl"]);
-        queues.revive(KEY);
-        let new = queues.instance(KEY).unwrap();
-        database
-            .write_blocking(|db| {
-                let tx = db.transaction().map_err(|error| error.to_string())?;
-                let row = entry_row(&entry(
-                    "new",
-                    QueueKind::FollowUp,
-                    "new",
-                    QueueEntryState::Pending,
-                ));
-                storage::replace_session_queue(&tx, "p", KEY, new.id, &[row])?;
-                tx.commit().map_err(|error| error.to_string())
+        let old = queues.instance(KEY).unwrap();
+        let seed = |db: &Database, id: u64, text: &'static str| {
+            db.write_blocking(move |conn| {
+                let tx = conn.transaction().map_err(|e| e.to_string())?;
+                storage::replace_session_queue(
+                    &tx,
+                    "p",
+                    KEY,
+                    id,
+                    &[entry_row(&entry(
+                        text,
+                        QueueKind::FollowUp,
+                        text,
+                        QueueEntryState::Pending,
+                    ))],
+                )?;
+                tx.commit().map_err(|e| e.to_string())
             })
             .unwrap();
-        let deleted = tokio::time::timeout(std::time::Duration::from_millis(300), async {
+        };
+        seed(&db, old.id, "old");
+        queues.forget_session("p", &["/s.jsonl"]);
+        queues.revive(KEY);
+        let successor = queues.instance(KEY).unwrap();
+        seed(&db, successor.id, "new");
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
-                let count = database
-                    .read(|db| {
-                        db.query_row(
-                            "SELECT count(*) FROM removed_queue_rows WHERE id='new'",
-                            [],
-                            |row| row.get::<_, u64>(0),
-                        )
-                        .map_err(|error| error.to_string())
-                    })
-                    .await
-                    .unwrap();
-                if count != 0 {
+                let rows = db.read(storage::list_session_queues).await.unwrap();
+                if rows.iter().all(|row| row.3.entry_id != "old") {
+                    assert_eq!(
+                        rows.iter()
+                            .map(|row| row.3.entry_id.as_str())
+                            .collect::<Vec<_>>(),
+                        ["new"]
+                    );
                     break;
                 }
                 tokio::task::yield_now().await;
             }
         })
-        .await;
+        .await
+        .expect("old cleanup did not run");
+    }
+
+    fn seed_saved_session(db: &Database) {
+        db.write_blocking(|db| db.execute_batch(
+            "INSERT INTO connections(id,name,kind_json,updated_at_ms) VALUES('local','Local','{\"type\":\"local\"}',0);
+             INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms) VALUES('p','local','P','/p','{}',0,0);
+             INSERT INTO sessions(session_path,connection_id,project_id,pi_session_id,cwd,created_at,updated_at,message_count,file_size,file_mtime_ns,last_offset,indexed_at_ms)
+             VALUES('/s.jsonl','local','p','pi','/p','t','t',0,0,0,0,0);"
+        ).map_err(|e| e.to_string())).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_restart_after_an_index_delete_does_not_restore_its_queue() {
+        const KEY: &str = r#"["p","/s.jsonl"]"#;
+        let db = Database::open_in_memory().unwrap();
+        seed_saved_session(&db);
+        db.write_blocking(|conn| {
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let old = entry_row(&entry(
+                "old",
+                QueueKind::FollowUp,
+                "old",
+                QueueEntryState::Pending,
+            ));
+            storage::replace_session_queue(&tx, "p", KEY, 1, &[old])?;
+            let (removed, _) = storage::remove_missing_sessions(&tx, "p", &[])?;
+            assert_eq!(removed, 1);
+            tx.commit().map_err(|e| e.to_string())
+        })
+        .unwrap();
+        // A restart right after the index commit, before any detached cleanup runs.
+        let restarted = ChatQueues::default();
+        restarted.initialize(db, RuntimeEventBus::for_host());
         assert!(
-            deleted.is_err(),
-            "old cleanup removed the new instance's row"
+            restarted.snapshot(KEY).0.is_empty(),
+            "the deleted queue was restored"
+        );
+    }
+
+    #[test]
+    fn a_rebuild_does_not_resend_unconfirmed_entries() {
+        let mut queue = SessionQueue::default();
+        queue.push(
+            entry(
+                "unknown",
+                QueueKind::FollowUp,
+                "maybe accepted",
+                QueueEntryState::Unconfirmed,
+            ),
+            "request".into(),
+        );
+        queue.begin_rebuild();
+        queue.observe_pi(&[], &[]);
+        assert!(
+            queue.replay().is_empty(),
+            "unconfirmed input was replayed without user confirmation"
         );
     }
 
