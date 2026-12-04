@@ -10,10 +10,7 @@ import type {
 	ConversationAction,
 	ConversationState,
 } from "@shared/chat/conversation-types";
-import type {
-	ChatTranscriptSnapshot,
-	ChatTranscriptWindow,
-} from "@shared/api/host-methods";
+import type { ChatTranscriptWindow } from "@shared/api/host-methods";
 import type { SessionHistoryMetadata } from "./chat-run-config";
 import type { ChatTranscriptTarget } from "./chat-transcript-store";
 

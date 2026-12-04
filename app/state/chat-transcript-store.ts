@@ -5,7 +5,6 @@ import {
 	buildHistoryPrefix,
 	HISTORY_PAGE_MESSAGE_COUNT,
 	HISTORY_PREFETCH_MESSAGES,
-	INITIAL_HISTORY_MESSAGE_COUNT,
 	sameHistoryFingerprint,
 } from "@shared/chat/chat-history-window-model";
 import {
@@ -41,10 +40,7 @@ import type {
 	ConversationState,
 } from "@shared/chat/conversation-types";
 import type { HostClient } from "@shared/api/host-client";
-import type {
-	ChatTranscriptSnapshot,
-	ChatTranscriptWindow,
-} from "@shared/api/host-methods";
+import type { ChatTranscriptSnapshot } from "@shared/api/host-methods";
 import { isTemporarySessionKey } from "./app-state";
 import {
 	applyChatEvents,

@@ -23,6 +23,7 @@ export type {
 	HttpTransportOptions,
 	NetworkSignals,
 	SchedulerLike,
+	SessionStreamMessage,
 	TerminalSubscriptionAck,
 	TokenStore,
 	WebSocketFactory,
@@ -52,6 +53,7 @@ import {
 	type HostTransportConnectionState,
 	type HttpTransportOptions,
 	type NetworkSignals,
+	type SessionStreamMessage,
 	type TerminalSubscriptionAck,
 	MemoryCursorStore,
 	isCompatibleProtocolVersion,
@@ -65,6 +67,7 @@ import {
 	ignoreSocketError,
 	isRecord,
 	parseErrorPayload,
+	parseSessionStreamMessage,
 	parseTerminalEvent,
 	statusToErrorCode,
 	toWebSocketUrl,
@@ -136,6 +139,13 @@ export class HttpTransport implements HostTransport {
 	private readonly allTerminalListeners = new Set<
 		(event: TerminalEvent) => void
 	>();
+	private readonly sessionListeners = new Map<
+		string,
+		{
+			since: number;
+			listeners: Set<(message: SessionStreamMessage) => void>;
+		}
+	>();
 	private readonly helloListeners = new Set<
 		(hello: HostHelloMessage) => void
 	>();
@@ -185,6 +195,8 @@ export class HttpTransport implements HostTransport {
 			subscribeTerminal: (terminalId, listener, onSubscribed) =>
 				this.subscribeTerminal(terminalId, listener, onSubscribed),
 			subscribeAllTerminals: (listener) => this.subscribeAllTerminals(listener),
+			subscribeSession: (sessionKey, since, listener) =>
+				this.subscribeSession(sessionKey, since, listener),
 			onHello: (listener) => this.onHello(listener),
 			onConnectionState: (listener) => this.onConnectionState(listener),
 			reconnectNow: () => this.reconnectNow(),
@@ -316,6 +328,7 @@ export class HttpTransport implements HostTransport {
 		this.eventListeners.clear();
 		this.terminalListeners.clear();
 		this.allTerminalListeners.clear();
+		this.sessionListeners.clear();
 		this.helloListeners.clear();
 		this.stateListeners.clear();
 		for (const listener of active) {
@@ -602,6 +615,48 @@ export class HttpTransport implements HostTransport {
 		};
 	}
 
+	private subscribeSession(
+		sessionKey: string,
+		since: number,
+		listener: (message: SessionStreamMessage) => void,
+	): () => void {
+		if (this.disposed) return () => undefined;
+		let entry = this.sessionListeners.get(sessionKey);
+		const isFirst = !entry;
+		const normalizedSince = Math.max(0, Math.floor(since));
+		if (!entry) {
+			entry = { since: normalizedSince, listeners: new Set() };
+			this.sessionListeners.set(sessionKey, entry);
+		} else if (normalizedSince < entry.since) {
+			entry.since = normalizedSince;
+		}
+		entry.listeners.add(listener);
+		this.ensureSocket();
+		if (this.socketReady && this.socket?.readyState === WS_OPEN) {
+			if (isFirst || normalizedSince <= entry.since) {
+				this.sendSocketJson({
+					type: "session.subscribe",
+					sessionKey,
+					since: entry.since,
+				});
+			}
+		}
+		return () => {
+			const current = this.sessionListeners.get(sessionKey);
+			if (!current) return;
+			current.listeners.delete(listener);
+			if (current.listeners.size === 0) {
+				this.sessionListeners.delete(sessionKey);
+				if (this.socketReady && this.socket?.readyState === WS_OPEN) {
+					this.sendSocketJson({ type: "session.unsubscribe", sessionKey });
+				}
+			}
+			if (!this.hasAnyStreamSubscribers()) {
+				this.closeSocketOnly();
+			}
+		};
+	}
+
 	private onHello(listener: (hello: HostHelloMessage) => void): () => void {
 		this.helloListeners.add(listener);
 		if (this.latestHello) {
@@ -627,7 +682,8 @@ export class HttpTransport implements HostTransport {
 			this.helloWaiters.size > 0 ||
 			this.eventListeners.size > 0 ||
 			this.terminalListeners.size > 0 ||
-			this.allTerminalListeners.size > 0
+			this.allTerminalListeners.size > 0 ||
+			this.sessionListeners.size > 0
 		);
 	}
 
@@ -778,6 +834,12 @@ export class HttpTransport implements HostTransport {
 					return;
 				}
 
+				const sessionMessage = parseSessionStreamMessage(parsed);
+				if (sessionMessage) {
+					this.broadcastSessionMessage(sessionMessage);
+					return;
+				}
+
 				let consumed = this.replayCursor;
 				if (
 					parsed.type === "resyncRequired" &&
@@ -910,6 +972,13 @@ export class HttpTransport implements HostTransport {
 					ack: true,
 				});
 			}
+			for (const [sessionKey, entry] of this.sessionListeners) {
+				this.sendSocketJson({
+					type: "session.subscribe",
+					sessionKey,
+					since: entry.since,
+				});
+			}
 		}
 		this.finishNegotiation();
 		this.setState("connected");
@@ -928,6 +997,19 @@ export class HttpTransport implements HostTransport {
 	private broadcastEventMessage(message: PiloClientEventMessage): void {
 		for (const listener of Array.from(this.eventListeners)) {
 			listener.onMessage(message);
+		}
+	}
+
+	private broadcastSessionMessage(message: SessionStreamMessage): void {
+		const entry = this.sessionListeners.get(message.sessionKey);
+		if (!entry) return;
+		if (message.type === "session.patch") {
+			entry.since = Math.max(entry.since, message.version);
+		} else if (message.type === "session.snapshot") {
+			entry.since = message.version;
+		}
+		for (const listener of Array.from(entry.listeners)) {
+			listener(message);
 		}
 	}
 
