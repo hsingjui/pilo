@@ -1,12 +1,13 @@
 import { effect, signal, Storage } from "nsh";
 import { expect, test } from "nsh/test";
 
+import { chatSessionKey } from "@shared/api/chat-session-key";
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type { PiCommand } from "@shared/api/pi-runtime-types";
 import { MAX_CHAT_IMAGE_BYTES } from "@shared/chat/chat-submission";
 import type { DesktopShell } from "../shell/desktop-shell";
 import type { AppState } from "../state/app-state";
-import { createAppState } from "../state/app-state";
+import { createAppState, createTemporarySessionId } from "../state/app-state";
 import type { ModelCatalogState } from "../state/model-catalog";
 import type {
 	ComposerClient,
@@ -195,10 +196,14 @@ test("composer history upgrades without leaking between Hosts", async () => {
 	}
 });
 
-test("switching before dispatch restores the original session draft without polluting another session", async () => {
+test("switching away from a temporary session before dispatch cancels and restores its draft", async () => {
 	const { client, sent } = fakeClient();
 	const { store } = storeFor(client);
-	store.setTarget(targetA);
+	const tempTarget: ComposerTarget = {
+		sessionKey: chatSessionKey("p1", createTemporarySessionId()),
+		projectId: "p1",
+	};
+	store.setTarget(tempTarget);
 	store.setValue("unsent text");
 	await store.addFiles([
 		new File([new Uint8Array([0x89, 0x50])], "shot.png", { type: "image/png" }),
@@ -212,9 +217,138 @@ test("switching before dispatch restores the original session draft without poll
 	expect(sent).toHaveLength(0);
 	expect(store.state().value).toBe("new text");
 	expect(store.state().images).toHaveLength(0);
-	store.setTarget(targetA);
+	store.setTarget(tempTarget);
 	expect(store.state().value).toBe("unsent text");
 	expect(store.state().images.map(({ name }) => name)).toEqual(["shot.png"]);
+});
+
+test("switching away from a saved session while starting still delivers the prompt to the original session", async () => {
+	let releaseStart!: () => void;
+	const startReady = new Promise<void>((resolve) => {
+		releaseStart = resolve;
+	});
+	const savedTarget: ComposerTarget = {
+		sessionKey: "saved-a",
+		projectId: "p1",
+		sessionPath: "/sessions/a.jsonl",
+	};
+	const { client, sent, started } = fakeClient({
+		startChat: async (options) => {
+			started.push(options);
+			await startReady;
+			return null as never;
+		},
+	});
+	const { store } = storeFor(client);
+	store.setTarget(savedTarget);
+	store.setValue("continue work");
+
+	const sending = store.submit();
+	store.setTarget(targetB);
+	store.setValue("other draft");
+	releaseStart();
+	await sending;
+
+	expect(started).toEqual([
+		{
+			projectId: "p1",
+			sessionKey: "saved-a",
+			sessionPath: "/sessions/a.jsonl",
+		},
+	]);
+	expect(sent).toHaveLength(1);
+	expect(sent[0]?.sessionKey).toBe("saved-a");
+	expect(sent[0]?.command.type).toBe("prompt");
+	expect(sent[0]?.command.message).toBe("continue work");
+	expect(store.state().value).toBe("other draft");
+	store.setTarget(savedTarget);
+	expect(store.state().value).toBe("");
+});
+
+test("switching away during a failed background send restores only the original session draft", async () => {
+	const savedTarget: ComposerTarget = {
+		sessionKey: "saved-fail",
+		projectId: "p1",
+		sessionPath: "/sessions/fail.jsonl",
+	};
+	const { client, sent } = fakeClient({
+		startChat: async () => {
+			throw new Error("Pi failed to start");
+		},
+	});
+	const { store } = storeFor(client);
+	store.setTarget(savedTarget);
+	store.setValue("unsent text");
+	await store.addFiles([
+		new File([new Uint8Array([0x89, 0x50])], "shot.png", { type: "image/png" }),
+	]);
+
+	const sending = store.submit();
+	store.setTarget(targetB);
+	store.setValue("new text");
+	await sending;
+
+	expect(sent).toHaveLength(0);
+	expect(store.state().value).toBe("new text");
+	expect(store.state().images).toHaveLength(0);
+	store.setTarget(savedTarget);
+	expect(store.state().value).toBe("unsent text");
+	expect(store.state().images.map(({ name }) => name)).toEqual(["shot.png"]);
+});
+
+test("switching away during a cold-start slash command still checks live commands and dispatches", async () => {
+	let releaseStart!: () => void;
+	const startReady = new Promise<void>((resolve) => {
+		releaseStart = resolve;
+	});
+	const sent: Sent[] = [];
+	const { client: runtime } = scriptedClient({
+		onCommand: (_sessionKey, command) => {
+			if (command.type === "get_commands") {
+				return {
+					data: {
+						commands: [piCommand("deploy", "extension", "Deploy app")],
+					},
+				};
+			}
+			return { success: true };
+		},
+	});
+	const client: ComposerClient = {
+		startChat: async (options) => {
+			await startReady;
+			return runtime.startChat(options);
+		},
+		chatState: async () => null,
+		sendChatCommand: (sessionKey, command) => {
+			sent.push({ sessionKey, command });
+			return runtime.sendChatCommand(sessionKey, command);
+		},
+		connectEvents: runtime.connectEvents,
+		searchProjectFiles: async () => [],
+		uploadChatFile: async (_p, name) =>
+			`/attachments/abcdefghijklmnopqrstuA/${name}`,
+		removeChatFile: async () => {},
+	};
+	const savedTarget: ComposerTarget = {
+		sessionKey: "saved-slash",
+		projectId: "p1",
+		sessionPath: "/sessions/slash.jsonl",
+	};
+	const { store } = storeFor(client);
+	store.setTarget(savedTarget);
+	store.setValue("/deploy prod");
+
+	const sending = store.submit();
+	store.setTarget(targetB);
+	releaseStart();
+	await sending;
+
+	expect(sent.map((entry) => [entry.sessionKey, entry.command.type])).toEqual([
+		["saved-slash", "get_commands"],
+		["saved-slash", "prompt"],
+	]);
+	expect(sent[1]?.command.message).toBe("/deploy prod");
 });
 
 test("picked files upload as mentions; removing them unregisters", async () => {

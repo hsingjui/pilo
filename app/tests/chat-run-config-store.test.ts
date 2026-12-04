@@ -317,3 +317,69 @@ test("scope models and cycle only work with a resolved catalog", async () => {
 	await store.refresh();
 	expect(sent.map((command) => command.type)).toContain("set_model");
 });
+
+test("captureSend applies a saved session's selection in background even after switching before await", async () => {
+	const { store, sent, script } = setup();
+	script.chatSessions = [runningChat("k1"), runningChat("k2")];
+	await store.open({
+		sessionKey: "k1",
+		projectId: "p1",
+		sessionPath: "/s1.jsonl",
+	});
+	await store.setModel(sonnet);
+	sent.length = 0;
+
+	const prepare = store.captureSend("k1", true);
+	await store.open({
+		sessionKey: "k2",
+		projectId: "p1",
+		sessionPath: "/s2.jsonl",
+	});
+	sent.length = 0;
+
+	expect(await prepare()).toBe(true);
+	expect(sent.map((command) => command.type)).toContain("set_model");
+	expect(store.state()?.sessionKey).toBe("k2");
+	expect(store.state()?.model?.id).toBe("gpt-5");
+});
+
+test("reopening a saved session during a background send keeps its picked model across applyHistory", async () => {
+	const { store, script } = setup();
+	script.chatSessions = [];
+	await store.open({
+		sessionKey: "k1",
+		projectId: "p1",
+		sessionPath: "/s1.jsonl",
+	});
+	await store.setModel(sonnet);
+
+	let releaseReady!: () => void;
+	const waitReady = new Promise<boolean>((resolve) => {
+		releaseReady = () => resolve(true);
+	});
+	const prepare = store.captureSend("k1", true);
+	const sending = prepare(() => waitReady);
+	await store.open({
+		sessionKey: "k2",
+		projectId: "p1",
+		sessionPath: "/s2.jsonl",
+	});
+	const reopened = store.open(
+		{ sessionKey: "k1", projectId: "p1", sessionPath: "/s1.jsonl" },
+		{ skipHistoryLoad: true },
+	);
+	store.applyHistory(
+		{
+			model: { provider: "openai", id: "gpt-5" },
+			thinkingLevel: "high",
+			name: "Old chat",
+		},
+		"k1",
+	);
+	expect(store.state()?.model?.id).toBe("sonnet-4.5");
+
+	script.chatSessions = [runningChat("k1")];
+	releaseReady();
+	expect(await sending).toBe(true);
+	await reopened;
+});

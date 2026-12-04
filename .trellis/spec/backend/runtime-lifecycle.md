@@ -130,15 +130,23 @@ Frontend controller eviction alone is not backend process cleanup.
 - Never evict an active turn, compaction, uninitialized process, `no_session`
   session, or a session without a resolved JSONL path. A cloned `ChatProcess` Arc
   or a locked session protects in-flight startup/RPC work from eviction.
-- Switching sessions during a regular new chat's first prompt does not cancel
-  startup, run-config preparation or delivery. `ComposerStore` keeps the
-  original session key, and `ChatRunConfigStore` captures that chat's selection
-  before awaiting startup. Keep the unindexed draft in the sidebar by session
-  key until the send settles, even before a runtime exists or while MCP approval
-  is pending. Reopening it waits for the original config preparation, or reads
-  live Pi state if preparation is done; never reapply Scope defaults to it.
+- Switching sessions during any non-temporary chat submission (new chat, saved
+  session, queued `steer`/`follow_up`, `send_now`, slash commands, or `/compact`)
+  does not cancel startup, run-config preparation, command lookup, queue
+  dispatch, or delivery. `ComposerStore` keeps the original session key, and
+  `ChatRunConfigStore.captureSend` captures and registers that chat's selection
+  at submit time before awaiting startup, turn settlement, or queue order.
+  Release the registration when configuration is applied or dispatch is
+  cancelled, including cancellation before preparation starts.
+  `ChatTranscriptStore` parks unconfirmed local turns for non-temporary chats
+  until Pi echoes or saves them. Keep unindexed new drafts in the sidebar by
+  session key until the send settles, even before a runtime exists or while MCP
+  approval is pending. Reopening a chat shows the pending selection even before
+  dispatch, then refreshes live Pi state after config preparation. Never reapply
+  Scope defaults or overwrite a background send's selection with history metadata.
   Config results for the old chat do not update the newly selected chat.
-  Explicit stop or a failed send still restores unsent input.
+  Temporary chats still cancel on switch before dispatch; explicit stop or a
+  failed send still restores unsent input on the original session.
 - WebUI explicit navigation away from a temporary chat (new draft, project
   change or session selection) stops its old session key. A late temporary start
   or MCP approval completion checks the active key and stops an abandoned runtime.

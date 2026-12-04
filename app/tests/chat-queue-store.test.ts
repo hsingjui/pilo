@@ -1,7 +1,9 @@
 import { expect, test } from "nsh/test";
+import { signal } from "nsh";
 
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
+import type { PiModel } from "@shared/api/pi-runtime-types";
 import type {
 	ComposerClient,
 	ComposerNotice,
@@ -10,6 +12,8 @@ import type {
 import { ComposerStore } from "../composer/composer-store";
 import { createAppState, type AppState } from "../state/app-state";
 import { ChatQueueStore } from "../state/chat-queue-store";
+import { ChatRunConfigStore } from "../state/chat-run-config";
+import type { ModelCatalogState } from "../state/model-catalog";
 import { scriptedClient } from "./scripted-app-client";
 
 type QueueRigOptions = {
@@ -628,4 +632,204 @@ test("a racing prompt that Pi queues drops its local placeholder and becomes edi
 		queue.items("sa").map((item) => [item.kind, item.submission.text]),
 	).toEqual([["follow_up", "racing message"]]);
 	expect(queue.canMutate("sa")).toBe(true);
+});
+
+test("queued steer and follow-up still send after switching sessions immediately", async () => {
+	const gpt5: PiModel = {
+		id: "gpt-5",
+		name: "GPT-5",
+		provider: "openai",
+		reasoning: true,
+		thinkingLevels: ["low", "high"],
+		defaultThinkingLevel: "high",
+	};
+	const sonnet: PiModel = {
+		id: "sonnet-4.5",
+		name: "Sonnet 4.5",
+		provider: "anthropic",
+		reasoning: true,
+		thinkingLevels: ["minimal", "high"],
+		defaultThinkingLevel: "minimal",
+	};
+	const sent: Array<{ sessionKey: string; command: Record<string, unknown> }> =
+		[];
+	const { client: runtime } = scriptedClient({
+		onCommand: (sessionKey, command) => {
+			sent.push({ sessionKey, command });
+			if (command.type === "get_state") {
+				return {
+					data: {
+						model: gpt5,
+						thinkingLevel: "high",
+						isStreaming: true,
+						isCompacting: false,
+						sessionId: sessionKey,
+						sessionFile: `/${sessionKey}.jsonl`,
+						sessionName: sessionKey,
+						messageCount: 2,
+						pendingMessageCount: 0,
+					},
+				};
+			}
+			if (command.type === "steer" || command.type === "follow_up") {
+				return { success: true, data: { disposition: "queued" } };
+			}
+			return { success: true };
+		},
+	});
+	const runningFor = (sessionKey: string): ChatSessionRuntimeState => ({
+		sessionKey,
+		projectId: "p1",
+		sessionPath: `/${sessionKey}.jsonl`,
+		prepared: true,
+		initialized: true,
+		activeTurn: true,
+		snapshot: {
+			state: "running",
+			generation: 1,
+			connection: null,
+			projectId: "p1",
+		},
+	});
+	const client: ComposerClient & {
+		loadHistory: () => Promise<never>;
+	} = {
+		startChat: runtime.startChat,
+		chatState: async (sessionKey) => runningFor(sessionKey),
+		sendChatCommand: runtime.sendChatCommand,
+		connectEvents: runtime.connectEvents,
+		searchProjectFiles: async () => [],
+		uploadChatFile: async (_p, name) => `/attachments/a/${name}`,
+		removeChatFile: async () => {},
+		loadHistory: () => Promise.reject(new Error("unused")),
+	};
+	const catalog = signal<ModelCatalogState | null>(null);
+	const runConfig = new ChatRunConfigStore(client as never, catalog);
+	const queue = new ChatQueueStore(client);
+	const app = {
+		...createAppState(),
+		projects: [{ id: "p1", name: "Project" }],
+		chatSessions: [runningFor("sa"), runningFor("sb")],
+	} as AppState;
+	const composer = new ComposerStore({
+		client,
+		app: () => app,
+		queue,
+		captureBeforeSend: (sessionKey, inBackground) =>
+			runConfig.captureSend(sessionKey, inBackground),
+	});
+	const targetA: ComposerTarget = {
+		sessionKey: "sa",
+		projectId: "p1",
+		sessionPath: "/sa.jsonl",
+	};
+	const targetB: ComposerTarget = {
+		sessionKey: "sb",
+		projectId: "p1",
+		sessionPath: "/sb.jsonl",
+	};
+	await runConfig.open(targetA, { skipHistoryLoad: true });
+	composer.setTarget(targetA);
+	await runConfig.setModel(sonnet);
+	sent.length = 0;
+
+	composer.setValue("steer after switch");
+	const submitSteer = composer.submit();
+	// Switch immediately before the queued microtask / beforeSend runs.
+	composer.setTarget(targetB);
+	void runConfig.open(targetB, { skipHistoryLoad: true });
+	await submitSteer;
+
+	const forSa = sent.filter((entry) => entry.sessionKey === "sa");
+	expect(forSa.map((entry) => entry.command.type)).toContain("set_model");
+	expect(forSa.map((entry) => entry.command.type)).toContain("steer");
+	expect(
+		forSa.find((entry) => entry.command.type === "steer")?.command.message,
+	).toBe("steer after switch");
+	composer.setTarget(targetA);
+	expect(composer.state().value).toBe("");
+});
+
+test("first prompt and immediate follow-up on a saved session both send after switching away", async () => {
+	let releaseStart!: () => void;
+	const startReady = new Promise<void>((resolve) => {
+		releaseStart = resolve;
+	});
+	const sent: Array<{ sessionKey: string; command: Record<string, unknown> }> =
+		[];
+	const { client: runtime } = scriptedClient({
+		onCommand: (sessionKey, command) => {
+			sent.push({ sessionKey, command });
+			if (command.type === "prompt") {
+				return { success: true, data: { disposition: "started" } };
+			}
+			if (command.type === "follow_up") {
+				return { success: true, data: { disposition: "queued" } };
+			}
+			return { success: true };
+		},
+	});
+	const client: ComposerClient & {
+		loadHistory: () => Promise<never>;
+	} = {
+		startChat: async (options) => {
+			await startReady;
+			return runtime.startChat(options);
+		},
+		chatState: async () => null,
+		sendChatCommand: runtime.sendChatCommand,
+		connectEvents: runtime.connectEvents,
+		searchProjectFiles: async () => [],
+		uploadChatFile: async (_p, name) => `/attachments/a/${name}`,
+		removeChatFile: async () => {},
+		loadHistory: () => Promise.reject(new Error("unused")),
+	};
+	const catalog = signal<ModelCatalogState | null>(null);
+	const runConfig = new ChatRunConfigStore(client as never, catalog);
+	const queue = new ChatQueueStore(client);
+	const app = {
+		...createAppState(),
+		projects: [{ id: "p1", name: "Project" }],
+		chatSessions: [],
+	} as unknown as AppState;
+	const composer = new ComposerStore({
+		client,
+		app: () => app,
+		queue,
+		captureBeforeSend: (sessionKey, inBackground) =>
+			runConfig.captureSend(sessionKey, inBackground),
+	});
+	const targetA: ComposerTarget = {
+		sessionKey: "sa",
+		projectId: "p1",
+		sessionPath: "/sa.jsonl",
+	};
+	const targetB: ComposerTarget = {
+		sessionKey: "sb",
+		projectId: "p1",
+		sessionPath: "/sb.jsonl",
+	};
+	await runConfig.open(targetA, { skipHistoryLoad: true });
+	composer.setTarget(targetA);
+
+	composer.setValue("first message");
+	const first = composer.submit();
+	composer.setValue("second follow-up");
+	const second = composer.submit("follow_up");
+	composer.setTarget(targetB);
+	void runConfig.open(targetB, { skipHistoryLoad: true });
+
+	releaseStart();
+	await Promise.all([first, second]);
+
+	expect(
+		sent.map((entry) => [
+			entry.sessionKey,
+			entry.command.type,
+			entry.command.message,
+		]),
+	).toEqual([
+		["sa", "prompt", "first message"],
+		["sa", "follow_up", "second follow-up"],
+	]);
 });

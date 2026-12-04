@@ -80,6 +80,7 @@ type BackgroundSend = {
 	open: number;
 	state: ChatRunConfigState;
 	initial: InitialSelection | null;
+	ready: Promise<boolean>;
 };
 
 const RPC_TIMEOUT_MS = 10_000;
@@ -107,10 +108,7 @@ export class ChatRunConfigStore {
 	private applying:
 		| { promise: Promise<void>; inBackground: boolean; pick: boolean }
 		| undefined;
-	private readonly backgroundSends = new Map<
-		string,
-		BackgroundSend & { ready: Promise<boolean> }
-	>();
+	private readonly backgroundSends = new Map<string, BackgroundSend[]>();
 	/** A new chat's initial config, pushed on the first agent state. */
 	private pendingInitial: InitialSelection | null = null;
 
@@ -131,7 +129,8 @@ export class ChatRunConfigStore {
 		this.disconnect?.();
 		this.disconnect = undefined;
 		this.applying = undefined;
-		const background = this.backgroundSends.get(target.sessionKey);
+		let background = this.backgroundSends.get(target.sessionKey)?.at(-1);
+		const hadBackground = !!background;
 		const model = background
 			? background.state.model
 			: (options.initialModel ?? null);
@@ -177,10 +176,16 @@ export class ChatRunConfigStore {
 		if (target.sessionPath && !options.skipHistoryLoad) {
 			void this.applyHistoryMetadata(open, target);
 		}
-		if (background) {
-			// The original send owns Pi's selection even if this chat is reopened.
-			const ready = await background.ready.catch(() => false);
+		while (background) {
+			// A pending send owns Pi's selection even if this chat is reopened.
+			// oxlint-disable-next-line no-await-in-loop -- A newer send can take over while this one settles.
+			const ready = await background.ready;
 			if (open !== this.opens) return;
+			const next = this.backgroundSends.get(target.sessionKey)?.at(-1);
+			if (next) {
+				background = next;
+				continue;
+			}
 			if (!ready) {
 				this.pendingInitial = background.initial;
 				this.update({
@@ -192,8 +197,9 @@ export class ChatRunConfigStore {
 				});
 			}
 			this.update({ changing: false });
+			break;
 		}
-		await this.refresh(open, !background);
+		await this.refresh(open, !hadBackground);
 	}
 
 	/** A late catalog can update the defaults until Pi or a manual pick takes over. */
@@ -286,13 +292,14 @@ export class ChatRunConfigStore {
 					? (previous?.contextTokens ?? stats?.contextTokens)
 					: (stats?.contextTokens ?? previous?.contextTokens),
 			},
-			...(!current.modelDirty && !live && historicalModel
+			...(!current.modelDirty && !current.changing && !live && historicalModel
 				? {
 						model: historicalModel,
 						thinkingLevels: [...getPiModelThinkingLevels(historicalModel)],
 					}
 				: {}),
 			...(!current.thinkingDirty &&
+			!current.changing &&
 			!live &&
 			history.thinkingLevel &&
 			PI_THINKING_LEVELS.includes(history.thinkingLevel as PiThinkingLevel)
@@ -355,7 +362,7 @@ export class ChatRunConfigStore {
 		if (!state || open !== this.opens) return;
 		const { sessionKey } = state;
 		const background = this.backgroundSends.get(sessionKey);
-		if (background && background.open !== open) return;
+		if (background?.some((send) => send.open !== open)) return;
 		const request = ++this.requests;
 		const runtime = await this.client
 			.chatState(state.sessionKey)
@@ -474,16 +481,30 @@ export class ChatRunConfigStore {
 		});
 	}
 
-	/** Waits for the target Pi to confirm the selection before sending. */
-	async prepareToSend(
-		sessionKey: string,
-		ensureReady?: () => Promise<boolean>,
-		inBackground = false,
-	): Promise<boolean> {
+	/**
+	 * Captures the open chat's selection synchronously so a send can still apply
+	 * it after waiting on startup, a previous turn, or queue order, even if the
+	 * user switches sessions in the meantime.
+	 */
+	captureSend(sessionKey: string, inBackground = false) {
 		const open = this.opens;
-		const state = this.current();
-		if (state?.sessionKey !== sessionKey) return false;
-		const requireDefaults = (initial: InitialSelection | null) => {
+		const capturedState = this.current();
+		if (capturedState?.sessionKey !== sessionKey) return async () => false;
+		const capturedInitial = this.pendingInitial;
+		const resolveSnapshot = () => {
+			const live = this.current();
+			if (
+				live?.sessionKey === sessionKey &&
+				(open === this.opens || live.modelDirty || live.thinkingDirty)
+			) {
+				return { state: live, initial: this.pendingInitial };
+			}
+			return { state: capturedState, initial: capturedInitial };
+		};
+		const requireDefaults = (
+			state: ChatRunConfigState,
+			initial: InitialSelection | null,
+		) => {
 			if (initial?.source !== "pending") return;
 			const catalog = this.catalog();
 			const projectCatalog =
@@ -495,30 +516,70 @@ export class ChatRunConfigStore {
 						: t("chat.modelDefaultsPending")),
 			);
 		};
-		requireDefaults(this.pendingInitial);
-		if (!inBackground || !ensureReady) {
-			if (ensureReady && !(await ensureReady())) return false;
-			if (open !== this.opens) return false;
-			requireDefaults(this.pendingInitial);
-			await this.applySelection();
-			return open === this.opens;
+		if (!inBackground) {
+			return async (ensureReady?: () => Promise<boolean>) => {
+				if (open !== this.opens) return false;
+				requireDefaults(this.current() ?? capturedState, this.pendingInitial);
+				if (ensureReady && !(await ensureReady())) return false;
+				if (open !== this.opens) return false;
+				requireDefaults(this.current() ?? capturedState, this.pendingInitial);
+				await this.applySelection();
+				return open === this.opens;
+			};
 		}
-		const background = { open, state, initial: this.pendingInitial };
-		const ready = Promise.resolve().then(async () => {
-			if (!(await ensureReady())) return false;
-			requireDefaults(
-				open === this.opens ? this.pendingInitial : background.initial,
-			);
-			await this.applySelection(false, background);
-			return true;
+
+		// Register before the queue gets a chance to defer the actual preparation.
+		let resolveReady: (ready: boolean) => void;
+		const ready = new Promise<boolean>((resolve) => {
+			resolveReady = resolve;
 		});
-		this.backgroundSends.set(sessionKey, { ...background, ready });
-		try {
-			return await ready;
-		} finally {
-			if (this.backgroundSends.get(sessionKey)?.ready === ready)
-				this.backgroundSends.delete(sessionKey);
-		}
+		const background: BackgroundSend = {
+			open,
+			state: capturedState,
+			initial: capturedInitial,
+			ready,
+		};
+		const sends = this.backgroundSends.get(sessionKey) ?? [];
+		sends.push(background);
+		this.backgroundSends.set(sessionKey, sends);
+		let finished = false;
+		const finish = (applied: boolean) => {
+			if (finished) return;
+			finished = true;
+			sends.splice(sends.indexOf(background), 1);
+			if (!sends.length) this.backgroundSends.delete(sessionKey);
+			resolveReady(applied);
+		};
+		return Object.assign(
+			async (ensureReady?: () => Promise<boolean>) => {
+				if (finished) return false;
+				let applied = false;
+				try {
+					const snapshot = resolveSnapshot();
+					requireDefaults(snapshot.state, snapshot.initial);
+					if (ensureReady && !(await ensureReady())) return false;
+					const latest = resolveSnapshot();
+					background.state = latest.state;
+					background.initial = latest.initial;
+					requireDefaults(background.state, background.initial);
+					await this.applySelection(false, background);
+					applied = true;
+					return true;
+				} finally {
+					finish(applied);
+				}
+			},
+			{ cancel: () => finish(false) },
+		);
+	}
+
+	/** Waits for the target Pi to confirm the selection before sending. */
+	prepareToSend(
+		sessionKey: string,
+		ensureReady?: () => Promise<boolean>,
+		inBackground = false,
+	): Promise<boolean> {
+		return this.captureSend(sessionKey, inBackground)(ensureReady);
 	}
 
 	/** Picks a model; pushed to a live chat, kept local for a saved session. */
@@ -588,9 +649,11 @@ export class ChatRunConfigStore {
 	): Promise<void> {
 		const open = background?.open ?? this.opens;
 		const isOpen = () => open === this.opens;
-		if (isOpen() && this.applying) {
+		while (isOpen() && this.applying) {
 			if (background) this.applying.inBackground = true;
-			return this.applying.promise;
+			if (!this.applying.pick || !background) return this.applying.promise;
+			// oxlint-disable-next-line no-await-in-loop -- Wait for any in-flight pick before applying the captured send config.
+			await this.applying.promise.catch(() => {});
 		}
 		const state = isOpen() ? this.current() : background?.state;
 		if (!state) return;

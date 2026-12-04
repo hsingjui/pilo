@@ -166,6 +166,15 @@ type PrepareToSend = (
 	inBackground?: boolean,
 ) => Promise<boolean>;
 
+type SendPreparation = ((
+	ensureReady?: () => Promise<boolean>,
+) => Promise<boolean>) & { cancel?: () => void };
+
+type CaptureBeforeSend = (
+	sessionKey: string,
+	inBackground?: boolean,
+) => SendPreparation;
+
 /** Toast-like feedback emitted by slash commands (e.g. `/compact`). */
 export type ComposerNotice = {
 	variant?: "default" | "success" | "info" | "warning" | "error";
@@ -200,6 +209,7 @@ export class ComposerStore {
 	private readonly activeModel?: Accessor<PiModel | null>;
 	private readonly catalog?: Pick<ModelCatalogStore, "state" | "refresh">;
 	private readonly beforeSend?: PrepareToSend;
+	private readonly captureBeforeSend?: CaptureBeforeSend;
 	private readonly extensionUi?: Pick<
 		ChatExtensionUi,
 		| "hasPending"
@@ -307,6 +317,7 @@ export class ComposerStore {
 		/** The active project's model and command catalog, for `/` suggestions. */
 		catalog?: Pick<ModelCatalogStore, "state" | "refresh">;
 		beforeSend?: PrepareToSend;
+		captureBeforeSend?: CaptureBeforeSend;
 		extensionUi?: ComposerStore["extensionUi"];
 		queue?: ComposerQueue;
 		/** Shows a prompt that starts a turn at once, before Pi takes it. */
@@ -354,6 +365,7 @@ export class ComposerStore {
 			setStatus: (status, sessionKey) => this.setStatus(status, sessionKey),
 		});
 		this.beforeSend = deps.beforeSend;
+		this.captureBeforeSend = deps.captureBeforeSend;
 		this.extensionUi = deps.extensionUi;
 		this.queue = deps.queue;
 		this.transcript = deps.transcript;
@@ -1018,20 +1030,38 @@ export class ComposerStore {
 		}
 	}
 
+	private captureSendPreparation(
+		sessionKey: string,
+		inBackground: boolean,
+	): SendPreparation {
+		if (this.captureBeforeSend) {
+			return this.captureBeforeSend(sessionKey, inBackground);
+		}
+		return (ensureReady) =>
+			this.beforeSend
+				? this.beforeSend(sessionKey, ensureReady, inBackground)
+				: ensureReady
+					? ensureReady()
+					: Promise.resolve(true);
+	}
+
 	private async ensureStartedForSubmit(
 		target: ComposerTarget,
 		submit: ChatSubmitAttempt,
 		onStarting?: () => void,
 		inBackground = false,
+		prepare?: SendPreparation,
 	): Promise<boolean> {
 		const canSend = () =>
 			!submit.stopped &&
 			(inBackground || this.targetSignal()?.sessionKey === target.sessionKey);
 		const ensureReady = () => this.ensureStarted(target, canSend, onStarting);
 		// Let run config check defaults before startup and apply them before sending.
-		const ready = this.beforeSend
-			? await this.beforeSend(target.sessionKey, ensureReady, inBackground)
-			: await ensureReady();
+		const ready = prepare
+			? await prepare(ensureReady)
+			: this.beforeSend
+				? await this.beforeSend(target.sessionKey, ensureReady, inBackground)
+				: await ensureReady();
 		return ready && canSend();
 	}
 
@@ -1084,6 +1114,10 @@ export class ComposerStore {
 			scheduled,
 		}: { draft?: ComposerDraft; scheduled?: ChatSessionRuntimeState } = {},
 	) {
+		const inBackground = !isTemporarySessionKey(target.sessionKey);
+		const prepare = scheduled
+			? undefined
+			: this.captureSendPreparation(target.sessionKey, inBackground);
 		const submit = new ChatSubmitAttempt();
 		this.setActiveSubmit(target.sessionKey, submit);
 		if (draft) {
@@ -1103,7 +1137,16 @@ export class ComposerStore {
 		let failure: string | undefined;
 		try {
 			// Scheduled work belongs to a live Pi; never wake an old session or apply another chat's selection.
-			if (!scheduled && !(await this.ensureStartedForSubmit(target, submit)))
+			if (
+				!scheduled &&
+				!(await this.ensureStartedForSubmit(
+					target,
+					submit,
+					undefined,
+					inBackground,
+					prepare,
+				))
+			)
 				return;
 			const outcome = await requestPiRpcOutcome<PiCompactionResult>(
 				this.client,
@@ -1152,6 +1195,7 @@ export class ComposerStore {
 		} catch (error) {
 			failure = errorMessage(error);
 		} finally {
+			prepare?.cancel?.();
 			if (!sent) {
 				if (failure) {
 					this.notify({
@@ -1246,6 +1290,11 @@ export class ComposerStore {
 		if (delivery === "send_now") {
 			this.resetTransientSendMode();
 		}
+		const inBackground = !isTemporarySessionKey(target.sessionKey);
+		const prepare = this.captureSendPreparation(
+			target.sessionKey,
+			inBackground,
+		);
 		if (running && this.queue && delivery !== "send_now") {
 			this.historyCursor = null;
 			this.updateDraft((s) => ({
@@ -1270,11 +1319,9 @@ export class ComposerStore {
 						} else if (pendingStart && !(await pendingStart.settled)) {
 							return false;
 						}
-						if (
-							this.beforeSend &&
-							!(await this.beforeSend(target.sessionKey))
-						) {
+						if (!(await prepare())) {
 							cancelledBySwitch =
+								!inBackground &&
 								this.targetSignal()?.sessionKey !== target.sessionKey;
 							return false;
 						}
@@ -1299,6 +1346,8 @@ export class ComposerStore {
 			} catch (error) {
 				this.restoreQueuedDraft(target, [submission]);
 				this.reportSendIssue(target, errorMessage(error));
+			} finally {
+				prepare.cancel?.();
 			}
 			return;
 		}
@@ -1310,7 +1359,6 @@ export class ComposerStore {
 			this.queue !== undefined;
 		const persistentDraft =
 			!target.sessionPath && !isTemporarySessionKey(target.sessionKey);
-		const inBackground = nonBlockingStart && persistentDraft;
 		let resolveSettled: ((ok: boolean) => void) | undefined;
 		const submit = new ChatSubmitAttempt();
 		if (nonBlockingStart) {
@@ -1350,7 +1398,10 @@ export class ComposerStore {
 		let sent = false;
 		let isExtensionCommand = knownExtensionCommand;
 		let failure: string | undefined;
-		let pendingDraft = inBackground;
+		let pendingDraft = nonBlockingStart && persistentDraft;
+		const canContinue = () =>
+			!submit.stopped &&
+			(inBackground || this.targetSignal()?.sessionKey === target.sessionKey);
 		try {
 			if (pendingDraft) this.onPendingDraft?.(target, message);
 			if (stopping && !(await stopping)) {
@@ -1369,10 +1420,7 @@ export class ComposerStore {
 				}
 				const started = await pendingStart.settled;
 				if (!started) pendingStartDispatched = false;
-				if (
-					this.targetSignal()?.sessionKey !== target.sessionKey ||
-					submit.stopped
-				) {
+				if (!canContinue()) {
 					return;
 				}
 			}
@@ -1381,7 +1429,7 @@ export class ComposerStore {
 				running &&
 				(pendingStartDispatched ||
 					Boolean(
-						chatRuntimeBusy(this.chatState()) ||
+						chatRuntimeBusy(this.chatState(target.sessionKey)) ||
 						this.transcript?.hasLiveTurn?.(target.sessionKey),
 					));
 			if (!stillRunning) {
@@ -1391,30 +1439,25 @@ export class ComposerStore {
 						submit,
 						() => localStatus("starting"),
 						inBackground,
+						prepare,
 					))
 				) {
 					return;
 				}
-			} else if (
-				this.targetSignal()?.sessionKey !== target.sessionKey ||
-				submit.stopped ||
-				(this.beforeSend && !(await this.beforeSend(target.sessionKey))) ||
-				this.targetSignal()?.sessionKey !== target.sessionKey ||
-				submit.stopped
-			) {
+			} else if (!canContinue() || !(await prepare()) || !canContinue()) {
 				return;
 			}
-			if (mode === "follow_up" && (!this.running() || this.compacting()))
+			if (
+				mode === "follow_up" &&
+				(!this.running(target.sessionKey) || this.compacting(target.sessionKey))
+			)
 				return;
 
 			if (needsExtensionCheck && slash) {
 				const liveCommands = await this.commandCatalog.fetchLive(
 					target.sessionKey,
 				);
-				if (
-					this.targetSignal()?.sessionKey !== target.sessionKey ||
-					submit.stopped
-				) {
+				if (!canContinue()) {
 					return;
 				}
 				isExtensionCommand =
@@ -1542,6 +1585,7 @@ export class ComposerStore {
 			failure = errorMessage(error);
 			if (sent) this.setStatus(failure, target.sessionKey);
 		} finally {
+			prepare.cancel?.();
 			if (!sent) {
 				if (local) this.transcript?.dropLocal(local);
 				if (submit.stopped && !submit.dispatched) failure = undefined;
