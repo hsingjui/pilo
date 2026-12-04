@@ -11,7 +11,8 @@ use std::{
     },
 };
 
-use pilo_protocol::{Envelope, PROTOCOL_VERSION, SERVER_CAPABILITIES, ServerPing};
+use pilo_protocol::{Envelope, PROTOCOL_VERSION, REQUIRED_SERVER_CAPABILITIES, ServerPing};
+use pilo_shared::STDERR_INFO_PREFIX;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::{
@@ -124,9 +125,7 @@ impl ServerClient {
                     continuation = !terminated;
                     let text = String::from_utf8_lossy(&buffer);
                     let text = text.trim_end();
-                    if complete
-                        && let Some(text) = text.strip_prefix(pilo_server::STDERR_INFO_PREFIX)
-                    {
+                    if complete && let Some(text) = text.strip_prefix(STDERR_INFO_PREFIX) {
                         log::info!(target: "pilo-server", "[{label}] attemptId={attempt_id} {text}");
                     } else if !text.is_empty() {
                         log::warn!(target: "pilo-server", "[{label}] attemptId={attempt_id} {text}");
@@ -167,7 +166,7 @@ impl ServerClient {
                 }
                 return result;
             }
-            let missing_capabilities = SERVER_CAPABILITIES
+            let missing_capabilities = REQUIRED_SERVER_CAPABILITIES
                 .iter()
                 .copied()
                 .filter(|capability| {

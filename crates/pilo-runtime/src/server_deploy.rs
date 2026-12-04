@@ -1,5 +1,6 @@
 use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Arc};
 
+use pilo_shared::{binary_fingerprint, runtime_directory};
 use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -81,7 +82,7 @@ pub(super) async fn spawn_server(
                 let mut command = Command::new(binary);
                 command.env(
                     "PILO_SERVER_RUNTIME_DIR",
-                    pilo_server::runtime_directory().map_err(|error| error.to_string())?,
+                    runtime_directory().map_err(|error| error.to_string())?,
                 );
                 return diagnostics.stage("spawn").finish(spawn_piped_server(
                     command,
@@ -94,7 +95,7 @@ pub(super) async fn spawn_server(
             let mut command = Command::new(server_binary(target)?);
             command.env(
                 "PILO_SERVER_RUNTIME_DIR",
-                pilo_server::runtime_directory().map_err(|error| error.to_string())?,
+                runtime_directory().map_err(|error| error.to_string())?,
             );
             diagnostics.stage("spawn").finish(spawn_piped_server(
                 command,
@@ -392,7 +393,7 @@ async fn server_artifact(target: ServerTarget) -> Result<Arc<ServerArtifact>, St
                 )
             })?
             .len();
-        let fingerprint = pilo_server::binary_fingerprint(&probe_path).map_err(|error| {
+        let fingerprint = binary_fingerprint(&probe_path).map_err(|error| {
             format!(
                 "failed to fingerprint pilo-server '{}': {error}",
                 probe_path.display()

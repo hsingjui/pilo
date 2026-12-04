@@ -2,19 +2,17 @@ mod chat_files;
 mod command;
 mod environment;
 mod extensions;
-#[cfg(unix)]
-pub mod ssh_daemon;
-pub use extensions::runtime_directory;
-pub mod file_links;
+mod file_links;
 mod fs_ops;
 mod output;
 mod runtime_streams;
 mod session;
+#[cfg(unix)]
+pub mod ssh_daemon;
 
 use std::{
     collections::HashMap,
-    io::{self, Read},
-    path::Path,
+    io,
     sync::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicU64, Ordering},
@@ -30,9 +28,10 @@ use fs_ops::{
 };
 use output::ServerWriter;
 use pilo_protocol::{
-    Envelope, MAX_BINARY_PAYLOAD_BYTES, PROTOCOL_VERSION, SERVER_CAPABILITIES, ServerPing,
-    ServerStatus, read_frame,
+    Envelope, MAX_BINARY_PAYLOAD_BYTES, PROTOCOL_VERSION, ServerPing, ServerStatus, read_frame,
+    server_capabilities,
 };
+use pilo_shared::STDERR_INFO_PREFIX;
 use runtime_streams::{
     PiProcess, TerminalSession, pi_check_idle, pi_interrupt, pi_send, pi_start, pi_stop,
     preview_ports, terminal_close, terminal_open, terminal_resize, terminal_write,
@@ -49,28 +48,7 @@ use tokio::{
 };
 
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const STDERR_INFO_PREFIX: &str = "[pilo-info] ";
 const MAX_IN_FLIGHT_REQUESTS: usize = 64;
-
-pub fn binary_fingerprint(path: &Path) -> io::Result<String> {
-    const FNV_OFFSET: u64 = 0xcbf29ce484222325;
-    const FNV_PRIME: u64 = 0x100000001b3;
-
-    let mut file = std::fs::File::open(path)?;
-    let mut hash = FNV_OFFSET;
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        for byte in &buffer[..read] {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(FNV_PRIME);
-        }
-    }
-    Ok(format!("{hash:016x}"))
-}
 
 type PiStarts = HashMap<u64, (String, tokio::sync::oneshot::Sender<()>)>;
 type PiOutputTasks = HashMap<
@@ -419,6 +397,9 @@ async fn dispatch(
     params: Value,
     binary: Vec<Vec<u8>>,
 ) -> Result<ServerReply, String> {
+    if !server_capabilities().any(|capability| capability == method) {
+        return Err(unknown_method(method));
+    }
     if !matches!(
         method,
         "command.run" | "fs.write_file" | "chat.file_upload" | "terminal.write"
@@ -434,10 +415,7 @@ async fn dispatch(
             server_version: SERVER_VERSION.to_owned(),
             os: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
-            capabilities: SERVER_CAPABILITIES
-                .iter()
-                .map(|capability| (*capability).to_owned())
-                .collect(),
+            capabilities: server_capabilities().map(str::to_owned).collect(),
         })
         .map(ServerReply::json),
         "server.status" => server_status(state).await.map(ServerReply::json),
@@ -593,8 +571,12 @@ async fn dispatch(
         "pi.stop" => pi_stop(state, from_params(params)?)
             .await
             .map(ServerReply::json),
-        _ => Err(format!("unknown pilo-server method '{method}'")),
+        _ => Err(unknown_method(method)),
     }
+}
+
+fn unknown_method(method: &str) -> String {
+    format!("unknown pilo-server method '{method}'")
 }
 
 fn from_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, String> {

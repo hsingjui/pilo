@@ -1,4 +1,4 @@
-import { convertToLlm } from "@mariozechner/pi-coding-agent";
+import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import { PILO_MARKERS } from "./markers.js";
 
 const WIDGET_KEY = PILO_MARKERS.CACHE_KEEP_ALIVE;
