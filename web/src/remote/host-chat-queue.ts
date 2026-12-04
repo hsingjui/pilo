@@ -258,6 +258,7 @@ export class HostChatQueueStore {
 		submission: ChatSubmission,
 		canDispatch?: () => boolean,
 		beforeSend?: (canContinue: () => boolean) => Promise<boolean>,
+		clientRequestId = randomId(),
 	): Promise<"queued" | "cancelled"> {
 		if (beforeSend) {
 			const ok = await beforeSend(() => canDispatch?.() ?? true);
@@ -265,7 +266,6 @@ export class HostChatQueueStore {
 		}
 		if (canDispatch && !canDispatch()) return "cancelled";
 
-		const clientRequestId = randomId();
 		const state = this.ensureSession(target.sessionKey);
 		const optimisticEntry: ChatQueueEntry = {
 			id: `optimistic:${clientRequestId}`,

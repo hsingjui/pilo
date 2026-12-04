@@ -37,6 +37,48 @@ export interface WebComposerState {
 	sendMode: ChatQueueKind;
 	sending: boolean;
 	status: string | null;
+	canRetry: boolean;
+}
+
+interface DraftSnapshot {
+	value: string;
+	images: WebComposerImage[];
+	mentions: string[];
+}
+
+interface PendingSendRetry {
+	target: HostQueueTarget;
+	clientRequestId: string;
+	draft: DraftSnapshot;
+	refreshRunConfig: boolean;
+	status: string;
+	submit: () => Promise<void>;
+}
+
+const DEFAULT_SEND_RETRY_DELAYS_MS: readonly number[] = [250, 750];
+
+function isRejectedSendError(error: unknown): boolean {
+	return (
+		error instanceof HostApiError &&
+		(error.code === "conflict" ||
+			error.code === "invalid_params" ||
+			error.code === "unauthorized" ||
+			error.code === "forbidden" ||
+			error.code === "not_found")
+	);
+}
+
+function isRetryableSendError(error: unknown): boolean {
+	if (error instanceof HostApiError) {
+		if (error.retryable) return true;
+		return error.code === "internal";
+	}
+	return true;
+}
+
+function waitMs(ms: number): Promise<void> {
+	if (ms <= 0) return Promise.resolve();
+	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -75,6 +117,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 	>();
 	private readonly localImageUrls = new Map<string, string>();
+	private readonly pendingRetries = new Map<string, PendingSendRetry>();
+	private readonly retryDelaysMs: readonly number[];
 	private readonly targetSignal = signal<HostQueueTarget | null>(null);
 	private readonly current = signal<Omit<WebComposerState, "sendMode">>({
 		value: "",
@@ -85,6 +129,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		enhancing: false,
 		sending: false,
 		status: null,
+		canRetry: false,
 	});
 	private enhanceRequestId = 0;
 
@@ -100,12 +145,14 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		runConfig: ChatRunConfigStore;
 		toasts: WebAppToasts;
 		chatSessions: Accessor<readonly ChatSessionRuntimeState[]>;
+		retryDelaysMs?: readonly number[];
 	}) {
 		this.client = deps.client;
 		this.queue = deps.queue;
 		this.runConfig = deps.runConfig;
 		this.toasts = deps.toasts;
 		this.chatSessions = deps.chatSessions;
+		this.retryDelaysMs = deps.retryDelaysMs ?? DEFAULT_SEND_RETRY_DELAYS_MS;
 	}
 
 	resolveLocalImageUrl = (imageId: string): string | undefined =>
@@ -125,6 +172,9 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 		this.targetSignal.set(target);
 		const nextDraft = target ? this.drafts.get(target.sessionKey) : undefined;
+		const nextRetry = target
+			? this.pendingRetries.get(target.sessionKey)
+			: undefined;
 		this.current.update((s) => ({
 			...s,
 			value: nextDraft?.value ?? "",
@@ -133,7 +183,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			suggestion: nextDraft?.suggestion ?? null,
 			previousBeforeEnhance: null,
 			enhancing: false,
-			status: null,
+			status: nextRetry?.status ?? null,
+			canRetry: Boolean(nextRetry),
 		}));
 	}
 
@@ -150,7 +201,11 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	}
 
 	dismissStatus(): void {
-		this.current.update((s) => ({ ...s, status: null }));
+		const active = this.targetSignal();
+		if (active) {
+			this.pendingRetries.delete(active.sessionKey);
+		}
+		this.current.update((s) => ({ ...s, status: null, canRetry: false }));
 	}
 
 	addMention(filePath: string): void {
@@ -343,13 +398,113 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}
 	}
 
+	private restoreDraft(sessionKey: string, draft: DraftSnapshot): void {
+		const active = this.targetSignal();
+		if (active?.sessionKey === sessionKey) {
+			this.current.update((s) => ({
+				...s,
+				value: [draft.value, s.value].filter(Boolean).join("\n\n"),
+				images: [...draft.images, ...s.images],
+				mentions: [...draft.mentions, ...s.mentions],
+			}));
+		} else {
+			const prev = this.drafts.get(sessionKey);
+			this.drafts.set(sessionKey, {
+				value: [draft.value, prev?.value].filter(Boolean).join("\n\n"),
+				images: [...draft.images, ...(prev?.images ?? [])],
+				mentions: [...draft.mentions, ...(prev?.mentions ?? [])],
+				suggestion: prev?.suggestion ?? null,
+			});
+		}
+	}
+
+	private setSessionStatus(
+		sessionKey: string,
+		status: string | null,
+		canRetry: boolean,
+	): void {
+		if (this.targetSignal()?.sessionKey === sessionKey) {
+			this.current.update((s) => ({ ...s, status, canRetry }));
+		}
+	}
+
+	private async submitWithRetry(pending: PendingSendRetry): Promise<void> {
+		const { sessionKey } = pending.target;
+		for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt += 1) {
+			if (attempt > 0) {
+				// oxlint-disable-next-line no-await-in-loop -- Bounded sequential backoff for idempotent retry.
+				await waitMs(this.retryDelaysMs[attempt - 1]);
+			}
+			try {
+				// oxlint-disable-next-line no-await-in-loop -- Bounded sequential retry with the same clientRequestId.
+				await pending.submit();
+				this.pendingRetries.delete(sessionKey);
+				this.setSessionStatus(sessionKey, null, false);
+				if (pending.refreshRunConfig) {
+					void this.runConfig.refresh();
+				}
+				return;
+			} catch (error) {
+				if (isRejectedSendError(error)) {
+					this.pendingRetries.delete(sessionKey);
+					const message =
+						error instanceof Error ? error.message : String(error);
+					this.restoreDraft(sessionKey, pending.draft);
+					this.setSessionStatus(sessionKey, message, false);
+					this.toasts.show({
+						variant: "error",
+						title: t("common.unknownError"),
+						description: message,
+					});
+					return;
+				}
+				if (!isRetryableSendError(error)) {
+					this.pendingRetries.delete(sessionKey);
+					this.setSessionStatus(
+						sessionKey,
+						t("chat.promptOutcomeUnknown"),
+						false,
+					);
+					return;
+				}
+			}
+		}
+
+		const status = t("chat.promptOutcomeUnknown");
+		this.pendingRetries.set(sessionKey, { ...pending, status });
+		this.setSessionStatus(sessionKey, status, true);
+	}
+
+	async retrySend(): Promise<void> {
+		const target = this.targetSignal();
+		if (!target || this.current().sending) return;
+		const pending = this.pendingRetries.get(target.sessionKey);
+		if (!pending) return;
+		this.current.update((s) => ({
+			...s,
+			sending: true,
+			status: null,
+			canRetry: false,
+		}));
+		try {
+			await this.submitWithRetry(pending);
+		} finally {
+			this.current.update((s) => ({ ...s, sending: false }));
+		}
+	}
+
 	async send(): Promise<void> {
 		const target = this.targetSignal();
-		if (!target) return;
+		if (!target || this.current().sending) return;
 		const cur = this.state();
 		const text = formatOutgoingText(cur.value, cur.mentions);
 		if (!text && cur.images.length === 0) return;
 
+		const draft: DraftSnapshot = {
+			value: cur.value,
+			images: cur.images,
+			mentions: cur.mentions,
+		};
 		const wireImages: ChatImageAttachment[] = cur.images.map((img) => ({
 			id: img.id,
 			name: img.name,
@@ -359,6 +514,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		}));
 		const submission = createChatSubmission(text, wireImages);
 
+		this.pendingRetries.delete(target.sessionKey);
 		this.current.update((s) => ({
 			...s,
 			value: "",
@@ -368,11 +524,29 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			previousBeforeEnhance: null,
 			sending: true,
 			status: null,
+			canRetry: false,
 		}));
 
 		try {
+			const clientRequestId = randomId();
 			if (this.running()) {
-				await this.queue.enqueue(target, cur.sendMode, submission);
+				await this.submitWithRetry({
+					target,
+					clientRequestId,
+					draft,
+					refreshRunConfig: false,
+					status: "",
+					submit: async () => {
+						await this.queue.enqueue(
+							target,
+							cur.sendMode,
+							submission,
+							undefined,
+							undefined,
+							clientRequestId,
+						);
+					},
+				});
 				return;
 			}
 
@@ -382,7 +556,6 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				sessionPath: target.sessionPath,
 			});
 
-			const clientRequestId = randomId();
 			const command: Record<string, unknown> = {
 				type: "prompt",
 				message: submission.message ?? submission.text,
@@ -396,34 +569,24 @@ export class WebComposerController implements HostQueueDraftRestorer {
 						}
 					: {}),
 			};
-			try {
-				await this.client.sendChatRpc(
-					target.sessionKey,
-					command,
-					clientRequestId,
-				);
-			} catch (error) {
-				if (
-					error instanceof HostApiError &&
-					(error.code === "conflict" || error.code === "invalid_params")
-				) {
-					throw error;
-				}
-				this.current.update((s) => ({
-					...s,
-					status: t("chat.promptOutcomeUnknown"),
-				}));
-			}
-			void this.runConfig.refresh();
+			await this.submitWithRetry({
+				target,
+				clientRequestId,
+				draft,
+				refreshRunConfig: true,
+				status: "",
+				submit: async () => {
+					await this.client.sendChatRpc(
+						target.sessionKey,
+						command,
+						clientRequestId,
+					);
+				},
+			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			this.current.update((s) => ({
-				...s,
-				value: [cur.value, s.value].filter(Boolean).join("\n\n"),
-				images: [...cur.images, ...s.images],
-				mentions: [...cur.mentions, ...s.mentions],
-				status: message,
-			}));
+			this.restoreDraft(target.sessionKey, draft);
+			this.setSessionStatus(target.sessionKey, message, false);
 			this.toasts.show({
 				variant: "error",
 				title: t("common.unknownError"),
