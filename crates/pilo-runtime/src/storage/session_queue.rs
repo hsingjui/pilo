@@ -55,19 +55,20 @@ pub(crate) fn replace_session_queue(
     session_key: &str,
     instance_id: u64,
     entries: &[QueueEntryRow],
+    lifts: Option<i64>,
 ) -> Result<(), String> {
-    // A deleted session's queue stays deleted until a new session revives the key.
-    let deleted = tx
-        .query_row(
-            "SELECT 1 FROM session_queue_tombstones WHERE project_id=?1 AND session_key=?2",
-            params![project_id, session_key],
-            |_| Ok(()),
-        )
-        .optional()
-        .map_err(|error| error.to_string())?
-        .is_some();
-    if deleted {
-        return Ok(());
+    // A deleted session's queue stays deleted; only an instance revived after
+    // that very deletion may lift its tombstone.
+    match session_queue_tombstone(tx, project_id, session_key)? {
+        None => {}
+        Some(tombstone) if Some(tombstone) == lifts => {
+            tx.execute(
+                "DELETE FROM session_queue_tombstones WHERE id=?1",
+                params![tombstone],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        Some(_) => return Ok(()),
     }
     delete_session_queue_instance(tx, project_id, session_key, instance_id)?;
     let mut insert = tx
@@ -108,8 +109,14 @@ pub(crate) fn delete_session_queues(
             params![project_id, key],
         )
         .map_err(|error| error.to_string())?;
+        // Every deletion gets a fresh tombstone id, so a revival never lifts a later one.
         tx.execute(
-            "INSERT OR IGNORE INTO session_queue_tombstones(project_id,session_key) VALUES(?1,?2)",
+            "DELETE FROM session_queue_tombstones WHERE project_id=?1 AND session_key=?2",
+            params![project_id, key],
+        )
+        .map_err(|error| error.to_string())?;
+        tx.execute(
+            "INSERT INTO session_queue_tombstones(project_id,session_key) VALUES(?1,?2)",
             params![project_id, key],
         )
         .map_err(|error| error.to_string())?;
@@ -117,18 +124,33 @@ pub(crate) fn delete_session_queues(
     Ok(())
 }
 
-/// Lets a deleted session's key store a queue again.
-pub(crate) fn revive_session_queue(
-    tx: &Transaction<'_>,
+/// The id of the deletion that sealed this key's stored queue, if any.
+pub(crate) fn session_queue_tombstone(
+    db: &SqliteConnection,
     project_id: &str,
     session_key: &str,
-) -> Result<(), String> {
-    tx.execute(
-        "DELETE FROM session_queue_tombstones WHERE project_id=?1 AND session_key=?2",
+) -> Result<Option<i64>, String> {
+    db.query_row(
+        "SELECT id FROM session_queue_tombstones WHERE project_id=?1 AND session_key=?2",
         params![project_id, session_key],
+        |row| row.get(0),
     )
-    .map_err(|error| error.to_string())?;
-    Ok(())
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+/// Every sealed key, as `(project_id, session_key)`.
+pub(crate) fn list_session_queue_tombstones(
+    db: &SqliteConnection,
+) -> Result<Vec<(String, String)>, String> {
+    let mut statement = db
+        .prepare("SELECT project_id,session_key FROM session_queue_tombstones")
+        .map_err(|error| error.to_string())?;
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
 }
 
 /// The chat session key the UI uses for a saved session.
@@ -181,8 +203,8 @@ mod tests {
         let key = saved_session_key("p", "/s.jsonl");
         assert_eq!(key, r#"["p","/s.jsonl"]"#);
         let tx = db.transaction().unwrap();
-        replace_session_queue(&tx, "p", &key, 1, &[row("b"), row("a")]).unwrap();
-        replace_session_queue(&tx, "p", &key, 2, &[row("c")]).unwrap();
+        replace_session_queue(&tx, "p", &key, 1, &[row("b"), row("a")], None).unwrap();
+        replace_session_queue(&tx, "p", &key, 2, &[row("c")], None).unwrap();
         tx.commit().unwrap();
         let ids: Vec<_> = list_session_queues(&db)
             .unwrap()

@@ -137,7 +137,10 @@ impl ChatSessions {
             Ok(snapshot) => {
                 // A session that started under this key may queue again, even if an
                 // earlier one was deleted; a failed start leaves the key sealed.
-                self.queues.revive(session_key);
+                let (queues, key) = (Arc::clone(&self.queues), session_key.to_owned());
+                if let Err(error) = tokio::task::spawn_blocking(move || queues.revive(&key)).await {
+                    log::warn!(target: "chat-queue", "failed to revive {session_key}: {error}");
+                }
                 runtime_trace(
                     "chat.spawn.end",
                     Some(session_key),

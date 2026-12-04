@@ -379,9 +379,6 @@ impl SessionQueue {
 pub(crate) struct SessionInstance {
     id: u64,
     key: String,
-    /// Made after its key was deleted and revived; its first write lifts the
-    /// key's stored tombstone.
-    revived: bool,
     queue: StdMutex<InstanceQueue>,
     stored: Arc<StdMutex<Stored>>,
 }
@@ -397,19 +394,23 @@ struct InstanceQueue {
 struct Stored {
     written: u64,
     closed: bool,
+    /// The stored tombstone this instance was revived after and may lift.
+    lifts: Option<i64>,
 }
 
 impl SessionInstance {
-    fn new(id: u64, key: String, queue: SessionQueue, revived: bool) -> Arc<Self> {
+    fn new(id: u64, key: String, queue: SessionQueue, lifts: Option<i64>) -> Arc<Self> {
         Arc::new(Self {
             id,
             key,
-            revived,
             queue: StdMutex::new(InstanceQueue {
                 queue,
                 closed: false,
             }),
-            stored: Arc::default(),
+            stored: Arc::new(StdMutex::new(Stored {
+                lifts,
+                ..Stored::default()
+            })),
         })
     }
 
@@ -443,8 +444,8 @@ pub(crate) struct ChatQueues {
     /// `(project id, session name)` of deleted sessions; no instance is made
     /// for them until a session with that key starts. Locked after `instances`.
     deleted: StdMutex<HashSet<(String, String)>>,
-    /// Revived keys whose next instance lifts the stored tombstone.
-    revived: StdMutex<HashSet<String>>,
+    /// Revived keys, with the stored tombstone their next instance may lift.
+    revived: StdMutex<HashMap<String, i64>>,
     shut_down: AtomicBool,
     next_instance: AtomicU64,
 }
@@ -471,6 +472,19 @@ impl ChatQueues {
                 log::warn!(target: "chat-queue", "failed to restore session queues: {error}");
                 Vec::new()
             });
+        let sealed = database
+            .read_blocking(storage::list_session_queue_tombstones)
+            .unwrap_or_else(|error| {
+                log::warn!(target: "chat-queue", "failed to restore queue tombstones: {error}");
+                Vec::new()
+            });
+        self.deleted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(sealed.into_iter().filter_map(|(project, key)| {
+                let [_, name] = serde_json::from_str::<[String; 2]>(&key).ok()?;
+                Some((project, name))
+            }));
         // Only the newest instance of a key is live; older rows are leftovers.
         let mut restored: HashMap<String, (u64, Vec<QueueEntry>)> = HashMap::new();
         for (_, session_key, instance_id, row) in rows {
@@ -490,7 +504,7 @@ impl ChatQueues {
         let instances: Vec<_> = restored
             .into_iter()
             .map(|(key, (id, entries))| {
-                SessionInstance::new(id, key, SessionQueue::restored(entries), false)
+                SessionInstance::new(id, key, SessionQueue::restored(entries), None)
             })
             .collect();
         self.lock().extend(
@@ -539,13 +553,13 @@ impl ChatQueues {
             return Err(DELETED_SESSION.to_owned());
         }
         let id = self.next_instance.fetch_add(1, Ordering::AcqRel) + 1;
-        let revived = self
+        let lifts = self
             .revived
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_key);
         let instance =
-            SessionInstance::new(id, session_key.to_owned(), SessionQueue::default(), revived);
+            SessionInstance::new(id, session_key.to_owned(), SessionQueue::default(), lifts);
         instances.insert(session_key.to_owned(), Arc::clone(&instance));
         Ok(instance)
     }
@@ -620,19 +634,41 @@ impl ChatQueues {
     }
 
     /// Lets a session key queue again once a session with it has started.
+    /// Reads the database, so async callers run it on a blocking thread.
     pub(crate) fn revive(&self, session_key: &str) {
-        if let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) {
-            let _instances = self.lock();
-            let deleted = self
-                .deleted
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&(project, name));
-            if deleted {
+        let Ok([project, name]) = serde_json::from_str::<[String; 2]>(session_key) else {
+            return;
+        };
+        let tombstone = self.store.get().and_then(|(database, _)| {
+            database
+                .read_blocking(|db| storage::session_queue_tombstone(db, &project, session_key))
+                .inspect_err(|error| {
+                    log::warn!(target: "chat-queue", "failed to read the tombstone of {session_key}: {error}");
+                })
+                .ok()
+                .flatten()
+        });
+        let instances = self.lock();
+        self.deleted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(project, name));
+        let Some(tombstone) = tombstone else {
+            return;
+        };
+        match instances.get(session_key) {
+            Some(instance) => {
+                instance
+                    .stored
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .lifts = Some(tombstone);
+            }
+            None => {
                 self.revived
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(session_key.to_owned());
+                    .insert(session_key.to_owned(), tombstone);
             }
         }
     }
@@ -874,15 +910,13 @@ impl ChatQueues {
                         return Ok(());
                     }
                     let tx = db.transaction().map_err(|error| error.to_string())?;
-                    if instance.revived {
-                        storage::revive_session_queue(&tx, &project_id, &instance.key)?;
-                    }
                     storage::replace_session_queue(
                         &tx,
                         &project_id,
                         &instance.key,
                         instance.id,
                         &rows,
+                        stored.lifts,
                     )?;
                     tx.commit().map_err(|error| error.to_string())?;
                     stored.written = version;
@@ -1228,7 +1262,7 @@ mod tests {
                 .map_err(|error| error.to_string())?;
                 let tx = db.transaction().map_err(|error| error.to_string())?;
                 let row = entry_row(&entry("a", QueueKind::FollowUp, "a", QueueEntryState::ObservedByPi));
-                storage::replace_session_queue(&tx, "p", r#"["p","/s.jsonl"]"#, 1, &[row])?;
+                storage::replace_session_queue(&tx, "p", r#"["p","/s.jsonl"]"#, 1, &[row], None)?;
                 tx.commit().map_err(|error| error.to_string())
             })
             .await
@@ -1272,6 +1306,7 @@ mod tests {
                         text,
                         QueueEntryState::Pending,
                     ))],
+                    None,
                 )?;
                 tx.commit().map_err(|e| e.to_string())
             })
@@ -1323,7 +1358,7 @@ mod tests {
                 "old",
                 QueueEntryState::Pending,
             ));
-            storage::replace_session_queue(&tx, "p", KEY, 1, &[old])?;
+            storage::replace_session_queue(&tx, "p", KEY, 1, &[old], None)?;
             let (removed, _) = storage::remove_missing_sessions(&tx, "p", &[])?;
             assert_eq!(removed, 1);
             tx.commit().map_err(|e| e.to_string())

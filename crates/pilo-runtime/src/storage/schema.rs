@@ -192,9 +192,10 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
     ensure_session_project_keys(db)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS session_queue_tombstones (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
            session_key TEXT NOT NULL,
-           PRIMARY KEY(project_id, session_key)
+           UNIQUE(project_id, session_key)
          );",
     )
     .map_err(|error| error.to_string())?;
