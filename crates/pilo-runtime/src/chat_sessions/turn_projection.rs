@@ -22,7 +22,7 @@ use crate::{
         read_remote_transcript_history, read_transcript_history, record_remote_transcript_base,
         record_transcript_base,
     },
-    transcript::{TranscriptSnapshot, TranscriptWindow},
+    transcript::{CompletedTranscriptTurn, TranscriptSnapshot, TranscriptWindow},
 };
 
 pub(super) enum PromptMode {
@@ -95,6 +95,7 @@ fn elapsed_ms(started_at: Option<(i64, Instant)>) -> Option<u64> {
 
 struct TurnState {
     base: Option<Arc<TurnBase>>,
+    completed_turns: Arc<Vec<CompletedTranscriptTurn>>,
     projection: TurnProjection,
     generation: u64,
     turn_id: Option<u64>,
@@ -439,6 +440,7 @@ impl SessionTurn {
         for attempt in 0..3 {
             let (
                 projection,
+                completed_turns,
                 user_images,
                 base,
                 generation,
@@ -455,6 +457,7 @@ impl SessionTurn {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 (
                     state.projection.snapshot(),
+                    self.in_memory.then(|| Arc::clone(&state.completed_turns)),
                     state.projection.user_images(),
                     state.base.clone(),
                     state.generation,
@@ -528,6 +531,7 @@ impl SessionTurn {
                 generation,
                 turn_id,
                 history,
+                completed_turns,
                 live_started_at_ms,
                 live_elapsed_ms,
                 abort_unconfirmed,
@@ -561,6 +565,7 @@ impl SessionTurn {
             remote: None,
             state: Mutex::new(TurnState {
                 base: None,
+                completed_turns: Arc::default(),
                 projection,
                 generation: 0,
                 turn_id: None,
@@ -874,8 +879,19 @@ impl SessionTurn {
                 return false;
             }
             RuntimeEvent::AssistantMessageEnd { .. } => {
-                // Pi has persisted the conversation by the end of the turn.
-                self.mark_persisted();
+                if self.in_memory {
+                    if let TurnLive::Active { mut events } = state.projection.snapshot().live {
+                        Arc::make_mut(&mut events).push(Arc::new(event.clone()));
+                        Arc::make_mut(&mut state.completed_turns).push(CompletedTranscriptTurn {
+                            events,
+                            user_images: state.projection.user_images(),
+                            started_at_ms: state.started_at.map(|(ms, _)| ms),
+                            ended_at_ms: envelope.timestamp_ms,
+                        });
+                    }
+                } else {
+                    self.mark_persisted();
+                }
                 state.reset();
                 return false;
             }

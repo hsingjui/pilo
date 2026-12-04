@@ -232,6 +232,13 @@ export type ChatTranscriptSnapshot = {
 	generation: number;
 	turnId?: number;
 	history: SessionHistoryResult;
+	/** Completed projected turns for a session without a history file. */
+	completedTurns?: {
+		events: PiloRuntimeEvent[];
+		userImages?: TranscriptTurn["userImages"];
+		startedAtMs?: number;
+		endedAtMs?: number;
+	}[];
 	/** Host timestamp of the reply segment active at this cut. */
 	liveStartedAtMs?: number;
 	/** Host monotonic elapsed time, also available on truncated cuts with a known start. */

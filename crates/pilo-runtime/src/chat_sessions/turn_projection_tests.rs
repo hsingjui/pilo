@@ -113,6 +113,62 @@ fn agent_start(sink: &ChatEventSink) {
     sink.turn.agent_start(&sink.events, 1);
 }
 
+#[tokio::test]
+async fn temporary_snapshot_recovers_completed_turn_after_patch_eviction() {
+    let mut sink = sink(true);
+    sink.turn = Arc::new(SessionTurn::new_in_memory(&sink.session_key));
+    sink.closed = Arc::clone(&sink.turn.closed);
+    sink.no_session = true;
+    sink.turn
+        .send_prompt(
+            &sink.events,
+            PromptStart {
+                generation: 1,
+                path: None,
+                id: Some("temporary-prompt".into()),
+                mode: PromptMode::Idle,
+            },
+            || async { Ok(()) },
+        )
+        .await
+        .unwrap();
+    agent_start(&sink);
+    sink.send(user());
+    sink.send(text("completed reply"));
+    sink.send(settled());
+    let channel = sink.events.sessions().get(&sink.session_key).unwrap();
+    for _ in 0..300 {
+        sink.events
+            .sessions()
+            .publish(&sink.session_key, PatchKind::Binding, json!({}));
+    }
+    assert!(matches!(channel.sync(0), SyncResult::Snapshot(_)));
+    let snapshot = sink
+        .turn
+        .snapshot(
+            &sink.events,
+            &sink.session_key,
+            None,
+            TranscriptWindow::default(),
+            &tokio::sync::Mutex::new(SessionHistoryCache::default()),
+            &sink.project_id,
+        )
+        .await
+        .unwrap();
+    assert_eq!(snapshot.version, channel.version());
+    assert_eq!(snapshot.live, TurnLive::Idle);
+    let wire = json!(snapshot);
+    assert_eq!(wire["completedTurns"][0]["events"][0]["text"], "prompt");
+    assert_eq!(
+        wire["completedTurns"][0]["events"][1]["delta"],
+        "completed reply"
+    );
+    assert_eq!(
+        wire["completedTurns"][0]["events"][2]["type"],
+        "assistant_message_end"
+    );
+}
+
 fn patches(sink: &ChatEventSink, since: u64) -> Vec<Arc<SessionPatch>> {
     let SyncResult::Patches(patches) = sink
         .events
