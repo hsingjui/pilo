@@ -12,7 +12,6 @@ from pathlib import Path
 
 CORE = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 DESKTOP = Path("crates/pilo-desktop/Cargo.toml")
-WEB = Path("web/nsh.json")
 MANIFEST = Path("nsh.json")
 ROOT = Path("Cargo.toml")
 
@@ -80,14 +79,13 @@ def source_version():
     desktop = read_toml(DESKTOP)["package"]
     check(DESKTOP, desktop["version"], version)
     check(MANIFEST, read_json(MANIFEST)["version"], version)
-    check(WEB, read_json(WEB)["version"], version)
     members = {
         read_toml(Path(path) / "Cargo.toml")["package"]["name"]
         for path in workspace["members"]
     }
     locks = {
         ROOT.with_suffix(".lock"): members,
-        DESKTOP.with_suffix(".lock"): (members - {"pilo-cli"}) | {desktop["name"]},
+        DESKTOP.with_suffix(".lock"): (members - {"pilo-cli", "pilo-server"}) | {desktop["name"]},
     }
     for path, names in locks.items():
         local = {
@@ -161,10 +159,9 @@ def stamp(version):
             # Only replace the workspace package entries, never a registry dependency.
             content = content.replace(f'{package}{original}"\n', f'{package}{version}"\n', 1)
         write(path, content)
-    for path in (MANIFEST, WEB):
-        manifest = read_json(path)
-        manifest["version"] = version
-        write(path, json.dumps(manifest, indent="\t") + "\n")
+    manifest = read_json(MANIFEST)
+    manifest["version"] = version
+    write(MANIFEST, json.dumps(manifest, indent="\t") + "\n")
     check("Stamped version", source_version()[0], version)
 
 
