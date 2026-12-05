@@ -524,8 +524,7 @@ async function run() {
 		capabilities: {
 			platform: "macos",
 			wsl: false,
-			methods:
-				scenario === "workspace" ? ["project.add", "connection.list"] : [],
+			methods: scenario === "workspace" ? ["git.status", "git.diff"] : [],
 			methodsHash: "fixture",
 		},
 	});

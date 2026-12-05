@@ -76,14 +76,13 @@ test("Input and Button take keyboard focus at the Dialog content edges in both t
 		if (theme === "Claude") await app.press("id:claude");
 		await app.press("id:open");
 		await app.waitFor(`text:Full-width bottom button · ${index}`);
-		await app.keyboard.press("tab");
-		expect(
+		await app.waitUntil(() =>
 			app.texts().some((text) => text.endsWith("Input focused: true")),
-		).toBe(true);
+		);
 		await app.keyboard.press("tab");
-		expect(
+		await app.waitUntil(() =>
 			app.texts().some((text) => text.endsWith("Input focused: false")),
-		).toBe(true);
+		);
 		await app.keyboard.press("space");
 		await app.waitFor(`text:Full-width bottom button · ${index + 1}`);
 		await app.keyboard.press("escape");
