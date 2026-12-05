@@ -27,6 +27,10 @@ test("Dialog opens and closes through actions, Escape and the backdrop, includin
 	expect(geometry).toContain('"gap":16');
 	await app.press("id:open");
 	await app.waitFor("text:Edit session");
+	await app.waitFor("text:Focus: first");
+	await app.keyboard.press("tab");
+	await app.waitFor("text:Focus: second");
+	await app.keyboard.press("tab");
 	await app.keyboard.press("escape");
 	await app.waitFor("text:Edit session", { state: "gone" });
 	await app.press("id:alert");

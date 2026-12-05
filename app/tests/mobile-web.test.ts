@@ -9,8 +9,8 @@ test("mobile workspace actions follow negotiated scope and methods", async () =>
 	});
 	await workspace.waitFor("id:mobile-workspace-actions");
 	await workspace.press("id:mobile-workspace-actions");
-	await workspace.waitFor("id:mobile-add-project");
-	expect(workspace.shows("id:mobile-remove-project")).toBe(false);
+	await workspace.waitFor("id:mobile-open-git");
+	expect(workspace.shows("id:mobile-open-terminal")).toBe(false);
 
 	const chat = await open("./mobile-web-fixture.tsx", {
 		locale: "en-US",

@@ -1700,6 +1700,7 @@ async fn first_prompt_binds_a_host_draft_once_under_its_original_key() {
     let host = TestHost::start_with_local_projects("draft-binding").await;
     let dir = host.root.join("project");
     std::fs::create_dir(&dir).unwrap();
+    let canonical_dir = std::fs::canonicalize(&dir).unwrap();
     let pi = host.root.join("pi");
     std::fs::write(&pi, r#"#!/usr/bin/env python3
 import json, os, sys
@@ -1785,7 +1786,7 @@ for line in sys.stdin:
         let (first, retry) =
             tokio::join!(call("chat.rpc", prompt.clone()), call("chat.rpc", prompt));
         assert_eq!(first, retry);
-        let expected = json!({ "sessionKey": key, "sessionPath": dir.join("saved.jsonl"), "piSessionId": "pi-id" });
+        let expected = json!({ "sessionKey": key, "sessionPath": canonical_dir.join("saved.jsonl"), "piSessionId": "pi-id" });
         let synced = tokio::time::timeout(Duration::from_secs(3), async {
             let mut since = 0;
             loop {
