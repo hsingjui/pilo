@@ -78,22 +78,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.3
+          run_install: false
+
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: "22"
+          cache: pnpm
 
-      - name: Setup nsh
-        uses: ./.github/actions/setup-nsh
-        with:
-          version: ${{ env.NSH_VERSION }}
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
-      - name: Build nsh WebUI
-        env:
-          NIGHTLY_VERSION: ${{ needs.preflight.outputs.nightly_version }}
+      - name: Build React WebUI
         run: |
-          python3 scripts/release-version.py stamp "$NIGHTLY_VERSION"
-          node scripts/build-nsh-web.mjs
+          pnpm build:web
+          node scripts/verify-react-webui.mjs
 
       - name: Upload WebUI
         uses: actions/upload-artifact@v7
