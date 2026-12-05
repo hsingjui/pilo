@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -7,6 +8,8 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const vite = path.join(root, "node_modules", "vite", "bin", "vite.js");
+const viteConfig = path.join(root, "web", "vite.config.ts");
 const children = new Set();
 let closing = false;
 
@@ -77,7 +80,32 @@ function start(command, args, onExit = shutdown, onStdoutLine) {
 	});
 }
 
+function publishWebUi(stagingDir) {
+	const outDir = path.join(root, "dist");
+	const index = path.join(stagingDir, "index.html");
+	const html = fs.readFileSync(index, "utf8");
+	const reloadFile = "pilo-dev-reload.js";
+	const reloadTag = `<script src="/${reloadFile}?build=${randomUUID()}" defer></script>`;
+
+	// Keep old hashed assets available and publish the new entry only after its assets.
+	fs.cpSync(stagingDir, outDir, {
+		recursive: true,
+		filter: (source) => source !== index,
+	});
+	fs.copyFileSync(
+		path.join(root, "scripts", reloadFile),
+		path.join(outDir, reloadFile),
+	);
+	for (const file of ["index.html.br", "index.html.gz", "sw.js"]) {
+		fs.rmSync(path.join(outDir, file), { force: true });
+	}
+	const nextIndex = path.join(outDir, "index.html.tmp");
+	fs.writeFileSync(nextIndex, html.replace("</body>", `${reloadTag}\n</body>`));
+	fs.renameSync(nextIndex, path.join(outDir, "index.html"));
+}
+
 function startDesktopWithWeb() {
+	const stagingDir = path.join(root, ".nsh", "web-dev-out");
 	let timer;
 	let building = false;
 	let pending = false;
@@ -92,8 +120,16 @@ function startDesktopWithWeb() {
 		pending = false;
 		start(
 			process.execPath,
-			[path.join(root, "scripts", "build-nsh-web.mjs"), "--dev"],
+			[vite, "build", "--config", viteConfig, "--outDir", stagingDir],
 			(code) => {
+				if (code === 0) {
+					try {
+						publishWebUi(stagingDir);
+					} catch (error) {
+						console.error("[pilo-dev] WebUI publish failed:", error);
+						code = 1;
+					}
+				}
 				building = false;
 				if (code !== 0) {
 					if (!desktopStarted) {
@@ -133,7 +169,7 @@ function startDesktopWithWeb() {
 
 try {
 	if (process.argv.includes("--web")) {
-		start("nsh", ["dev", "--target", "web", "web"]);
+		start(process.execPath, [vite, "--config", viteConfig]);
 	} else {
 		const cargoArgs = ["build", "--message-format=json-render-diagnostics"];
 		const buildServer = !process.env.PILO_SERVER_BINARY;
