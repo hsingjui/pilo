@@ -340,12 +340,15 @@ Linux (an AppImage links a copy in `~/.local/share/pilo/bin` that the app
 refreshes at launch), and the app's `bin` directory in the user PATH on
 Windows.
 
-To package locally, run `nsh package`, stage the WebUI and runtimes as above,
-then build and stage the CLI before signing the finished app:
+To package locally, build and verify the React WebUI first. Then package the
+desktop app and stage the WebUI, runtimes, and CLI before signing:
 
 ```bash
+pnpm build:web
+node scripts/verify-react-webui.mjs
 nsh package --target macos --app-version "$VERSION" --out .nsh/release
 app_resources=.nsh/release/Pilo.app/Contents/Resources # .nsh/release/Pilo elsewhere
+cp -R dist "$app_resources/webui"
 bash scripts/stage-pilo-cli.sh "$app_resources" "$(jq -r .id nsh.json)" "$VERSION"
 ```
 

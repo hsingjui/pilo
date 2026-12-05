@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { verifyReactWebUi } from "../../scripts/verify-react-webui.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -106,4 +107,52 @@ test("the release build produces the React WebUI bundle", (t) => {
 		timeout: 120_000,
 	});
 	verifyReactWebUi(dist);
+});
+
+test("release preflight validates the desktop lockfile", (t) => {
+	const python = process.platform === "win32" ? "python" : "python3";
+	if (spawnSync(python, ["-c", "import tomllib"]).status !== 0) {
+		t.skip("Requires Python 3.11+ used by the release workflow");
+		return;
+	}
+	const stdout = execFileSync(
+		python,
+		["scripts/release-version.py", "prepare"],
+		{
+			cwd: root,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				GITHUB_REF_TYPE: "branch",
+				GITHUB_REF_NAME: "refactor/pilo-design",
+				GITHUB_OUTPUT: os.devNull,
+				NIGHTLY: "false",
+				NSH_UPDATE_PUBLIC_KEY: "",
+			},
+		},
+	);
+	assert.match(stdout, /^Building Pilo /);
+});
+
+test("the verifier rejects stale compressed entries served to browsers", (t) => {
+	const dist = fs.mkdtempSync(path.join(os.tmpdir(), "pilo-webui-build-"));
+	t.after(() => fs.rmSync(dist, { recursive: true, force: true }));
+	const html =
+		'<div id="root"></div><script type="module" src="/assets/index.js"></script>';
+	fs.writeFileSync(path.join(dist, "index.html"), html);
+	fs.mkdirSync(path.join(dist, "assets"));
+	fs.writeFileSync(path.join(dist, "assets", "index.js"), "export {};");
+
+	for (const [extension, compress] of [
+		["br", brotliCompressSync],
+		["gz", gzipSync],
+	]) {
+		const sidecar = path.join(dist, `index.html.${extension}`);
+		fs.writeFileSync(sidecar, compress('<div id="nsh-app"></div>'));
+		assert.throws(() => verifyReactWebUi(dist), {
+			message: `Expected index.html.${extension} to match index.html`,
+		});
+		fs.writeFileSync(sidecar, compress(html));
+		verifyReactWebUi(dist);
+	}
 });

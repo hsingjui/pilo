@@ -11,7 +11,7 @@
 ## nsh 发布打包
 
 - **触发**：`.github/workflows/release.yml` 的普通手动构建只上传 Artifacts；版本匹配的 `v*` tag 在三个构建全部成功后创建草稿；定时或从 `main` 手动选择 `publish_nightly` 时更新 `nightly` 预发行。
-- **入口**：`nsh package --target <macos|windows|linux> --out .nsh/release`。该命令只生成 nsh 应用；发布包还需要 `scripts/build-nsh-web.mjs` 的 `dist/` 和同次 run 的 `pilo-server-runtimes` artifact。
+- **入口**：`nsh package --target <macos|windows|linux> --out .nsh/release`。该命令只生成 nsh 应用；发布包还需要 `pnpm build:web` 生成并经 `node scripts/verify-react-webui.mjs` 验证的 React `dist/`，以及同次 run 的 `pilo-server-runtimes` artifact。
 - **资源布局**：macOS 在 `Pilo.app/Contents/Resources/`，Windows/Linux 在 `Pilo/` 内与可执行文件同级。WebUI 放 `webui/`，四个运行时放 `runtime/`，Unix 打包保留可执行权限。
 - **失败条件**：版本文件不一致、tag 不匹配、`dist/index.html` 或任一运行时文件缺失、发布或更新签名密钥缺失或签名失败时，不创建正式版草稿，也不更新 Nightly 清单。
 - **发布签名**：仅构建 Artifacts 的手动运行不生成 `.sig`；tag 或 Nightly 发布用原 Tauri 签名密钥给每个最终下载包生成同名 `.sig`。这些签名用于下载验签，不替代 macOS 应用的 ad hoc 签名。旧 Tauri 用户手动安装一次 nsh 版，不提供旧版更新清单。
