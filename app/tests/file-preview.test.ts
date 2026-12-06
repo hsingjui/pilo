@@ -88,8 +88,8 @@ test("html links delegate to the system app and missing files show an error toas
 test("clicking tool row file paths opens text files in tabs and project images in the lightbox", async () => {
 	const app = await openFixture();
 	await app.waitFor("text:Work activity");
-	await app.waitFor("id:chat-tool-file-link >> text:main.ts");
-	await app.press("id:chat-tool-file-link >> text:main.ts");
+	await app.waitFor("id:chat-tool-file-link >> text:main.ts >> nth=0");
+	await app.press("id:chat-tool-file-link >> text:main.ts >> nth=0");
 	await app.waitFor("id:file-tab:/work/demo/src/main.ts");
 	await app.waitFor("id:file-preview-editor");
 
@@ -98,6 +98,24 @@ test("clicking tool row file paths opens text files in tabs and project images i
 	await app.press("id:chat-tool-file-link >> text:shot.png");
 	await app.waitFor("id:lightbox-title");
 	expect(app.shows("text:shot.png")).toBe(true);
+});
+
+test("read tool highlights target line only when offset is greater than 1", async () => {
+	const app = await openFixture();
+	await app.waitFor("text:Work activity");
+	await app.waitFor("id:chat-tool-file-link >> text:package.json");
+	await app.press("id:chat-tool-file-link >> text:package.json");
+	await app.waitFor("id:file-tab:/work/demo/package.json");
+	await app.waitFor("id:file-preview-editor");
+	expect(app.shows("text:range:none")).toBe(true);
+
+	await app.press("id:session-header");
+	await app.waitFor("id:chat-tool-file-link >> text:main.ts >> nth=1");
+	// The fixture has edit main.ts first, then read main.ts with offset 42.
+	await app.press("id:chat-tool-file-link >> text:main.ts >> nth=1");
+	await app.waitFor("id:file-tab:/work/demo/src/main.ts");
+	await app.waitFor("text:range:42-42");
+	await app.waitFor("text:export const line42 = 42;");
 });
 
 test("clicking inline code, plain text, and thinking file references opens and jumps to the target line", async () => {

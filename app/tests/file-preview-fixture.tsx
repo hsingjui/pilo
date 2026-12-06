@@ -2,7 +2,10 @@ import { computed, mount, signal, Text, View } from "nsh";
 
 import type { Project } from "@shared/api/projects-types";
 import type { ChatMessage } from "@shared/chat/conversation-types";
-import type { WorkspaceFile } from "@shared/project-workspace";
+import type {
+	WorkspaceFile,
+	WorkspaceLineRange,
+} from "@shared/project-workspace";
 import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { FilePreviewLayer } from "../shell/file-preview-view";
 import { initializeI18n } from "../state/i18n";
@@ -80,6 +83,22 @@ const messages: ChatMessage[] = [
 			},
 			{
 				type: "tool",
+				id: "tool-read-start",
+				toolName: "read",
+				args: { path: "/work/demo/package.json", offset: 1, limit: 50 },
+				result: { content: [{ type: "text", text: "ok" }] },
+				status: "complete",
+			},
+			{
+				type: "tool",
+				id: "tool-read-mid",
+				toolName: "read",
+				args: { path: "/work/demo/src/main.ts", offset: 42, limit: 20 },
+				result: { content: [{ type: "text", text: "ok" }] },
+				status: "complete",
+			},
+			{
+				type: "tool",
 				id: "tool-read-img",
 				toolName: "read",
 				args: { path: "/work/demo/shot.png" },
@@ -120,6 +139,12 @@ async function run() {
 		if (url.endsWith("/src/main.ts")) {
 			return { path: "/work/demo/src/main.ts", content: mainTsContent };
 		}
+		if (url.endsWith("/package.json")) {
+			return {
+				path: "/work/demo/package.json",
+				content: '{\n  "name": "pilo",\n  "private": true\n}\n',
+			};
+		}
 		if (url.endsWith("/docs/notes.md")) {
 			return { path: "/work/demo/docs/notes.md", content: notesMdContent };
 		}
@@ -149,7 +174,8 @@ async function run() {
 		project,
 		onFileLink: openLink,
 		canOpenFile: (path: string) => canOpenToolFilePath(fileContext, path),
-		openFile: (path: string) => openToolFilePath(fileContext, path),
+		openFile: (path: string, lineRange?: WorkspaceLineRange) =>
+			openToolFilePath(fileContext, path, lineRange),
 	};
 
 	const state: ChatTranscriptState = {
@@ -231,9 +257,17 @@ async function run() {
 							onFileLink={openLink}
 						/>
 					</View>
-					<View class="border-t border-border px-2 py-1">
+					<View class="flex-row items-center gap-4 border-t border-border px-2 py-1">
 						<Text testID="open-calls" class="font-mono text-xs">
 							{() => `calls:${openCalls().join("|")}`}
+						</Text>
+						<Text testID="active-range" class="font-mono text-xs">
+							{() => {
+								const range = activeFile()?.lineRange;
+								return range
+									? `range:${range.start}-${range.end}`
+									: "range:none";
+							}}
 						</Text>
 					</View>
 					<ChatImageLightbox

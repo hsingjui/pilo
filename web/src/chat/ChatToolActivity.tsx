@@ -60,7 +60,7 @@ function readToolLineRange(
 	const offset =
 		typeof item.args.offset === "number" &&
 		Number.isSafeInteger(item.args.offset) &&
-		item.args.offset >= 1
+		item.args.offset > 1
 			? item.args.offset
 			: undefined;
 	if (!offset) return undefined;

@@ -141,7 +141,7 @@ export function ChatToolActivity(props: {
 		const { args } = activity();
 		const offset = toolName() === "read" && isRecord(args) ? args.offset : null;
 		const lineRange =
-			typeof offset === "number" && Number.isSafeInteger(offset) && offset > 0
+			typeof offset === "number" && Number.isSafeInteger(offset) && offset > 1
 				? { start: offset, end: offset }
 				: undefined;
 		media.openFile?.(path, lineRange);

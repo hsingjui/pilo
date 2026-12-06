@@ -257,7 +257,9 @@ function FilePreviewPanel(props: {
 							// nsh already offsets the gutter rows by the content's top padding.
 							gutter: "bg-background pl-4 pr-3",
 							lineNumber: "text-muted-foreground/40",
-							activeLineNumber: "text-muted-foreground/80",
+							activeLineNumber: props.lineRange()
+								? "text-muted-foreground/80"
+								: "text-muted-foreground/40",
 							content: "pt-1 pr-6 pb-3 pl-2",
 						}}
 						styles={{
