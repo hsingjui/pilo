@@ -6,7 +6,7 @@ import { ComposerStore } from "../composer/composer-store";
 import type { ComposerQueue } from "../composer/composer-store";
 import type { ComposerDraftTextStorage } from "../composer/composer-drafts";
 import { AppToasts } from "../ui/app-toasts";
-import type { DesktopShell } from "../shell/desktop-shell";
+import type { LocalFileReader } from "./local-file-reader";
 import { t } from "./i18n";
 import type { AppStore } from "./app-store";
 import type { ChatRunConfigStore } from "./chat-run-config";
@@ -21,7 +21,7 @@ import type { ModelCatalogStore } from "./model-catalog";
 export function createWorkspaceComposer(deps: {
 	client: HostClient;
 	hostId: string;
-	shell?: Pick<DesktopShell, "readLocalFile">;
+	shell?: LocalFileReader;
 	store: AppStore;
 	chat: ChatTranscriptStore;
 	catalog: ModelCatalogStore;

@@ -68,7 +68,7 @@ import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import { requestPiRpcOutcome, requestPiRpcReply } from "../client/chat-rpc";
 import type { HostClient } from "@shared/api/host-client";
 import type { ChatInterruptResult } from "@shared/api/host-methods";
-import type { DesktopShell } from "../shell/desktop-shell";
+import type { LocalFileReader } from "../state/local-file-reader";
 import {
 	type AppState,
 	chatSendIssueKey,
@@ -201,7 +201,7 @@ function errorMessage(error: unknown): string {
  */
 export class ComposerStore {
 	private readonly client: ComposerClient;
-	private readonly shell?: Pick<DesktopShell, "readLocalFile">;
+	private readonly shell?: LocalFileReader;
 	private readonly hostId: string;
 	private readonly app: Accessor<AppState>;
 	private readonly activeModel?: Accessor<PiModel | null>;
@@ -304,7 +304,7 @@ export class ComposerStore {
 
 	constructor(deps: {
 		client: ComposerClient;
-		shell?: Pick<DesktopShell, "readLocalFile">;
+		shell?: LocalFileReader;
 		hostId?: string;
 		app: Accessor<AppState>;
 		/** The open chat's active model, used to check image input support early. */

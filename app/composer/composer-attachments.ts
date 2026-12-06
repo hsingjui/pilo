@@ -16,7 +16,7 @@ import {
 import { piModelSupportsImages } from "@shared/pi-model-selection";
 
 import { t } from "../state/i18n";
-import type { DesktopShell } from "../shell/desktop-shell";
+import type { LocalFileReader } from "../state/local-file-reader";
 import type { ComposerDraft, ComposerTarget } from "./composer-drafts";
 
 const ATTACHMENT_NAME_LIMIT = 80;
@@ -44,7 +44,7 @@ export class ComposerAttachments {
 	constructor(
 		private readonly deps: {
 			client: Pick<HostClient, "uploadChatFile" | "removeChatFile">;
-			shell?: Pick<DesktopShell, "readLocalFile">;
+			shell?: LocalFileReader;
 			activeModel?: Accessor<PiModel | null>;
 			removedFilePaths: Set<string>;
 			target: Accessor<ComposerTarget | null>;

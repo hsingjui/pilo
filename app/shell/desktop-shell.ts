@@ -10,6 +10,7 @@ import { APP_SHORTCUTS } from "../shortcuts";
 import type { DesktopNotificationsApi } from "./desktop-notifications";
 import type { DesktopUpdate, DesktopUpdateOptions } from "./desktop-update";
 import { t } from "../state/i18n";
+import type { LocalFileReader } from "../state/local-file-reader";
 
 export type ProjectNativeApp =
 	| "finder"
@@ -92,11 +93,10 @@ export interface DesktopCliApi {
 	skillUninstall(): Promise<DesktopCliSkillStatus>;
 }
 
-export interface DesktopShell {
+export interface DesktopShell extends LocalFileReader {
 	openExternal(url: string): Promise<unknown>;
 	pickLocalProjectDirectory?(): Promise<string | null>;
 	saveImage?(suggestedName: string, bytes: Uint8Array): Promise<boolean>;
-	readLocalFile?(uri: string): Promise<Uint8Array<ArrayBuffer>>;
 	systemFontFamilies?(): Promise<SystemFontFamily[]>;
 	openLogDirectory?(): Promise<void>;
 	openProjectInApp?(
