@@ -26,8 +26,8 @@ test("webFilePreviewKind classifies rich, code, and binary file types", () => {
 	assert.equal(webFilePreviewKind("data/metrics.csv"), "csv");
 	assert.equal(webFilePreviewKind("data/metrics.tsv"), "tsv");
 	assert.equal(webFilePreviewKind("package.json"), "json");
-	assert.equal(webFilePreviewKind("diagrams/arch.mmd"), "mermaid");
-	assert.equal(webFilePreviewKind("diagrams/flow.mermaid"), "mermaid");
+	assert.equal(webFilePreviewKind("diagrams/arch.mmd"), "code");
+	assert.equal(webFilePreviewKind("diagrams/flow.mermaid"), "code");
 	assert.equal(webFilePreviewKind("reports/out.html"), "html");
 	assert.equal(webFilePreviewKind("reports/legacy.HTM"), "html");
 

@@ -33,10 +33,7 @@ import {
 	MarkdownMediaContext,
 	MarkdownText,
 } from "../chat/MarkdownText";
-import {
-	highlightCodeWithShiki,
-	renderMermaidSvg,
-} from "../chat/markdown-plugins";
+import { highlightCodeWithShiki } from "../chat/shiki-highlighter";
 import { useSignal } from "../reactive/react";
 import { resolvedDarkMode } from "../remote/theme";
 import type { WebAppToasts } from "../shell/toasts";
@@ -361,57 +358,6 @@ function SvgFilePreview({
 	);
 }
 
-function MermaidFilePreview({
-	content,
-	scrollRef,
-}: {
-	content: string;
-	scrollRef: (node: HTMLDivElement | null) => void;
-}) {
-	const dark = useSignal(resolvedDarkMode);
-	const [svg, setSvg] = useState<string | null>(null);
-	const [failed, setFailed] = useState(false);
-
-	useEffect(() => {
-		let cancelled = false;
-		setFailed(false);
-		void renderMermaidSvg(content, dark).then((result) => {
-			if (cancelled) return;
-			if (result) {
-				setSvg(result);
-			} else {
-				setSvg(null);
-				setFailed(true);
-			}
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, [content, dark]);
-
-	return (
-		<div
-			ref={scrollRef}
-			data-testid="file-preview-mermaid"
-			className="scrollbar-pro flex h-full items-center justify-center overflow-auto overscroll-contain bg-background p-6"
-			style={{ touchAction: "pan-x pan-y" }}
-		>
-			{svg ? (
-				<div
-					className="max-w-full [&_svg]:mx-auto [&_svg]:max-w-full"
-					dangerouslySetInnerHTML={{ __html: svg }}
-				/>
-			) : failed ? (
-				<p className="max-w-sm text-center text-sm text-muted-foreground">
-					{t("file.mermaidRenderFailed")}
-				</p>
-			) : (
-				<p className="text-xs text-muted-foreground">{t("common.loading")}</p>
-			)}
-		</div>
-	);
-}
-
 function HtmlDirectPreview({
 	content,
 	fileName,
@@ -723,11 +669,6 @@ export function FilePreviewPanel({
 					<SvgFilePreview
 						content={file.content}
 						fileName={fileName}
-						scrollRef={setScrollContainer}
-					/>
-				) : !showSource && kind === "mermaid" ? (
-					<MermaidFilePreview
-						content={file.content}
 						scrollRef={setScrollContainer}
 					/>
 				) : !showSource && kind === "html" ? (

@@ -6,7 +6,6 @@ export type WebFilePreviewKind =
 	| "csv"
 	| "tsv"
 	| "json"
-	| "mermaid"
 	| "html"
 	| "code";
 
@@ -213,8 +212,6 @@ const SHIKI_LANGUAGE_BY_EXTENSION: Readonly<Record<string, string>> = {
 	awk: "awk",
 	csv: "csv",
 	tsv: "tsv",
-	mmd: "mermaid",
-	mermaid: "mermaid",
 	dockerfile: "dockerfile",
 	makefile: "makefile",
 	ipynb: "json",
@@ -235,7 +232,7 @@ function lowercaseExtension(name: string): string {
  * and selects its default rich/code preview kind.
  *
  * Unlike desktop `fileLinkPreviewKind` (which delegates HTML/CSV to system apps),
- * WebUI has no local system opener and previews text/HTML/CSV/SVG/Mermaid/JSON directly.
+ * WebUI has no local system opener and previews text/HTML/CSV/SVG/JSON directly.
  * Known binary extensions return `null`; unknown non-binary files fall back to `"code"`
  * and rely on backend UTF-8 / NUL-byte / 1 MiB validation.
  */
@@ -253,7 +250,6 @@ export function webFilePreviewKind(path: string): WebFilePreviewKind | null {
 	if (ext === "csv") return "csv";
 	if (ext === "tsv") return "tsv";
 	if (ext === "json") return "json";
-	if (ext === "mmd" || ext === "mermaid") return "mermaid";
 	if (ext === "html" || ext === "htm") return "html";
 	return "code";
 }

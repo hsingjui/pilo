@@ -33,7 +33,6 @@
 		"@xterm/addon-fit": "^0.11.0",
 		"@xterm/xterm": "^6.0.0",
 		"katex": "^0.19.1",
-		"mermaid": "^12.4.1",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
 		"remark-gfm": "^4.0.1",

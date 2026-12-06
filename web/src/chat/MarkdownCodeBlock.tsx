@@ -4,57 +4,9 @@ import { useContext, useEffect, useState } from "react";
 import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { resolvedDarkMode } from "../remote/theme";
-import { useCopyFeedback } from "../ui";
+import { useCopyFeedback } from "../ui/copy-button";
 import { MarkdownStreamingContext } from "./markdown-context";
-import { highlightCodeWithShiki, renderMermaidSvg } from "./markdown-plugins";
-
-export function MermaidDiagram({ chart }: { chart: string }) {
-	const dark = useSignal(resolvedDarkMode);
-	const streaming = useContext(MarkdownStreamingContext);
-	const [svg, setSvg] = useState<string | null>(null);
-	const [failed, setFailed] = useState(false);
-
-	useEffect(() => {
-		let cancelled = false;
-		const run = () => {
-			setFailed(false);
-			void renderMermaidSvg(chart, dark).then((result) => {
-				if (cancelled) return;
-				if (result) {
-					setSvg(result);
-				} else {
-					setFailed(true);
-				}
-			});
-		};
-		if (streaming) {
-			const timer = window.setTimeout(run, 180);
-			return () => {
-				cancelled = true;
-				window.clearTimeout(timer);
-			};
-		}
-		run();
-		return () => {
-			cancelled = true;
-		};
-	}, [chart, dark, streaming]);
-
-	if (svg && !failed) {
-		return (
-			<div
-				className="my-3 overflow-x-auto overscroll-x-contain rounded-lg border border-border bg-muted/30 p-3 [&_svg]:mx-auto [&_svg]:max-w-full"
-				dangerouslySetInnerHTML={{ __html: svg }}
-			/>
-		);
-	}
-
-	return (
-		<pre className="scrollbar-pro my-3 overflow-x-auto rounded-lg border border-code-border bg-code p-3 font-mono text-[length:var(--pilo-code-font-size)] leading-normal text-code-foreground">
-			<code>{chart}</code>
-		</pre>
-	);
-}
+import { highlightCodeWithShiki } from "./shiki-highlighter";
 
 export function ShikiCodeBlock({
 	code,
