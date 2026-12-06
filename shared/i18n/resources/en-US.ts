@@ -1129,6 +1129,17 @@ const enUS = {
 		previewFile: "Preview file",
 		previewMode: "Preview",
 		sourceMode: "Source",
+		copyPath: "Copy path",
+		pathCopied: "Path copied",
+		copyContent: "Copy content",
+		contentCopied: "Content copied",
+		resetFontSize: "Reset font size",
+		moreActions: "More actions",
+		tableTruncated:
+			"Showing first {{count}} rows. Switch to Source to view the full file.",
+		tableEmpty: "This table is empty.",
+		mermaidRenderFailed:
+			"Unable to render Mermaid diagram. Switch to Source to inspect the file.",
 		changes: "Changes",
 		closeFile: "Close {{name}}",
 		noOpenFiles: "No files open",
