@@ -366,14 +366,6 @@ export function ComposerContextUsage(props: {
 						}}
 					/>
 				</View>
-				<Text
-					class={classNames(
-						"font-sans text-[11px] leading-4 text-muted-foreground",
-						touch && "text-(length:--pilo-ui-text-2xs) leading-snug",
-					)}
-				>
-					{() => t("chat.contextUsageDescription")}
-				</Text>
 				{() => {
 					const note = contextNote();
 					if (note === "unknown") {

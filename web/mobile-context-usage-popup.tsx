@@ -203,9 +203,6 @@ export function MobileContextUsagePopover(props: {
 								}}
 							/>
 						</View>
-						<Text class="font-sans text-[11px] text-(length:--pilo-ui-text-2xs) leading-snug text-muted-foreground">
-							{() => t("chat.contextUsageDescription")}
-						</Text>
 						{() => {
 							const note = contextNote();
 							if (note === "unknown") {
