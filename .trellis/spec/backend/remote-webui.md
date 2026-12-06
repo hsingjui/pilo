@@ -402,14 +402,15 @@ and session read state after the same cut if `includeUiState` is true.
 Only auth routes remain under v1; `/pair` still serves the pairing page.
 
 `fallback` serves Mobile WebUI files through the injected `WebAssets` trait.
-The nsh `ShellWebAssets` adapter serves from its configured WebUI root;
+The desktop `ShellWebAssets` adapter serves from its configured WebUI root;
 headless hosts can inject their own asset resolver. Missing assets retain the existing 404,
 SPA fallback, content-type and cache-control behavior. Tests serve an in-memory
 index file through the same response path.
 
 - **Scope:** The index document (including SPA fallback) and `.wasm`, `.js`,
   `.css` and `.bin` assets with a fingerprint in a path segment negotiate
-  compression. This includes `browser.<hash>/bootstrap.js`.
+  compression. The Vite build of the React WebUI ships no sidecars, so its
+  assets are served as the original files.
   The index and web manifest revalidate with representation-specific ETags.
   API routes are not part of this negotiation.
 - **Signature:** `WebAssets::get_precompressed(path, extension)` is optional;
@@ -423,10 +424,10 @@ index file through the same response path.
   representation returns 406.
 - **Examples:** `br, gzip` prefers Brotli; `br;q=0, gzip` can use gzip; a request
   without `Accept-Encoding` receives the original file.
-- **Verification:** Request the same fingerprinted WASM URL with Brotli, gzip
-  and identity. Check `Content-Encoding`, `Vary`, `application/wasm`, and that
+- **Verification:** Request the same fingerprinted asset URL with Brotli, gzip
+  and identity. Check `Content-Encoding`, `Vary`, the asset's MIME type, and that
   decoding either sidecar yields the original bytes.
-- **Do not** rewrite the browser URL to the sidecar. Serve nsh's precompressed
+- **Do not** rewrite the browser URL to the sidecar. Serve precompressed
   bytes only for the matching static asset.
 - **API JSON compression (`POST /api/v2/call/{method}`):** JSON envelopes of at
   least 1 KiB negotiate `gzip` via `Accept-Encoding`, setting
@@ -741,21 +742,15 @@ remote_devices(id, name, pair_ip, token_hash, created_at_ms, last_seen_at_ms, ex
   events supply their project ID before filtering for the visible session;
   activity-only events refresh bootstrap without scanning all projects. Verify
   that a desktop-created background chat appears in WebUI without manual refresh.
-- **Online WebUI**: the workspace does not depend on a Service Worker. When
-  registered, the worker fetches app navigation HTML from the network first and
-  uses the cached shell only if the fetch fails. A new deployment can remove
-  the hashed chunks referenced by an old shell. Hashed assets remain cache-first.
-- **Web startup**: `web/WebApp.tsx` keeps pairing and manual token entry in the
-  initial bundle. Only the non-pairing route with a device token imports
-  `mobile-remote-workspace.tsx`; keep that import dynamic so chat, the composer,
-  and their stores stay off the pairing path. On chunk failure, Retry reloads
-  the outer page, not the nsh iframe or the same chunk URL, so it picks up a new
-  chunk map without clearing the device token. Check a cold `/pair` and signed-out
-  `/` do not request the workspace chunk, that pairing into `/` loads it, and
-  that Retry recovers when a newer deployment has removed the old chunk. The
-  pre-WASM `host.bootstrap` response can only be reused once, by the connection
-  that adopted its still-open WebSocket. If adoption fails or that socket closes
-  before the response is available, fetch a fresh snapshot.
+- **Online WebUI**: the React WebUI registers no Service Worker; every load
+  fetches `index.html` from the Host. A new deployment can remove the hashed
+  chunks referenced by an already open page.
+- **Web startup**: `web/src/main.tsx` keeps pairing (`pairing/`) and the
+  signed-out view in the initial bundle. Only the non-pairing route with a
+  device token imports `workspace/RemoteWorkspace`; keep that import dynamic so
+  chat, the composer, and their stores stay off the pairing path. Check a cold
+  `/pair` and signed-out `/` do not request the workspace chunk and that
+  pairing into `/` loads it.
 
 ---
 

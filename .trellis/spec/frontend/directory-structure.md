@@ -8,15 +8,23 @@
 
 ```
 web/
-  main.tsx          # React root, providers, root error boundary; renders the WebUI
-  index.css         # Tailwind entry + design tokens
-  ui/               # shadcn/ui-style primitives (barrel: ui/index.ts)
-  components/       # feature components, one folder per feature
-  lib/              # React-side logic, API helpers, providers, hooks
-  remote/           # WebUI shell (browser transport, pairing, mobile navigation)
-  styles/           # theme CSS (also the input of the desktop theme generator)
-  assets/
-shared/             # plain TypeScript used by web/ and desktop/ (`@shared/*`)
+  index.html        # Vite entry; early theme / font-scale boot script
+  vite.config.ts    # Vite + React + Tailwind; builds into dist/
+  src/
+    main.tsx        # React root: pairing route, auth, lazy RemoteWorkspace
+    index.css       # Tailwind entry + design tokens
+    ui/             # primitives (Button, Dialog, Select, Tooltip, ...)
+    chat/           # conversation view, Markdown, tool activity
+    composer/       # composer, run config, suggestions
+    sidebar/        # project/session navigation, mobile drawer
+    workspace/      # workspace shell, file preview, Git, terminal panels
+    pairing/        # /pair page
+    remote/         # browser transport helpers, auth view, theme
+    reactive/       # signal <-> React adapter (`@pilo-reactive`)
+    shell/          # toasts
+    styles/         # theme component / responsive CSS
+app/state/, app/client/  # stores and client logic shared with the nsh desktop
+shared/             # plain TypeScript used by web/ and the desktop (`@shared/*`)
 ```
 
 `web/` imports its own modules as `@/…` and shared ones as `@shared/…`. `shared/`

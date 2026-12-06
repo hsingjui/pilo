@@ -65,13 +65,13 @@ for the token format and native rendering limits.
 
 WebUI sources:
 
-- [`web/styles/lody-theme.css`](../web/styles/lody-theme.css): complete defaults
+- [`theme/lody-theme.css`](../theme/lody-theme.css): complete defaults
   and dark-mode values.
-- [`web/styles/claude-theme.css`](../web/styles/claude-theme.css): Claude's
+- [`theme/claude-theme.css`](../theme/claude-theme.css): Claude's
   light/dark overrides of those tokens.
-- [`web/styles/theme-components.css`](../web/styles/theme-components.css): shared
+- [`web/src/styles/theme-components.css`](../web/src/styles/theme-components.css): shared
   component rules; no family selectors.
-- [`web/index.css`](../web/index.css): shared Tailwind mappings, chat styles and
+- [`web/src/index.css`](../web/src/index.css): shared Tailwind mappings, chat styles and
   responsive rules.
 
 The only Claude-family selectors choose token values on the document root.
@@ -373,7 +373,6 @@ The startup shell loads the same native token presets before its boot script.
 Its geometry, colors and composer read the same public tokens, including cached
 custom overrides. There is no duplicated Claude boot palette or geometry branch.
 The system-bar `theme-color` follows computed `--background` after theme changes.
-The preset stylesheet is also included in WebUI offline precaching.
 
 There is no separate theme preview or rollback control. Save and apply the
 custom theme to inspect menus, focus states and mobile layouts. If controls

@@ -69,7 +69,7 @@ pnpm dev          # starts the nsh desktop app and watches the Host-served WebUI
 
 Desktop UI changes use nsh hot reload. Changes in `web/`, `app/`, `shared/`, or `theme/` rebuild the WebUI and refresh open tabs after a successful build. Open the WebUI from Pilo's Remote WebUI settings to use the same Host for pairing, HTTP, and WebSocket requests. WebUI updates reload the whole page, not individual modules.
 
-Use `nsh dev` from the repo root for desktop only, or `pnpm dev:web` for the standalone nsh browser dev server. The standalone server does not serve the Pilo Host API.
+Use `nsh dev` from the repo root for desktop only, or `pnpm dev:web` for the standalone Vite dev server. The standalone server does not serve the Pilo Host API.
 
 If you run `nsh dev` directly, build the local server first with `cargo build -p pilo-server`. For WSL/SSH, build a development server for the remote target, then start or restart Pilo:
 

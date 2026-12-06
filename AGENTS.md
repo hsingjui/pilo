@@ -34,8 +34,8 @@ crates/pilo-server/     运行在代码所在环境的 server 与 Pi 扩展
 crates/pilo-domain/     纯数据模型与校验
 crates/pilo-runtime/    Host 运行时：连接、项目、会话、Pi RPC、Remote WebUI 服务
 crates/pilo-desktop/    桌面端 Rust 原生模块（app/native，独立 workspace）
-app/                    桌面端外壳（shell/、settings/）与两端共用 nsh UI（chat/、composer/、state/、ui/、tests/）
-web/                    Remote WebUI（nsh Web 入口、配对页、远程客户端、移动端壳）
+app/                    nsh 桌面端 UI（shell/、settings/、chat/、composer/、ui/、tests/）与两端共用的状态和客户端逻辑（state/、client/）
+web/                    Remote WebUI（React 19 + Vite + Tailwind；源码在 web/src/）
 shared/                 纯 TypeScript 领域逻辑与协议（`@shared/*`，无 nsh/DOM）
 theme/                  内置主题源 CSS 与生成的 theme.json / claude-theme.json
 scripts/                构建、代码生成与开发脚本
@@ -49,7 +49,8 @@ resources/              pilo-server 各平台产物（不入库）
 
 ### UI (Desktop & Remote WebUI)
 
-- nsh 0.8.0（TSX 界面，Desktop 走原生宿主，Remote WebUI 走 `nsh package --target web`）
+- Desktop：nsh 0.8.0（TSX 界面，原生宿主）
+- Remote WebUI：React 19 / Vite / Tailwind CSS（`pnpm build:web`）
 - TypeScript / oxfmt / oxlint
 
 ### Backend
@@ -66,7 +67,7 @@ resources/              pilo-server 各平台产物（不入库）
 ## Architecture
 
 ```text
-nsh Desktop (App.tsx + app/)       nsh Remote WebUI (web/)
+nsh Desktop (App.tsx + app/)       React Remote WebUI (web/)
     ↓ app/native (crates/pilo-desktop)   ↓ HTTP / WebSocket
             Pilo Runtime (crates/pilo-runtime)
                     ↓
@@ -127,10 +128,10 @@ Pi 应该运行在代码所在环境。
 
 ## UI
 
-Pilo 桌面端与 Remote WebUI 均基于 nsh 实现，共用 `app/` 里的对话/输入/状态/基础组件与 `shared/` 里的纯 TypeScript 逻辑：
+Pilo 桌面端基于 nsh，Remote WebUI 基于 React；两端共用 `app/state`、`app/client` 等状态与客户端逻辑，以及 `shared/` 里的纯 TypeScript 逻辑：
 
 - **桌面端** — 仓库根 `nsh.json` + `App.tsx` + `app/`。
-- **Remote WebUI** — `web/`（独立 `web/nsh.json`，`web.base: "/"`），构建产出到 `dist/`，由 `crates/pilo-runtime` 直接在 `/` 提供静态服务与 `/pair` 扫码配对。
+- **Remote WebUI** — `web/`（`web/index.html` + `web/src/`，Vite 配置在 `web/vite.config.ts`），构建产出到 `dist/`，由 `crates/pilo-runtime` 直接在 `/` 提供静态服务与 `/pair` 扫码配对。
 
 Remote WebUI 的移动端适配是必需项：窄屏布局、足够大的触控目标、安全区（safe-area）、软键盘 inset、viewport 行为。
 
@@ -168,7 +169,7 @@ cargo build -p pilo-server
 cargo test --manifest-path crates/pilo-desktop/Cargo.toml
 ```
 
-修改 nsh 应用（桌面端 & WebUI）：
+修改 nsh 桌面端：
 
 ```bash
 nsh check

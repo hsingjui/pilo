@@ -1,12 +1,12 @@
 # Tests
 
 Tests are grouped by execution environment, not by source-file location.
-Use Node.js 22+ with the built-in `node:test` runner for pure TypeScript and `pilo-server` integration tests, and `nsh test` for nsh Desktop & WebUI tests.
+Use Node.js 22+ with the built-in `node:test` runner for pure TypeScript and `pilo-server` integration tests, `nsh test` for the nsh desktop app. React WebUI logic is covered by the Node unit suite (`tests/unit/web-*.spec.ts`).
 
 ```text
-app/tests/      # nsh headless & native UI tests (*.test.ts / *.test.tsx)
+app/tests/      # nsh desktop headless & native UI tests (*.test.ts / *.test.tsx)
 tests/
-  unit/         # pure TS shared logic & script tests (*.spec.ts / *.spec.mjs)
+  unit/         # pure TS shared logic, React WebUI & script tests (*.spec.ts / *.spec.mjs)
   integration/  # CLI/process and Pi extension integration tests (*.spec.ts)
   helpers/      # Node @shared/* alias resolution
 ```
@@ -26,7 +26,7 @@ node --experimental-strip-types --import ./tests/helpers/tsx-loader.mjs --test t
 
 Node test files use `*.spec.ts` / `*.spec.mjs` so running `nsh test` directly at the repository root only discovers `app/tests/*.test.ts(x)`.
 
-## nsh Desktop & WebUI
+## nsh Desktop
 
 Run from the repository root. Native chat fixtures need the local `pilo-server`
 and write synthetic sessions, so give the test run an isolated Pi directory.
