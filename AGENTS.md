@@ -43,7 +43,7 @@ tests/                  Node 单元测试与集成测试（*.spec.ts / *.spec.mj
 resources/              pilo-server 各平台产物（不入库）
 ```
 
-依赖方向：`App.tsx` / `app/`、`web/` → `shared/`；`crates/pilo-desktop` → `pilo-runtime` → `pilo-domain` / `pilo-server` → `pilo-protocol`。`shared/` 只写纯 TypeScript（`tsc -p shared` 与 oxlint 把关）。
+依赖方向：`App.tsx` / `app/`、`web/` → `shared/`；`crates/pilo-desktop` → `pilo-runtime` → `pilo-domain` / `pilo-server` → `pilo-protocol`。`shared/` 只写纯 TypeScript（`tsc -p shared` 与 oxlint 把关）。`app/` 的两端共用层（`chat/`、`client/`、`composer/`、`lib/`、`state/`、`ui/`）与 `web/src` 不得引用桌面专属的 `app/shell/`、`app/settings/`、`app/hosts/`（`tests/unit/layer-boundaries.spec.mjs` 把关）。
 
 ## Tech Stack
 
