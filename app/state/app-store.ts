@@ -113,6 +113,8 @@ export class AppStore {
 	>();
 	private readonly client: AppStoreClient;
 	private readonly chat: ChatTranscriptStore | undefined;
+	private readonly onLiveEvent: ((event: PiloClientEvent) => void) | undefined;
+	private readonly showsChat: (projectId: string) => boolean;
 	/** Identifies the current event connection; unset while disconnected. */
 	private connection: object | undefined;
 	private disconnect: (() => void) | undefined;
@@ -149,11 +151,13 @@ export class AppStore {
 	constructor(
 		client: AppStoreClient,
 		chat?: ChatTranscriptStore,
-		private readonly onLiveEvent?: (event: PiloClientEvent) => void,
-		private readonly showsChat: (projectId: string) => boolean = () => true,
+		onLiveEvent?: (event: PiloClientEvent) => void,
+		showsChat: (projectId: string) => boolean = () => true,
 	) {
 		this.client = client;
 		this.chat = chat;
+		this.onLiveEvent = onLiveEvent;
+		this.showsChat = showsChat;
 	}
 
 	/** Whether runtime events are being received. */

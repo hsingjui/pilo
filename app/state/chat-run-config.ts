@@ -1,4 +1,4 @@
-import { type Accessor, signal } from "@pilo-reactive";
+import { type Accessor, batch, signal } from "@pilo-reactive";
 
 import type { RunConfig, RunConfigPartial } from "@shared/api/host-methods";
 import type { SessionStreamMessage } from "@shared/api/host-transport-support";
@@ -44,6 +44,8 @@ export type ChatRunConfigOptions = {
 	/** A catalog preview for a fresh session before Pi initializes. */
 	initialModel?: PiModel;
 	initialThinkingLevel?: PiThinkingLevel;
+	/** A brand-new draft with no running Pi or saved history; ready immediately. */
+	freshDraft?: boolean;
 	/** Skip a separate `loadHistory` call when the transcript store supplies history metadata. */
 	skipHistoryLoad?: boolean;
 };
@@ -102,23 +104,25 @@ export class ChatRunConfigStore {
 		target: ChatTranscriptTarget,
 		options: ChatRunConfigOptions = {},
 	): Promise<void> {
-		this.close();
-		const open = this.opens;
-		const model = options.initialModel ?? null;
-		this.current.set({
-			sessionKey: target.sessionKey,
-			projectId: target.projectId,
-			sessionPath: target.sessionPath ?? undefined,
-			model,
-			thinkingLevel: options.initialThinkingLevel ?? null,
-			thinkingLevels: [...getPiModelThinkingLevels(model)],
-			modelDirty: false,
-			thinkingDirty: false,
-			session: null,
-			headerMissing: false,
-			changing: false,
-			ready: false,
-			error: null,
+		const open = batch(() => {
+			this.close();
+			const model = options.initialModel ?? null;
+			this.current.set({
+				sessionKey: target.sessionKey,
+				projectId: target.projectId,
+				sessionPath: target.sessionPath ?? undefined,
+				model,
+				thinkingLevel: options.initialThinkingLevel ?? null,
+				thinkingLevels: [...getPiModelThinkingLevels(model)],
+				modelDirty: false,
+				thinkingDirty: false,
+				session: null,
+				headerMissing: false,
+				changing: false,
+				ready: options.freshDraft === true,
+				error: null,
+			});
+			return this.opens;
 		});
 		const disconnect = await this.client.connectEvents({
 			onMessage: (message) => {

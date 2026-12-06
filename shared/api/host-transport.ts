@@ -143,6 +143,10 @@ export class HttpTransport implements HostTransport {
 		string,
 		{
 			since: number;
+			lastSnapshot?: Extract<
+				SessionStreamMessage,
+				{ type: "session.snapshot" }
+			>;
 			listeners: Set<(message: SessionStreamMessage) => void>;
 		}
 	>();
@@ -623,16 +627,36 @@ export class HttpTransport implements HostTransport {
 		if (this.disposed) return () => undefined;
 		let entry = this.sessionListeners.get(sessionKey);
 		const normalizedSince = Math.max(0, Math.floor(since));
-		const needsSubscription = !entry || normalizedSince < entry.since;
+		const cachedSnapshot =
+			entry?.lastSnapshot &&
+			entry.lastSnapshot.version === entry.since &&
+			normalizedSince < entry.since
+				? entry.lastSnapshot
+				: undefined;
+		const needsSubscription =
+			!entry || (!cachedSnapshot && normalizedSince < entry.since);
 		if (!entry) {
 			entry = { since: normalizedSince, listeners: new Set() };
 			this.sessionListeners.set(sessionKey, entry);
-		} else if (normalizedSince < entry.since) {
+		} else if (!cachedSnapshot && normalizedSince < entry.since) {
 			entry.since = normalizedSince;
+			entry.lastSnapshot = undefined;
 		}
 		entry.listeners.add(listener);
 		this.ensureSocket();
-		if (
+		if (cachedSnapshot) {
+			const currentEntry = entry;
+			void Promise.resolve().then(() => {
+				if (
+					this.disposed ||
+					!currentEntry.listeners.has(listener) ||
+					currentEntry.lastSnapshot !== cachedSnapshot
+				) {
+					return;
+				}
+				listener(cachedSnapshot);
+			});
+		} else if (
 			needsSubscription &&
 			this.socketReady &&
 			this.socket?.readyState === WS_OPEN
@@ -1007,8 +1031,10 @@ export class HttpTransport implements HostTransport {
 		if (!entry) return;
 		if (message.type === "session.patch") {
 			entry.since = Math.max(entry.since, message.version);
+			entry.lastSnapshot = undefined;
 		} else if (message.type === "session.snapshot") {
 			entry.since = message.version;
+			entry.lastSnapshot = message;
 		}
 		for (const listener of Array.from(entry.listeners)) {
 			listener(message);
@@ -1105,6 +1131,9 @@ export class HttpTransport implements HostTransport {
 		this.socket = null;
 		this.socketReady = false;
 		this.terminalAcks.clear();
+		for (const entry of this.sessionListeners.values()) {
+			entry.lastSnapshot = undefined;
+		}
 		this.detachSocketListeners?.();
 		this.detachSocketListeners = undefined;
 		if (!socket) return;

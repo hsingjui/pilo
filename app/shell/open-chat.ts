@@ -402,7 +402,10 @@ export function followRunConfig(
 						? { skipHistoryLoad: Boolean(chat) }
 						: readLiveDraft
 							? {}
-							: initialRunConfig(catalog, next.projectId),
+							: {
+									...initialRunConfig(catalog, next.projectId),
+									freshDraft: true,
+								},
 				);
 				const meta = chat ? untracked(chat.historyMetadata) : null;
 				if (meta && meta.sessionKey === next.sessionKey) {

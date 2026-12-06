@@ -1,3 +1,4 @@
+import { effect } from "nsh";
 import { expect, open, test } from "nsh/test";
 
 import type { PiloRuntimeEvent } from "@shared/api/pi-runtime-types";
@@ -476,6 +477,52 @@ test("an evicted temporary transcript recovers completed turns from the Host sna
 	expect(texts()).toEqual(["asked", "reply"]);
 	expect(histories.length).toBe(0);
 	expect(store.hasLiveTurn(key)).toBe(false);
+});
+
+test("an empty snapshot from a raised channel floor advances the cursor without entering loading", async () => {
+	const { store, answers, snapshots, texts } = fakeClient();
+	const key = JSON.stringify(["p1", "temporary-session-floor"]);
+	await store.open({ sessionKey: key, projectId: "p1" }, true);
+	expect(store.state().status).toBe("ready");
+
+	const observedStatuses: string[] = [];
+	effect(() => {
+		observedStatuses.push(store.state().status);
+	});
+	answers.sync = async (_sessionKey, since) => {
+		expect(since).toBe(0);
+		return {
+			type: "session.snapshot",
+			snapshot: { sessionKey: key, version: 42, state: {} },
+		};
+	};
+	expect(await store.resync(key)).toBe(true);
+	expect(observedStatuses).toEqual(["ready"]);
+	expect(answers.reads).toBe(0);
+	expect(snapshots.length).toBe(0);
+
+	// A subsequent transcript patch right after the floor applies cleanly without resync.
+	answers.sync = async () => {
+		throw new Error("unexpected resync after cursor advanced");
+	};
+	store.receiveSessionPatches([
+		patch(
+			43,
+			{
+				op: "append_turn",
+				turn: {
+					turnId: 1,
+					generation: 1,
+					events: [
+						{ type: "user_message_start", text: "hi", generation: 1 },
+						{ type: "assistant_text_delta", delta: "hello", generation: 1 },
+					],
+				},
+			},
+			key,
+		),
+	]);
+	expect(texts()).toEqual(["hi", "hello"]);
 });
 
 test("temporary history placeholders load through chat.transcript, and failed pages can retry", async () => {

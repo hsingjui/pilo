@@ -629,6 +629,55 @@ describe("HttpTransport & HostClient", () => {
 		transport.dispose();
 	});
 
+	it("reuses a cached session snapshot for late since=0 subscribers without re-subscribing", async () => {
+		const socket = new FakeSocket("wss://host.example", []);
+		const transport = new HttpTransport({
+			origin: "https://host.example",
+			hostId: "host-a",
+			tokens: { getToken: () => "token" },
+			scheduler: new FakeScheduler(),
+			createWebSocket: () => socket,
+			fetch: async () => jsonResponse(200, {}),
+		});
+		const client = new HostClient(transport);
+		const key = '["p","temporary-session-1"]';
+		const firstSnapshots: number[] = [];
+		const lateSnapshots: number[] = [];
+
+		const stopFirst = client.subscribeSession(key, 0, (message) => {
+			if (message.type === "session.snapshot") {
+				firstSnapshots.push(message.version);
+			}
+		});
+		socket.emitMessage(makeHello());
+		socket.emitMessage({
+			type: "session.snapshot",
+			sessionKey: key,
+			version: 42,
+			state: {},
+		});
+		assert.deepEqual(firstSnapshots, [42]);
+
+		const stopSecond = client.subscribeSession(key, 0, (message) => {
+			if (message.type === "session.snapshot") {
+				lateSnapshots.push(message.version);
+			}
+		});
+		await Promise.resolve();
+
+		const sent = socket.sent.map((frame) => JSON.parse(frame));
+		assert.deepEqual(
+			sent.map((frame) => frame.type),
+			["session.subscribe"],
+		);
+		assert.deepEqual(firstSnapshots, [42]);
+		assert.deepEqual(lateSnapshots, [42]);
+
+		stopSecond();
+		stopFirst();
+		transport.dispose();
+	});
+
 	it("routes terminal WS events, re-subscribes on reconnect, and probes after background resume", () => {
 		const scheduler = new FakeScheduler();
 		const sockets: FakeSocket[] = [];

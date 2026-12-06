@@ -1,5 +1,6 @@
 import {
 	type DependencyList,
+	useCallback,
 	useEffect,
 	useRef,
 	useSyncExternalStore,
@@ -25,8 +26,8 @@ export function useSignal<T>(accessor: Accessor<T>): T {
 	}
 	const derived = derivedRef.current;
 
-	return useSyncExternalStore(
-		(onStoreChange) => {
+	const subscribe = useCallback(
+		(onStoreChange: () => void) => {
 			let initialized = false;
 			return preactEffect(() => {
 				void derived.value;
@@ -37,9 +38,14 @@ export function useSignal<T>(accessor: Accessor<T>): T {
 				}
 			});
 		},
-		() => untracked(() => derived.value),
-		() => untracked(() => derived.value),
+		[derived],
 	);
+	const getSnapshot = useCallback(
+		() => untracked(() => derived.value),
+		[derived],
+	);
+
+	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /**

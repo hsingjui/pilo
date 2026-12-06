@@ -1,4 +1,4 @@
-import { type Accessor, computed, signal } from "@pilo-reactive";
+import { type Accessor, batch, computed, signal } from "@pilo-reactive";
 
 import {
 	alignHistoryMessages,
@@ -308,20 +308,24 @@ export class ChatTranscriptStore {
 		if (!target.sessionPath && isTemporarySessionKey(target.sessionKey)) {
 			let transcript = this.temporary.get(target.sessionKey);
 			let opening: Promise<void> | undefined;
-			if (!transcript) {
-				transcript = new ChatTranscriptStore(this.client, this.context);
-				this.temporary.set(target.sessionKey, transcript);
-				this.temporaryKeys.set([...this.temporary.keys()]);
-				opening = transcript.openTarget(target, connected, {
-					freshDraft: true,
-				});
-			}
-			this.visibleTemporary.set(transcript);
-			if (this.target) this.closeTarget();
+			batch(() => {
+				if (!transcript) {
+					transcript = new ChatTranscriptStore(this.client, this.context);
+					this.temporary.set(target.sessionKey, transcript);
+					this.temporaryKeys.set([...this.temporary.keys()]);
+					opening = transcript.openTarget(target, connected, {
+						freshDraft: true,
+					});
+				}
+				this.visibleTemporary.set(transcript);
+				if (this.target) this.closeTarget();
+			});
 			return opening ?? Promise.resolve();
 		}
-		this.visibleTemporary.set(null);
-		return this.openTarget(target, connected, options);
+		return batch(() => {
+			this.visibleTemporary.set(null);
+			return this.openTarget(target, connected, options);
+		});
 	}
 
 	private openTarget(
@@ -820,10 +824,17 @@ export class ChatTranscriptStore {
 				}
 				if (result.type === "session.snapshot") {
 					if (
-						result.snapshot.version === cursor.version &&
-						!result.snapshot.state.transcript
-					)
+						!result.snapshot.state.transcript &&
+						(result.snapshot.version === cursor.version ||
+							(result.snapshot.version > cursor.version &&
+								this.current().status === "ready" &&
+								!this.running &&
+								!this.waiting &&
+								!this.liveTail))
+					) {
+						cursor.version = result.snapshot.version;
 						return true;
+					}
 					await this.read(false, false, false, true, result.snapshot.version);
 				} else {
 					for (const patch of result.patches) {
