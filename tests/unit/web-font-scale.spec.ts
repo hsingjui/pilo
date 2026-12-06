@@ -5,8 +5,6 @@ import {
 	DEFAULT_WEB_FONT_SCALE,
 	parseWebFontScale,
 	resolveWebFontMetrics,
-	WEB_MIN_INPUT_FONT_SIZE,
-	webInputFontSize,
 } from "../../shared/web-font-scale.ts";
 
 describe("web-font-scale", () => {
@@ -44,13 +42,5 @@ describe("web-font-scale", () => {
 		assert.ok(standard.readingFontSize < large.readingFontSize);
 		assert.ok(small.codeFontSize < standard.codeFontSize);
 		assert.ok(standard.codeFontSize < large.codeFontSize);
-	});
-
-	it("clamps mobile input font size to at least 16px to avoid iOS focus zoom", () => {
-		assert.equal(webInputFontSize(12), WEB_MIN_INPUT_FONT_SIZE);
-		assert.equal(webInputFontSize(14), WEB_MIN_INPUT_FONT_SIZE);
-		assert.equal(webInputFontSize(16), 16);
-		assert.equal(webInputFontSize(18), 18);
-		assert.equal(webInputFontSize(Number.NaN), WEB_MIN_INPUT_FONT_SIZE);
 	});
 });

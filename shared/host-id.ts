@@ -4,11 +4,6 @@ export function hostStorageKey(hostId: string, key: string): string {
 	return `${key}@${hostId}`;
 }
 
-/** Insert the Host before the delimiter so the record suffix still follows a scannable prefix. */
-export function hostStoragePrefix(hostId: string, prefix: string): string {
-	return `${hostStorageKey(hostId, prefix.replace(/:$/, ""))}:`;
-}
-
 export type KeyValueStorage = {
 	getItem(key: string): string | null;
 	setItem(key: string, value: string): void;
@@ -43,31 +38,4 @@ export async function readMigratedStorage(
 		// Keep the legacy value usable even if storage refuses the migration.
 	}
 	return value;
-}
-
-export function readMigratedStorageSync(
-	storage: KeyValueStorage,
-	key: string,
-	...legacyKeys: string[]
-): string | null {
-	const current = storage.getItem(key);
-	if (current !== null) return current;
-	for (const legacyKey of legacyKeys) {
-		const legacy = storage.getItem(legacyKey);
-		if (legacy === null) continue;
-		let value = legacy;
-		try {
-			const latest = storage.getItem(key);
-			if (latest !== null) return latest;
-			storage.setItem(key, legacy);
-			const saved = storage.getItem(key);
-			if (saved === null) return value;
-			value = saved;
-			storage.removeItem(legacyKey);
-		} catch {
-			// Keep the legacy value usable even if storage refuses the migration.
-		}
-		return value;
-	}
-	return null;
 }

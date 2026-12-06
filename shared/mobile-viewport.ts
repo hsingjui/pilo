@@ -160,66 +160,6 @@ export function resolveKeyboardBaselineHeight(params: {
 	return previous;
 }
 
-export function resolveMobileComposerBottomPadding(params: {
-	managed: boolean;
-	keyboardOpen: boolean;
-	keyboardHeight: number;
-	safeAreaBottom: number;
-}): number {
-	const safeBottom = Math.max(0, params.safeAreaBottom);
-	if (params.managed) {
-		if (params.keyboardOpen) return 8;
-		return Math.max(16, safeBottom + 8);
-	}
-	if (params.keyboardHeight > 0) return params.keyboardHeight + 8;
-	return Math.max(16, safeBottom + 8);
-}
-
-export function resolveMobileSafeAreaTop(params: {
-	safeAreaTop: number;
-	baselineTop: number;
-	offsetTop: number;
-}): number {
-	const current = Math.max(0, params.safeAreaTop);
-	if (params.offsetTop > VIEWPORT_EPSILON_PX) {
-		return Math.max(current, Math.max(0, params.baselineTop));
-	}
-	return current;
-}
-
-/**
- * Guards against nsh's `safeArea().bottom` inflating by `(rect.bottom - innerHeight)`
- * during transient resize frames where `#app` briefly extends past `innerHeight`.
- */
-export function resolveMobileSafeAreaBottom(params: {
-	safeAreaBottom: number;
-	baselineBottom: number;
-	bottomOvershoot: number;
-	keyboardOpen: boolean;
-}): number {
-	const current = Math.max(0, params.safeAreaBottom);
-	const baseline = Math.max(0, params.baselineBottom);
-	if (params.bottomOvershoot > VIEWPORT_EPSILON_PX) {
-		return Math.min(
-			baseline,
-			Math.max(0, current - Math.round(params.bottomOvershoot)),
-		);
-	}
-	if (params.keyboardOpen) {
-		return Math.min(current, baseline);
-	}
-	if (current >= KEYBOARD_MIN_SHRINK_PX && baseline < KEYBOARD_MIN_SHRINK_PX) {
-		return baseline;
-	}
-	return current;
-}
-
-export function resolveMobileSheetMaxHeight(viewportHeight: number): number {
-	if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 320;
-	const available = Math.max(160, Math.round(viewportHeight - 16));
-	return Math.min(available, Math.max(320, Math.round(viewportHeight * 0.85)));
-}
-
 export const TOAST_MAX_WIDTH = 384;
 export const TOAST_DESKTOP_TOP = 20;
 export const TOAST_DESKTOP_HORIZONTAL_MARGIN = 16;

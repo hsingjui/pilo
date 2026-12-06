@@ -7,9 +7,6 @@ export type WebFontScalePreset = "small" | "default" | "large";
 
 export const DEFAULT_WEB_FONT_SCALE: WebFontScalePreset = "default";
 
-/** Minimum input font size on mobile browsers to prevent iOS Safari auto-zoom on focus. */
-export const WEB_MIN_INPUT_FONT_SIZE = 16;
-
 export interface WebFontMetrics {
 	/** Multiplier applied to `--pilo-ui-text-*` base tokens (base `sm` = 14px). */
 	uiTextScale: number;
@@ -47,11 +44,4 @@ export function resolveWebFontMetrics(
 	preset: WebFontScalePreset,
 ): WebFontMetrics {
 	return WEB_FONT_METRICS[preset];
-}
-
-/** Clamps mobile text input sizes to at least 16px to avoid iOS Safari focus zoom. */
-export function webInputFontSize(size: number): number {
-	return Number.isFinite(size)
-		? Math.max(WEB_MIN_INPUT_FONT_SIZE, size)
-		: WEB_MIN_INPUT_FONT_SIZE;
 }

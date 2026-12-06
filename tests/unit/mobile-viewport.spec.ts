@@ -4,10 +4,6 @@ import test from "node:test";
 import {
 	computeMobileViewportLayout,
 	resolveKeyboardBaselineHeight,
-	resolveMobileComposerBottomPadding,
-	resolveMobileSafeAreaBottom,
-	resolveMobileSafeAreaTop,
-	resolveMobileSheetMaxHeight,
 	resolveToastOverlayLayout,
 } from "@shared/mobile-viewport";
 
@@ -312,124 +308,6 @@ test("computeMobileViewportLayout backs off during pinch-zoom and distinguishes 
 	assert.equal(toolbarShift.override, true);
 	assert.equal(toolbarShift.height, 800);
 	assert.equal(toolbarShift.keyboardOpen, false);
-});
-
-test("resolveMobileComposerBottomPadding ignores transient keyboardFrame when viewport sync is managed", () => {
-	// Managed web viewport: never adds keyboardHeight even if nsh reports a transient non-zero value.
-	assert.equal(
-		resolveMobileComposerBottomPadding({
-			managed: true,
-			keyboardOpen: true,
-			keyboardHeight: 320,
-			safeAreaBottom: 34,
-		}),
-		8,
-	);
-	assert.equal(
-		resolveMobileComposerBottomPadding({
-			managed: true,
-			keyboardOpen: false,
-			keyboardHeight: 320,
-			safeAreaBottom: 34,
-		}),
-		42,
-	);
-	assert.equal(
-		resolveMobileComposerBottomPadding({
-			managed: true,
-			keyboardOpen: false,
-			keyboardHeight: 0,
-			safeAreaBottom: 0,
-		}),
-		16,
-	);
-
-	// Unmanaged fallback (native/headless): preserves keyboardFrame lifting.
-	assert.equal(
-		resolveMobileComposerBottomPadding({
-			managed: false,
-			keyboardOpen: false,
-			keyboardHeight: 300,
-			safeAreaBottom: 34,
-		}),
-		308,
-	);
-});
-
-test("resolveMobileSafeAreaTop preserves PWA top inset when iOS offsets #app downward", () => {
-	assert.equal(
-		resolveMobileSafeAreaTop({
-			safeAreaTop: 0,
-			baselineTop: 59,
-			offsetTop: 336,
-		}),
-		59,
-	);
-	assert.equal(
-		resolveMobileSafeAreaTop({
-			safeAreaTop: 0,
-			baselineTop: 59,
-			offsetTop: 0,
-		}),
-		0,
-	);
-	assert.equal(
-		resolveMobileSafeAreaTop({
-			safeAreaTop: 47,
-			baselineTop: 0,
-			offsetTop: 336,
-		}),
-		47,
-	);
-});
-
-test("resolveMobileSafeAreaBottom strips transient overshoot spikes while preserving device bottom inset", () => {
-	assert.equal(
-		resolveMobileSafeAreaBottom({
-			safeAreaBottom: 34,
-			baselineBottom: 34,
-			bottomOvershoot: 0,
-			keyboardOpen: false,
-		}),
-		34,
-	);
-	// Android WebView overshoot: #app bottom exceeded innerHeight by 320px.
-	assert.equal(
-		resolveMobileSafeAreaBottom({
-			safeAreaBottom: 320,
-			baselineBottom: 0,
-			bottomOvershoot: 320,
-			keyboardOpen: false,
-		}),
-		0,
-	);
-	// iPhone overshoot preserves 34px Home Indicator without the +320px spike.
-	assert.equal(
-		resolveMobileSafeAreaBottom({
-			safeAreaBottom: 354,
-			baselineBottom: 34,
-			bottomOvershoot: 320,
-			keyboardOpen: false,
-		}),
-		34,
-	);
-	// Stale spike reported after rect settled back to innerHeight.
-	assert.equal(
-		resolveMobileSafeAreaBottom({
-			safeAreaBottom: 320,
-			baselineBottom: 0,
-			bottomOvershoot: 0,
-			keyboardOpen: false,
-		}),
-		0,
-	);
-});
-
-test("resolveMobileSheetMaxHeight fits compact keyboard-reduced viewports without overflowing", () => {
-	assert.equal(resolveMobileSheetMaxHeight(844), 717);
-	assert.equal(resolveMobileSheetMaxHeight(480), 408);
-	assert.equal(resolveMobileSheetMaxHeight(300), 284);
-	assert.equal(resolveMobileSheetMaxHeight(0), 320);
 });
 
 test("resolveToastOverlayLayout fits narrow mobile viewports and safe areas while keeping desktop top-center geometry", () => {
