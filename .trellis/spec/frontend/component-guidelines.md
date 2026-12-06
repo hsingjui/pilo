@@ -100,6 +100,10 @@ re-styling them.
   Load only the requested grammar (plus its bundled dependencies); do not load
   the full supported-language list on the first code block. Cache concurrent
   requests per language and evict failed loads so later requests can retry.
+- In the WebUI, keep Markdown import placeholders inside `MarkdownText`, not
+  around the conversation list. `ShikiCodeBlock` renders highlighted HTML only
+  for the current code, language and theme; show the current plain text while
+  the matching highlight is pending so the visible text agrees with Copy.
 - Markdown inline code in the shared `MARKDOWN_COMPONENTS.inlineCode` renderer
   copies its rendered text on click or keyboard activation, with localized
   success/failure toasts. Preserve the original inline code bounds, padding,

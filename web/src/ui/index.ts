@@ -10,6 +10,7 @@ export {
 	CopyButton,
 	type CopyButtonProps,
 	useCopyFeedback,
+	writeTextToClipboard,
 } from "./copy-button";
 export {
 	Dialog,

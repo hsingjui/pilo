@@ -1,8 +1,12 @@
 import {
+	type ComponentPropsWithoutRef,
 	isValidElement,
+	type KeyboardEvent,
+	type MouseEvent,
 	type ReactNode,
 	useContext,
 	useEffect,
+	useId,
 	useMemo,
 	useState,
 } from "react";
@@ -13,9 +17,13 @@ import {
 	type StreamdownProps,
 } from "streamdown";
 
+import { t } from "../../../app/state/i18n";
+import { writeTextToClipboard } from "../ui/copy-button";
 import { ShikiCodeBlock } from "./MarkdownCodeBlock";
 import { MarkdownFileLinkButton, MarkdownImage } from "./MarkdownMedia";
 import {
+	MarkdownInlineCopyHintContext,
+	MarkdownLinkLabelContext,
 	MarkdownMediaContext,
 	MarkdownStreamingContext,
 } from "./markdown-context";
@@ -38,39 +46,126 @@ function extractText(node: ReactNode): string {
 	return "";
 }
 
+function hasActiveTextSelection(): boolean {
+	if (typeof window === "undefined") return false;
+	const selection = window.getSelection();
+	return Boolean(
+		selection && !selection.isCollapsed && selection.toString().length > 0,
+	);
+}
+
+const INLINE_CODE_BASE_CLASS =
+	"rounded-(--pilo-radius-sm) bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[length:var(--pilo-code-font-size)] text-foreground dark:bg-foreground/[0.09]";
+
+const COMPACT_INLINE_CODE_BASE_CLASS =
+	"rounded-(--pilo-radius-sm) bg-foreground/[0.05] px-1 py-0.5 font-mono text-[length:var(--pilo-code-font-size)] text-muted-foreground dark:bg-foreground/[0.08]";
+
+const INLINE_CODE_INTERACTIVE_CLASS =
+	"cursor-pointer transition-colors duration-[var(--dur-1)] hover:bg-foreground/[0.11] dark:hover:bg-foreground/[0.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/60";
+
+function MarkdownInlineCode({
+	compact = false,
+	node: _node,
+	className,
+	children,
+	onClick,
+	onKeyDown,
+	...props
+}: ComponentPropsWithoutRef<"code"> & { compact?: boolean; node?: unknown }) {
+	const inLinkLabel = useContext(MarkdownLinkLabelContext);
+	const copyHintId = useContext(MarkdownInlineCopyHintContext);
+	const media = useContext(MarkdownMediaContext);
+
+	if (className?.includes("language-") || "data-block" in props) {
+		return (
+			<code
+				className={className}
+				onClick={onClick}
+				onKeyDown={onKeyDown}
+				{...props}
+			>
+				{children}
+			</code>
+		);
+	}
+
+	const baseClass = compact
+		? COMPACT_INLINE_CODE_BASE_CLASS
+		: INLINE_CODE_BASE_CLASS;
+
+	if (inLinkLabel) {
+		return (
+			<code
+				className={className ? `${baseClass} ${className}` : baseClass}
+				onClick={onClick}
+				onKeyDown={onKeyDown}
+				{...props}
+			>
+				{children}
+			</code>
+		);
+	}
+
+	const copyInlineCode = (target: HTMLElement) => {
+		const text = target.textContent || extractText(children);
+		if (!text) return;
+		void writeTextToClipboard(text).then((ok) => {
+			media.onCopyFeedback?.(ok);
+		});
+	};
+
+	const handleClick = (event: MouseEvent<HTMLElement>) => {
+		onClick?.(event);
+		if (event.defaultPrevented || hasActiveTextSelection()) return;
+		copyInlineCode(event.currentTarget);
+	};
+
+	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+		onKeyDown?.(event);
+		if (event.defaultPrevented || event.repeat) return;
+		if (event.key === "Enter" || event.key === " ") {
+			if (event.key === " ") {
+				event.preventDefault();
+			}
+			copyInlineCode(event.currentTarget);
+		}
+	};
+
+	const combinedClass = `${baseClass} ${INLINE_CODE_INTERACTIVE_CLASS}${
+		className ? ` ${className}` : ""
+	}`;
+
+	return (
+		<code
+			role="button"
+			tabIndex={0}
+			aria-describedby={copyHintId}
+			className={combinedClass}
+			onClick={handleClick}
+			onKeyDown={handleKeyDown}
+			{...props}
+		>
+			{children}
+		</code>
+	);
+}
+
 const STREAMDOWN_COMPONENTS: Components = {
 	pre({ children }) {
 		if (
 			isValidElement<{ className?: string; children?: ReactNode }>(children)
 		) {
 			const className = children.props.className ?? "";
-			const match = /language-([\w-]+)/.exec(className);
+			const match = /language-([^\s]+)/.exec(className);
 			const language = match?.[1] ?? "";
 			const rawCode = extractText(children.props.children).replace(/\n$/, "");
 			return <ShikiCodeBlock code={rawCode} language={language} />;
 		}
-		return (
-			<pre className="scrollbar-pro my-3 overflow-x-auto rounded-lg border border-code-border bg-code p-3 font-mono text-[length:var(--pilo-code-font-size)] leading-normal text-code-foreground">
-				{children}
-			</pre>
-		);
+		const rawCode = extractText(children).replace(/\n$/, "");
+		return <ShikiCodeBlock code={rawCode} language="" />;
 	},
-	code({ className, children, ...props }) {
-		if (className?.includes("language-")) {
-			return (
-				<code className={className} {...props}>
-					{children}
-				</code>
-			);
-		}
-		return (
-			<code
-				className="rounded-(--pilo-radius-sm) bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[length:var(--pilo-code-font-size)] text-foreground dark:bg-foreground/[0.09]"
-				{...props}
-			>
-				{children}
-			</code>
-		);
+	code(props) {
+		return <MarkdownInlineCode {...props} />;
 	},
 	kbd({ children, ...props }) {
 		return (
@@ -128,25 +223,29 @@ const STREAMDOWN_COMPONENTS: Components = {
 			const inlineCode = rawProps["data-pilo-file-inline-code"] === "1";
 			const standalone = rawProps["data-pilo-file-layout"] === "standalone";
 			return (
-				<MarkdownFileLinkButton
-					rawUrl={fileUrl}
-					inlineCode={inlineCode}
-					standalone={standalone}
-				>
-					{children}
-				</MarkdownFileLinkButton>
+				<MarkdownLinkLabelContext.Provider value={true}>
+					<MarkdownFileLinkButton
+						rawUrl={fileUrl}
+						inlineCode={inlineCode}
+						standalone={standalone}
+					>
+						{children}
+					</MarkdownFileLinkButton>
+				</MarkdownLinkLabelContext.Provider>
 			);
 		}
 		return (
-			<a
-				href={href}
-				target="_blank"
-				rel="noopener noreferrer"
-				className="text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
-				{...props}
-			>
-				{children}
-			</a>
+			<MarkdownLinkLabelContext.Provider value={true}>
+				<a
+					href={href}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
+					{...props}
+				>
+					{children}
+				</a>
+			</MarkdownLinkLabelContext.Provider>
 		);
 	},
 	img({ src, alt, ...props }) {
@@ -272,22 +371,8 @@ const COMPACT_HEADING_CLASS =
 
 const COMPACT_STREAMDOWN_COMPONENTS: Components = {
 	...STREAMDOWN_COMPONENTS,
-	code({ className, children, ...props }) {
-		if (className?.includes("language-")) {
-			return (
-				<code className={className} {...props}>
-					{children}
-				</code>
-			);
-		}
-		return (
-			<code
-				className="rounded-(--pilo-radius-sm) bg-foreground/[0.05] px-1 py-0.5 font-mono text-[length:var(--pilo-code-font-size)] text-muted-foreground dark:bg-foreground/[0.08]"
-				{...props}
-			>
-				{children}
-			</code>
-		);
+	code(props) {
+		return <MarkdownInlineCode compact {...props} />;
 	},
 	ul({ children, className, ...props }) {
 		const isTaskList = className?.includes("contains-task-list");
@@ -362,6 +447,7 @@ export function MarkdownRenderer({
 	className?: string;
 }) {
 	const media = useContext(MarkdownMediaContext);
+	const inlineCopyHintId = useId();
 	const needsMath = useMemo(() => hasMathSyntax(text), [text]);
 	const [mathPlugin, setMathPlugin] = useState<MathPlugin | null>(null);
 
@@ -388,26 +474,31 @@ export function MarkdownRenderer({
 
 	return (
 		<MarkdownStreamingContext.Provider value={streaming}>
-			<div
-				className={`min-w-0 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] [overflow-wrap:anywhere] text-[length:var(--pilo-reading-font-size)] ${
-					compact
-						? "leading-[1.5] text-muted-foreground"
-						: "leading-[1.75] text-foreground"
-				} ${className ?? ""}`}
-			>
-				<Streamdown
-					mode={streaming ? "streaming" : "static"}
-					isAnimating={streaming}
-					rehypePlugins={rehypePlugins}
-					components={
-						compact ? COMPACT_STREAMDOWN_COMPONENTS : STREAMDOWN_COMPONENTS
-					}
-					plugins={plugins}
-					controls={{ code: false, table: false, mermaid: false }}
+			<MarkdownInlineCopyHintContext.Provider value={inlineCopyHintId}>
+				<div
+					className={`min-w-0 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] [overflow-wrap:anywhere] text-[length:var(--pilo-reading-font-size)] ${
+						compact
+							? "leading-[1.5] text-muted-foreground"
+							: "leading-[1.75] text-foreground"
+					} ${className ?? ""}`}
 				>
-					{text}
-				</Streamdown>
-			</div>
+					<span id={inlineCopyHintId} className="sr-only select-none">
+						{t("chat.copy")}
+					</span>
+					<Streamdown
+						mode={streaming ? "streaming" : "static"}
+						isAnimating={streaming}
+						rehypePlugins={rehypePlugins}
+						components={
+							compact ? COMPACT_STREAMDOWN_COMPONENTS : STREAMDOWN_COMPONENTS
+						}
+						plugins={plugins}
+						controls={{ code: false, table: false, mermaid: false }}
+					>
+						{text}
+					</Streamdown>
+				</div>
+			</MarkdownInlineCopyHintContext.Provider>
 		</MarkdownStreamingContext.Provider>
 	);
 }

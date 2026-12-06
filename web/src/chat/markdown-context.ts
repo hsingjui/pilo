@@ -14,8 +14,15 @@ export interface MarkdownMediaScope {
 	readProjectImage?: (projectId: string, path: string) => Promise<Uint8Array>;
 	onFileLink?: (link: ChatFileLink) => void;
 	onImagePress?: (image: MarkdownImagePreview) => void;
+	onCopyFeedback?: (copied: boolean) => void;
 }
 
 export const MarkdownMediaContext = createContext<MarkdownMediaScope>({});
 
 export const MarkdownStreamingContext = createContext(false);
+
+export const MarkdownLinkLabelContext = createContext(false);
+
+export const MarkdownInlineCopyHintContext = createContext<string | undefined>(
+	undefined,
+);

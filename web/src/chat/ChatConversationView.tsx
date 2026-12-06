@@ -56,6 +56,7 @@ export interface ChatConversationViewProps {
 	onSelectProject?: (projectId: string) => void;
 	onFileLink?: (link: ChatFileLink) => void;
 	onOpenFile?: (path: string, lineRange?: WorkspaceLineRange) => void;
+	onCopyFeedback?: (copied: boolean) => void;
 	sessionMentions?: ReadonlyMap<string, SessionMention>;
 	compacting?: boolean;
 	resolveLocalImageUrl?: (imageId: string) => string | undefined;
@@ -82,6 +83,7 @@ export function ChatConversationView({
 	onSelectProject,
 	onFileLink,
 	onOpenFile,
+	onCopyFeedback,
 	sessionMentions,
 	compacting = false,
 	resolveLocalImageUrl,
@@ -126,6 +128,7 @@ export function ChatConversationView({
 			onFileLink,
 			onImagePress: (image: { url: string; name: string; size?: number }) =>
 				setLightbox({ src: image.url, alt: image.name, size: image.size }),
+			onCopyFeedback,
 		}),
 		[
 			activeProject?.id,
@@ -133,6 +136,7 @@ export function ChatConversationView({
 			projectId,
 			readProjectImage,
 			onFileLink,
+			onCopyFeedback,
 		],
 	);
 

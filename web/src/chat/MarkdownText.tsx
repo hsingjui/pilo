@@ -1,5 +1,7 @@
-import { lazy, memo, Suspense } from "react";
+import { memo, useEffect } from "react";
 
+import { signal } from "@pilo-reactive";
+import { useSignal } from "../reactive/react";
 import {
 	type MarkdownImagePreview,
 	MarkdownMediaContext,
@@ -12,21 +14,42 @@ export {
 	type MarkdownMediaScope,
 };
 
+export type MarkdownRendererStatus = "idle" | "loading" | "ready" | "error";
+
+export const markdownRendererStatus = signal<MarkdownRendererStatus>("idle");
+
+type MarkdownRendererComponent =
+	typeof import("./MarkdownRenderer").MarkdownRenderer;
+
+let loadedMarkdownRenderer: MarkdownRendererComponent | null = null;
+
 let markdownRendererPromise:
-	| Promise<{ default: typeof import("./MarkdownRenderer").MarkdownRenderer }>
+	| Promise<{ default: MarkdownRendererComponent }>
 	| undefined;
 
 export function preloadMarkdownRenderer() {
-	markdownRendererPromise ??= import("./MarkdownRenderer")
-		.then((mod) => ({ default: mod.MarkdownRenderer }))
-		.catch((error) => {
-			markdownRendererPromise = undefined;
-			throw error;
-		});
+	if (loadedMarkdownRenderer) {
+		if (markdownRendererStatus() !== "ready") {
+			markdownRendererStatus.set("ready");
+		}
+		return Promise.resolve({ default: loadedMarkdownRenderer });
+	}
+	if (!markdownRendererPromise) {
+		markdownRendererStatus.set("loading");
+		markdownRendererPromise = import("./MarkdownRenderer")
+			.then((mod) => {
+				loadedMarkdownRenderer = mod.MarkdownRenderer;
+				markdownRendererStatus.set("ready");
+				return { default: mod.MarkdownRenderer };
+			})
+			.catch((error) => {
+				markdownRendererPromise = undefined;
+				markdownRendererStatus.set("error");
+				throw error;
+			});
+	}
 	return markdownRendererPromise;
 }
-
-const LazyMarkdownRenderer = lazy(preloadMarkdownRenderer);
 
 export const MarkdownText = memo(function MarkdownText({
 	text,
@@ -39,20 +62,39 @@ export const MarkdownText = memo(function MarkdownText({
 	compact?: boolean;
 	className?: string;
 }) {
-	const fallbackClass = `min-w-0 whitespace-pre-wrap font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] [overflow-wrap:anywhere] text-[length:var(--pilo-reading-font-size)] ${
-		compact
-			? "leading-[1.5] text-muted-foreground"
-			: "leading-[1.75] text-foreground"
-	} ${className ?? ""}`;
+	const status = useSignal(markdownRendererStatus);
 
-	return (
-		<Suspense fallback={<div className={fallbackClass}>{text}</div>}>
-			<LazyMarkdownRenderer
+	useEffect(() => {
+		if (!loadedMarkdownRenderer && status !== "error") {
+			void preloadMarkdownRenderer().catch(() => {});
+		}
+	}, [status]);
+
+	if (loadedMarkdownRenderer) {
+		const Renderer = loadedMarkdownRenderer;
+		return (
+			<Renderer
 				text={text}
 				streaming={streaming}
 				compact={compact}
 				className={className}
 			/>
-		</Suspense>
+		);
+	}
+
+	if (status === "error" || typeof window === "undefined") {
+		const fallbackClass = `min-w-0 whitespace-pre-wrap font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] [overflow-wrap:anywhere] text-[length:var(--pilo-reading-font-size)] ${
+			compact
+				? "leading-[1.5] text-muted-foreground"
+				: "leading-[1.75] text-foreground"
+		} ${className ?? ""}`;
+		return <div className={fallbackClass}>{text}</div>;
+	}
+
+	return (
+		<div aria-busy="true" className="space-y-2 py-1">
+			<div className="pilo-skeleton-bone h-3.5 w-3/4 rounded-sm bg-skeleton-line" />
+			<div className="pilo-skeleton-bone h-3.5 w-1/2 rounded-sm bg-skeleton-line" />
+		</div>
 	);
 });

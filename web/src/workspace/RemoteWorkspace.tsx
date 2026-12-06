@@ -550,6 +550,17 @@ function RemoteWorkspaceView({
 		}
 	};
 
+	const handleMarkdownCopyFeedback = useCallback(
+		(copied: boolean) => {
+			toasts.show(
+				copied
+					? { variant: "success", title: t("chat.copied") }
+					: { variant: "error", title: t("chat.copyFailed") },
+			);
+		},
+		[toasts],
+	);
+
 	const handleCopyText = (text: string) => {
 		void navigator.clipboard?.writeText(text).then(() => {
 			toasts.show({ variant: "info", title: t("chat.copied") });
@@ -797,6 +808,7 @@ function RemoteWorkspaceView({
 					}
 					onFileLink={handleOpenFileLink}
 					onOpenFile={canPreviewFiles ? handleOpenToolFilePath : undefined}
+					onCopyFeedback={handleMarkdownCopyFeedback}
 					sessionMentions={composerSessionMentionsMap}
 					compacting={activeCompacting}
 					resolveLocalImageUrl={composer.resolveLocalImageUrl}

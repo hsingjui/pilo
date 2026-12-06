@@ -482,6 +482,17 @@ export function FilePreviewPanel({
 		);
 	}, [project, file.path]);
 
+	const handleMarkdownCopyFeedback = useCallback(
+		(copied: boolean) => {
+			toasts?.show(
+				copied
+					? { variant: "success", title: t("chat.copied") }
+					: { variant: "error", title: t("chat.copyFailed") },
+			);
+		},
+		[toasts],
+	);
+
 	const markdownMedia = useMemo(
 		() => ({
 			projectId: project?.id ?? active.projectId,
@@ -490,6 +501,7 @@ export function FilePreviewPanel({
 			readProjectImage,
 			onFileLink,
 			onImagePress,
+			onCopyFeedback: handleMarkdownCopyFeedback,
 		}),
 		[
 			project?.id,
@@ -499,6 +511,7 @@ export function FilePreviewPanel({
 			readProjectImage,
 			onFileLink,
 			onImagePress,
+			handleMarkdownCopyFeedback,
 		],
 	);
 
