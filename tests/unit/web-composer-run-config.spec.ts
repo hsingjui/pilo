@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { chatSessionKey } from "@shared/api/chat-session-key";
 import { HostClient } from "@shared/api/host-client";
 import {
 	HostApiError,
@@ -11,13 +12,26 @@ import type {
 	HostTransport,
 	SessionStreamMessage,
 } from "@shared/api/host-transport-support";
+import type { ProjectPiModels } from "@shared/api/pi-models-types";
+import type { PiModel } from "@shared/api/pi-runtime-types";
 import type { PiloClientEventOptions } from "@shared/api/pilo-client";
+import type { Project } from "@shared/api/projects-types";
+import type { SessionHistoryResult } from "@shared/api/sessions-types";
+import { getComposerContextUsage } from "@shared/chat/session-stats";
+import type { ProjectModelScope } from "@shared/project-model-scope";
 import { SessionScopedTransport } from "../../app/hosts/session-scoped-transport.ts";
 import { t as translate } from "../../app/shell/i18n.ts";
+import { conversationContext } from "../../app/shell/open-chat.ts";
+import { AppStore } from "../../app/state/app-store.ts";
 import { ChatRunConfigStore } from "../../app/state/chat-run-config.ts";
+import { ChatTranscriptStore } from "../../app/state/chat-transcript-store.ts";
+import { ModelCatalogStore } from "../../app/state/model-catalog.ts";
 import { WebComposerController } from "../../web/src/composer/web-composer-controller.ts";
+import { createScope, effect } from "../../web/src/reactive/index.ts";
 import { HostChatQueueStore } from "../../web/src/remote/host-chat-queue.ts";
 import { WebAppToasts } from "../../web/src/shell/toasts.tsx";
+import { attachWebWorkspaceLifecycle } from "../../web/src/workspace/workspace-lifecycle.ts";
+import { createTranscriptSubscriptions } from "../../web/transcript-subscriptions.ts";
 
 const target = { projectId: "p", sessionKey: "s" };
 const unused = () => {
@@ -495,4 +509,624 @@ test("React composer retries a queued send with the same clientRequestId after a
 	const second = enqueueCalls[1].params as { clientRequestId: string };
 	assert.ok(first.clientRequestId);
 	assert.equal(second.clientRequestId, first.clientRequestId);
+});
+
+async function flushMicrotasks(turns = 12): Promise<void> {
+	for (let i = 0; i < turns; i += 1) {
+		// oxlint-disable-next-line no-await-in-loop -- Drain nested Promise chains deterministically.
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	}
+}
+
+function createWorkspaceHarness(
+	t: TestContext,
+	options?: {
+		delayModels?: Promise<void>;
+	},
+) {
+	const project: Project = {
+		id: "proj-1",
+		name: "pilo",
+		path: "/tmp/pilo",
+		connection: { id: "local", kind: "local", name: "Local" },
+		createdAtMs: 1,
+		isDefaultWorkspace: false,
+	};
+	const sonnet: PiModel = {
+		provider: "anthropic",
+		id: "claude-sonnet-4-5",
+		name: "Claude Sonnet 4.5",
+		reasoning: true,
+		contextWindow: 200_000,
+		defaultThinkingLevel: "medium",
+		thinkingLevels: ["off", "low", "medium", "high"],
+		scopeOrder: 0,
+		scopeThinkingLevel: "medium",
+	};
+	const cachedModels: ProjectPiModels = {
+		projectId: project.id,
+		models: [sonnet],
+		commands: [],
+		defaultModel: sonnet,
+		defaultThinkingLevel: "medium",
+		refreshedAtMs: 10,
+	};
+	const scope: ProjectModelScope = {
+		projectId: project.id,
+		models: null,
+		updatedAtMs: 10,
+	};
+	const sessionPath = "/tmp/pilo/session-1.jsonl";
+	const historyResult: SessionHistoryResult = {
+		history: {
+			sessionId: "pi-session-1",
+			sessionPath,
+			cwd: project.path,
+			createdAtMs: 1,
+			name: "Saved Session",
+			model: { provider: sonnet.provider, id: sonnet.id },
+			thinkingLevel: "high",
+			headerMissing: false,
+			events: [],
+			stats: {
+				tokens: { input: 30_000, output: 10_000, cacheRead: 0, cacheWrite: 0 },
+				cost: 0.12,
+				contextTokens: 40_000,
+			},
+		},
+		fileSize: 1024,
+		fileMtimeNs: "100",
+		totalMessages: 0,
+		startMessage: 0,
+		messageIndex: [],
+	};
+
+	const calls: string[] = [];
+	const eventListeners = new Set<PiloClientEventOptions["onMessage"]>();
+	const transport: HostTransport = {
+		async call<T>(method: string): Promise<T> {
+			calls.push(method);
+			switch (method) {
+				case "host.bootstrap":
+					return {
+						projects: [project],
+						chatSessions: [],
+						latestSequence: 1,
+						preferences: { revision: 1, values: {} },
+					} as unknown as T;
+				case "theme.get":
+					return { revision: 1, mode: "system", themeFamily: "lody" } as T;
+				case "session.readStates":
+					return [] as T;
+				case "session.list":
+					return [
+						{
+							projectId: project.id,
+							sessionPath,
+							piSessionId: "pi-session-1",
+							createdAtMs: 1,
+							updatedAtMs: 2,
+							fileSize: 1024,
+							fileMtimeNs: "100",
+						},
+					] as T;
+				case "session.draft.create":
+					return {
+						sessionKey: chatSessionKey(project.id, "draft-session-1"),
+					} as T;
+				case "models.get":
+					if (options?.delayModels) await options.delayModels;
+					return cachedModels as T;
+				case "models.scope.get":
+					return scope as T;
+				case "chat.runConfig.get":
+					return {
+						desired: {
+							model: null,
+							thinking: null,
+							sendMode: "steer",
+							version: 0,
+						},
+						applied: {
+							model: null,
+							thinking: null,
+							sendMode: "steer",
+							version: 0,
+						},
+						pending: false,
+						error: null,
+					} satisfies RunConfig as T;
+				case "chat.state":
+					return null as T;
+				case "session.history":
+					return historyResult as T;
+				case "project.list":
+					return [{ ...project }] as T;
+				default:
+					throw new Error(`Unexpected call: ${method}`);
+			}
+		},
+		upload: unused,
+		download: unused,
+		events: () => ({
+			subscribeEvents(opts) {
+				eventListeners.add(opts.onMessage);
+				opts.onStatus(true);
+				return () => {
+					eventListeners.delete(opts.onMessage);
+				};
+			},
+			subscribeSession() {
+				return () => undefined;
+			},
+			subscribeTerminal: unused,
+		}),
+		dispose() {},
+	};
+
+	const client = new HostClient(transport);
+	const chat = new ChatTranscriptStore(client, conversationContext());
+	const store = new AppStore(client, chat);
+	const catalog = new ModelCatalogStore(client);
+	const runConfig = new ChatRunConfigStore(client, catalog.state);
+	const disposeLifecycle = attachWebWorkspaceLifecycle({
+		store,
+		chat,
+		catalog,
+		runConfig,
+	});
+
+	t.after(() => {
+		disposeLifecycle();
+		runConfig.close();
+		catalog.close();
+		chat.close();
+		store.stop();
+		client.dispose();
+	});
+
+	return {
+		project,
+		sonnet,
+		sessionPath,
+		calls,
+		store,
+		chat,
+		catalog,
+		runConfig,
+		emitConfigurationChanged() {
+			for (const listener of eventListeners) {
+				listener({
+					type: "events",
+					events: [{ type: "configuration_changed", sequence: 2 }],
+				});
+			}
+		},
+	};
+}
+
+test("web workspace lifecycle selects the active project on startup and resolves default model and context usage", async (t) => {
+	const { sonnet, store, catalog, runConfig, calls, emitConfigurationChanged } =
+		createWorkspaceHarness(t);
+
+	await store.start();
+	await flushMicrotasks();
+
+	assert.equal(store.state().navigation.projectId, "proj-1");
+	assert.equal(catalog.state()?.loaded, true);
+	assert.equal(catalog.state()?.refreshing, false);
+	assert.equal(runConfig.state()?.ready, true);
+	assert.equal(runConfig.state()?.model?.id, sonnet.id);
+	assert.equal(runConfig.state()?.model?.contextWindow, sonnet.contextWindow);
+	assert.equal(runConfig.state()?.thinkingLevel, "medium");
+
+	const context = getComposerContextUsage(
+		runConfig.state()?.session ?? null,
+		runConfig.state()?.model?.contextWindow,
+	);
+	assert.equal(context.contextWindow, 200_000);
+	assert.equal(context.contextPercent, 0);
+
+	// Reloading the project list must not reopen or reset the loaded catalog.
+	const modelGetsBefore = calls.filter((m) => m === "models.get").length;
+	emitConfigurationChanged();
+	await flushMicrotasks();
+	assert.equal(calls.filter((m) => m === "models.get").length, modelGetsBefore);
+	assert.equal(catalog.state()?.loaded, true);
+});
+
+test("web workspace lifecycle enriches saved session model with contextWindow once catalog arrives", async (t) => {
+	const releaseModels = Promise.withResolvers<void>();
+	const { project, sonnet, sessionPath, store, runConfig } =
+		createWorkspaceHarness(t, { delayModels: releaseModels.promise });
+
+	await store.start();
+	await flushMicrotasks();
+	await store.loadSessions(project.id, false);
+	store.selectSession(project.id, sessionPath);
+	await flushMicrotasks();
+
+	// History metadata arrived before the catalog finished loading: stub model lacks contextWindow.
+	assert.equal(runConfig.state()?.model?.id, sonnet.id);
+	assert.equal(runConfig.state()?.model?.contextWindow, undefined);
+	assert.equal(runConfig.state()?.session?.contextTokens, 40_000);
+
+	// Once the catalog resolves, followRunConfig enriches the saved model and context usage computes.
+	releaseModels.resolve();
+	await flushMicrotasks();
+
+	assert.equal(runConfig.state()?.model?.name, sonnet.name);
+	assert.equal(runConfig.state()?.model?.contextWindow, 200_000);
+	const context = getComposerContextUsage(
+		runConfig.state()?.session ?? null,
+		runConfig.state()?.model?.contextWindow,
+	);
+	assert.equal(context.contextTokens, 40_000);
+	assert.equal(context.contextWindow, 200_000);
+	assert.equal(context.contextPercent, 20);
+});
+
+test("React composer shows the sent message and live status immediately before Host replies", async (t) => {
+	const releaseStart = Promise.withResolvers<void>();
+	const releaseRpc = Promise.withResolvers<void>();
+	const transport: HostTransport = {
+		async call<T>(method: string): Promise<T> {
+			switch (method) {
+				case "chat.runConfig.get":
+					return {
+						desired: {
+							model: null,
+							thinking: null,
+							sendMode: "steer",
+							version: 0,
+						},
+						applied: {
+							model: null,
+							thinking: null,
+							sendMode: "steer",
+							version: 0,
+						},
+						pending: false,
+						error: null,
+					} satisfies RunConfig as T;
+				case "chat.start":
+					await releaseStart.promise;
+					return undefined as T;
+				case "chat.rpc":
+					await releaseRpc.promise;
+					return { response: { disposition: "started" } } as T;
+				default:
+					throw new Error(`Unexpected call: ${method}`);
+			}
+		},
+		upload: unused,
+		download: unused,
+		events: () => ({
+			subscribeEvents: () => () => undefined,
+			subscribeSession: () => () => undefined,
+			subscribeTerminal: unused,
+		}),
+		dispose() {},
+	};
+	const client = new HostClient(transport);
+	const chat = new ChatTranscriptStore(client, conversationContext());
+	const runConfig = new ChatRunConfigStore(client, () => null);
+	const queue = new HostChatQueueStore(client);
+	const toasts = new WebAppToasts();
+	const composer = new WebComposerController({
+		client,
+		runConfig,
+		queue,
+		toasts,
+		transcript: chat,
+		chatSessions: () => [],
+		retryDelaysMs: [0],
+	});
+	t.after(() => {
+		composer.dispose();
+		chat.close();
+		runConfig.close();
+		queue.dispose();
+		toasts.dispose();
+	});
+
+	await chat.open(target, true, { freshDraft: true });
+	composer.setTarget(target);
+	composer.setValue("hello right now");
+
+	const sending = composer.send();
+	// Synchronously optimistic before chat.start resolves.
+	assert.equal(composer.lastSubmission()?.sessionKey, target.sessionKey);
+	assert.equal(composer.running(), true);
+	const afterSubmit = chat.state().conversation?.messages ?? [];
+	assert.equal(afterSubmit.length, 2);
+	assert.equal(afterSubmit[0]?.role, "user");
+	assert.equal(afterSubmit[0]?.text, "hello right now");
+	assert.equal(afterSubmit[1]?.role, "assistant");
+	assert.equal(afterSubmit[1]?.streaming, true);
+	assert.equal(afterSubmit[1]?.pendingStatus, "starting");
+
+	releaseStart.resolve();
+	await flushMicrotasks(4);
+	const afterStart = chat.state().conversation?.messages ?? [];
+	assert.equal(afterStart[1]?.role, "assistant");
+	assert.equal(afterStart[1]?.pendingStatus, "sending");
+
+	releaseRpc.resolve();
+	await sending;
+	const afterRpc = chat.state().conversation?.messages ?? [];
+	assert.equal(afterRpc.length, 2);
+	assert.equal(afterRpc[1]?.role, "assistant");
+	assert.equal(afterRpc[1]?.pendingStatus, undefined);
+	assert.equal(afterRpc[1]?.streaming, true);
+});
+
+test("React composer drops the optimistic message when Host rejects or fails to start", async (t) => {
+	const checkFailure = async (mode: "start_fail" | "rejected" | "queued") => {
+		const transport: HostTransport = {
+			async call<T>(method: string): Promise<T> {
+				switch (method) {
+					case "chat.runConfig.get":
+						return {
+							desired: {
+								model: null,
+								thinking: null,
+								sendMode: "steer",
+								version: 0,
+							},
+							applied: {
+								model: null,
+								thinking: null,
+								sendMode: "steer",
+								version: 0,
+							},
+							pending: false,
+							error: null,
+						} satisfies RunConfig as T;
+					case "chat.start":
+						if (mode === "start_fail") throw new Error("start failed");
+						return undefined as T;
+					case "chat.rpc":
+						if (mode === "rejected") {
+							throw new HostApiError("conflict", "session busy");
+						}
+						return { response: { disposition: "queued" } } as T;
+					default:
+						throw new Error(`Unexpected call: ${method}`);
+				}
+			},
+			upload: unused,
+			download: unused,
+			events: () => ({
+				subscribeEvents: () => () => undefined,
+				subscribeSession: () => () => undefined,
+				subscribeTerminal: unused,
+			}),
+			dispose() {},
+		};
+		const client = new HostClient(transport);
+		const chat = new ChatTranscriptStore(client, conversationContext());
+		const runConfig = new ChatRunConfigStore(client, () => null);
+		const queue = new HostChatQueueStore(client);
+		const toasts = new WebAppToasts();
+		const composer = new WebComposerController({
+			client,
+			runConfig,
+			queue,
+			toasts,
+			transcript: chat,
+			chatSessions: () => [],
+			retryDelaysMs: [0],
+		});
+		t.after(() => {
+			composer.dispose();
+			chat.close();
+			runConfig.close();
+			queue.dispose();
+			toasts.dispose();
+		});
+
+		await chat.open(target, true, { freshDraft: true });
+		composer.setTarget(target);
+		composer.setValue(`msg-${mode}`);
+		await composer.send();
+
+		assert.deepEqual(chat.state().conversation?.messages ?? [], []);
+		assert.equal(composer.running(), false);
+		assert.equal(
+			composer.state().value,
+			mode === "queued" ? "" : `msg-${mode}`,
+		);
+	};
+
+	await Promise.all([
+		checkFailure("start_fail"),
+		checkFailure("rejected"),
+		checkFailure("queued"),
+	]);
+});
+
+test("toggling temporary chat in WebUI keeps transcript and runConfig ready without flashing loading", async (t) => {
+	const project: Project = {
+		id: "proj-1",
+		name: "pilo",
+		path: "/tmp/pilo",
+		connection: { id: "local", kind: "local", name: "Local" },
+		createdAtMs: 1,
+		isDefaultWorkspace: false,
+	};
+	const sonnet: PiModel = {
+		provider: "anthropic",
+		id: "claude-sonnet-4-5",
+		name: "Claude Sonnet 4.5",
+		reasoning: true,
+		contextWindow: 200_000,
+		defaultThinkingLevel: "medium",
+		thinkingLevels: ["off", "low", "medium", "high"],
+		scopeOrder: 0,
+		scopeThinkingLevel: "medium",
+	};
+	let draftSeq = 0;
+	const channelFloor = 37;
+	const pendingChatStates: Array<() => void> = [];
+	const transport: HostTransport = {
+		async call<T>(method: string, params: unknown): Promise<T> {
+			switch (method) {
+				case "host.bootstrap":
+					return {
+						projects: [project],
+						chatSessions: [],
+						latestSequence: 1,
+						preferences: { revision: 1, values: {} },
+					} as unknown as T;
+				case "theme.get":
+					return { revision: 1, mode: "system", themeFamily: "lody" } as T;
+				case "session.readStates":
+					return [] as T;
+				case "session.draft.create": {
+					draftSeq += 1;
+					const { temporary } = params as { temporary: boolean };
+					const id = temporary
+						? `temporary-session-${draftSeq}`
+						: `draft-session-${draftSeq}`;
+					return { sessionKey: chatSessionKey(project.id, id) } as T;
+				}
+				case "models.get":
+					return {
+						projectId: project.id,
+						models: [sonnet],
+						commands: [],
+						defaultModel: sonnet,
+						defaultThinkingLevel: "medium",
+						refreshedAtMs: 10,
+					} satisfies ProjectPiModels as T;
+				case "models.scope.get":
+					return {
+						projectId: project.id,
+						models: null,
+						updatedAtMs: 10,
+					} satisfies ProjectModelScope as T;
+				case "chat.runConfig.get":
+					return {
+						desired: {
+							model: null,
+							thinking: null,
+							sendMode: "steer",
+							version: 0,
+						},
+						applied: {
+							model: null,
+							thinking: null,
+							sendMode: "steer",
+							version: 0,
+						},
+						pending: false,
+						error: null,
+					} satisfies RunConfig as T;
+				case "chat.state":
+					await new Promise<void>((resolve) => {
+						pendingChatStates.push(resolve);
+					});
+					return null as T;
+				case "session.sync": {
+					const { sessionKey } = params as { sessionKey: string };
+					return {
+						type: "session.snapshot",
+						snapshot: {
+							sessionKey,
+							version: channelFloor,
+							state: {},
+						},
+					} satisfies SessionSyncResult as T;
+				}
+				case "chat.stop":
+					return undefined as T;
+				default:
+					throw new Error(`Unexpected call: ${method}`);
+			}
+		},
+		upload: unused,
+		download: unused,
+		events: () => ({
+			subscribeEvents(opts) {
+				opts.onStatus(true);
+				return () => undefined;
+			},
+			subscribeSession(sessionKey, _since, listener) {
+				// Simulate a raised SessionChannels.floor pushing an empty snapshot on subscribe.
+				queueMicrotask(() => {
+					listener({
+						type: "session.snapshot",
+						sessionKey,
+						version: channelFloor,
+						state: {},
+					});
+				});
+				return () => undefined;
+			},
+			subscribeTerminal: unused,
+		}),
+		dispose() {},
+	};
+
+	const client = new HostClient(transport);
+	const chat = new ChatTranscriptStore(client, conversationContext());
+	const store = new AppStore(client, chat);
+	const transcripts = createTranscriptSubscriptions(client, chat);
+	const catalog = new ModelCatalogStore(client);
+	const runConfig = new ChatRunConfigStore(client, catalog.state);
+	const disposeLifecycle = attachWebWorkspaceLifecycle({
+		store,
+		chat,
+		catalog,
+		runConfig,
+		transcripts,
+		client,
+	});
+	t.after(() => {
+		disposeLifecycle();
+		transcripts.dispose();
+		runConfig.close();
+		catalog.close();
+		chat.close();
+		store.stop();
+		client.dispose();
+	});
+
+	await store.start();
+	while (pendingChatStates.length > 0) pendingChatStates.shift()?.();
+	await flushMicrotasks();
+
+	const transcriptStatuses: string[] = [];
+	const runConfigReadyStates: Array<boolean | undefined> = [];
+	let stopWatch: (() => void) | undefined;
+	createScope((stop) => {
+		stopWatch = stop;
+		effect(() => {
+			transcriptStatuses.push(chat.state().status);
+		});
+		effect(() => {
+			runConfigReadyStates.push(runConfig.state()?.ready);
+		});
+	});
+	t.after(() => stopWatch?.());
+
+	// Toggle temporary chat ON, then OFF while chat.state RPCs are still in flight.
+	await store.selectTemporary(project.id);
+	await flushMicrotasks();
+	await store.selectProject(project.id, { focusComposer: true });
+	await flushMicrotasks();
+	while (pendingChatStates.length > 0) pendingChatStates.shift()?.();
+	await flushMicrotasks();
+
+	assert.ok(transcriptStatuses.length > 0);
+	assert.ok(
+		transcriptStatuses.every((status) => status === "ready"),
+		`expected transcript status to stay ready, got: ${JSON.stringify(transcriptStatuses)}`,
+	);
+	assert.ok(
+		runConfigReadyStates.every((ready) => ready === true),
+		`expected runConfig.ready to stay true, got: ${JSON.stringify(runConfigReadyStates)}`,
+	);
+	assert.equal(runConfig.state()?.model?.id, sonnet.id);
 });
