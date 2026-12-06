@@ -29,6 +29,7 @@ import { Icon, type IconName } from "../ui/icon";
 import { menuListSpacing, menuPopupClass, menuPopupStyle } from "../ui/menu";
 import { menuRowClass } from "../ui/menu-row";
 import { MOTION, tactileTransition } from "../ui/motion";
+import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
 
 export function inputLineHeight(fontSize: number) {
@@ -115,6 +116,7 @@ export function SuggestionMenu(props: {
 				accessibilityLabel={title()}
 				contentStyle={menuListSpacing()}
 				bounces={false}
+				scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 				// React's `min(18rem | 13rem, 40% of the viewport)`.
 				style={{
 					maxHeight: Math.min(

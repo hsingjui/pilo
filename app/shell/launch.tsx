@@ -34,6 +34,10 @@ import {
 } from "./desktop-shell";
 import { serveDesktopNavigation } from "./desktop-navigation";
 import { appLocale, t } from "../state/i18n";
+import {
+	persistentScrollbarTheme,
+	setBuiltinScrollbarTheme,
+} from "../ui/scrollbar";
 
 function fitMainWindow(main: WindowRef, state: WindowState, display: Display) {
 	const area = display.visibleBounds;
@@ -150,6 +154,9 @@ export async function launch(
 		return <View class="hidden" />;
 	};
 	mount(() => {
+		effect(() => {
+			setBuiltinScrollbarTheme(persistentScrollbarTheme());
+		});
 		if (isAvailable) {
 			// nsh creates the implicit main window as part of mount.
 			const main = currentWindow();

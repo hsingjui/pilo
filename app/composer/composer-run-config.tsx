@@ -36,6 +36,7 @@ import { MenuCheck } from "../ui/menu-check";
 import { MenuItem } from "../ui/menu-item";
 import { menuRowClass } from "../ui/menu-row";
 import { Skeleton } from "../ui/skeleton";
+import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Submenu, type SubmenuProps } from "../ui/submenu";
 import { composerRunConfigStyle } from "./composer-layout";
 import { ComposerModelPicker } from "./composer-model-picker";
@@ -99,7 +100,11 @@ function RunConfigSubmenu(
 					class={classNames(menuPopupClass, "max-h-full max-w-full")}
 					style={menuPopupStyle()}
 				>
-					<Scroll class="min-h-0 shrink" bounces={false}>
+					<Scroll
+						class="min-h-0 shrink"
+						bounces={false}
+						scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
+					>
 						{local.children}
 					</Scroll>
 				</Overlay>

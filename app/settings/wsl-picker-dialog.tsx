@@ -10,6 +10,7 @@ import { DialogClose } from "../ui/dialog-close";
 import { DialogHeader } from "../ui/dialog-header";
 import { DialogTitle } from "../ui/dialog-title";
 import { useMountedDialog } from "../ui/motion";
+import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Icon } from "../ui/icon";
 import type { ConnectionsClient } from "./connections-pane";
 
@@ -132,6 +133,7 @@ export function WslPickerDialog(props: { picker: WslPicker }) {
 						<Scroll
 							class="max-h-72 overflow-hidden rounded-md border border-border/60"
 							bounces={false}
+							scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 						>
 							{() => {
 								const error = picker.loadError();

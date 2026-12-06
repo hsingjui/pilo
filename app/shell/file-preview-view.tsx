@@ -29,7 +29,7 @@ import type {
 } from "../state/workspace-store";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
-import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
+import { persistentScrollbarTheme } from "../ui/scrollbar";
 import { useEnterFade } from "../ui/motion";
 import { t } from "../state/i18n";
 
@@ -282,7 +282,7 @@ function FilePreviewPanel(props: {
 						class="min-h-0 flex-1"
 						contentClass="mx-auto w-full max-w-4xl p-6"
 						bounces={false}
-						scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
+						scrollbar={persistentScrollbarTheme()}
 					>
 						<ChatMarkdown
 							text={() => props.file().content}

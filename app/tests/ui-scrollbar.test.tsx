@@ -53,3 +53,16 @@ test("Scrollbar shared thumb look resolves resting and hover token colors in bot
 		await app.wait(200);
 	}
 });
+
+test("Persistent scrollbar thumb widens on track hover for both axes", async () => {
+	const app = await open("./ui-scrollbar-fixture.tsx", options);
+	expect(app.layout("id:persistent-v-thumb")?.width).toBe(6);
+	await app.hover("id:persistent-v-track");
+	await app.wait(200);
+	expect(app.layout("id:persistent-v-thumb")?.width).toBe(10);
+
+	expect(app.layout("id:persistent-h-thumb")?.height).toBe(6);
+	await app.hover("id:persistent-h-track");
+	await app.wait(200);
+	expect(app.layout("id:persistent-h-thumb")?.height).toBe(10);
+});

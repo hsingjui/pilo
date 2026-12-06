@@ -10,7 +10,11 @@ import {
 } from "nsh";
 import claude from "../../theme/claude-theme.json";
 import { Button } from "../ui/button";
-import { Scrollbar, scrollbarLook } from "../ui/scrollbar";
+import {
+	persistentScrollbarLook,
+	Scrollbar,
+	scrollbarLook,
+} from "../ui/scrollbar";
 import { setStyleTheme } from "../ui/theme-style";
 
 function Fixture() {
@@ -186,6 +190,26 @@ function Fixture() {
 					testID="hover-reference"
 					class="w-8 h-3 bg-scrollbar-thumb-hover/65"
 				/>
+				<View
+					testID="persistent-v-track"
+					class="group flex-col w-3.5 h-16 p-0.5 border border-border"
+				>
+					<View
+						testID="persistent-v-thumb"
+						class={persistentScrollbarLook("vertical").thumbClass + " flex-1"}
+						style={persistentScrollbarLook("vertical").thumbStyle}
+					/>
+				</View>
+				<View
+					testID="persistent-h-track"
+					class="group flex-row w-16 h-3.5 p-0.5 border border-border"
+				>
+					<View
+						testID="persistent-h-thumb"
+						class={persistentScrollbarLook("horizontal").thumbClass + " flex-1"}
+						style={persistentScrollbarLook("horizontal").thumbStyle}
+					/>
+				</View>
 			</View>
 		</View>
 	);
