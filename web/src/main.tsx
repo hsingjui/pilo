@@ -18,7 +18,6 @@ import {
 	isAppLocaleReady,
 	t,
 } from "../../app/state/i18n";
-import { RemotePairingPage } from "./pairing/RemotePairingPage";
 import { useSignal } from "./reactive/react";
 import {
 	clearRemoteDeviceToken,
@@ -27,7 +26,6 @@ import {
 	saveRemoteDeviceToken,
 	verifyRemoteToken,
 } from "./remote/browser";
-import { RemoteAuthRequiredView } from "./remote/RemoteAuthRequiredView";
 import { initWebThemeController } from "./remote/theme";
 import { initWebViewportController } from "./remote/viewport";
 import { WorkspaceSkeleton } from "./workspace/WorkspaceSkeleton";
@@ -48,9 +46,54 @@ function loadRemoteWorkspace() {
 	return workspaceModulePromise;
 }
 
+let pairingModulePromise:
+	| Promise<{
+			default: typeof import("./pairing/RemotePairingPage").RemotePairingPage;
+	  }>
+	| undefined;
+
+function loadRemotePairingPage() {
+	pairingModulePromise ??= import("./pairing/RemotePairingPage")
+		.then((mod) => ({ default: mod.RemotePairingPage }))
+		.catch((error) => {
+			pairingModulePromise = undefined;
+			throw error;
+		});
+	return pairingModulePromise;
+}
+
+let authViewModulePromise:
+	| Promise<{
+			default: typeof import("./remote/RemoteAuthRequiredView").RemoteAuthRequiredView;
+	  }>
+	| undefined;
+
+function loadRemoteAuthRequiredView() {
+	authViewModulePromise ??= import("./remote/RemoteAuthRequiredView")
+		.then((mod) => ({ default: mod.RemoteAuthRequiredView }))
+		.catch((error) => {
+			authViewModulePromise = undefined;
+			throw error;
+		});
+	return authViewModulePromise;
+}
+
 const RemoteWorkspace = lazy(loadRemoteWorkspace);
+const RemotePairingPage = lazy(loadRemotePairingPage);
+const RemoteAuthRequiredView = lazy(loadRemoteAuthRequiredView);
 
 initializeI18n();
+
+// Start loading the matching route chunk immediately at module evaluation time
+// in parallel with the locale catalog instead of waiting for React mount.
+const initialUrl = resolveCurrentPageUrl();
+if (isRemotePairingUrl(initialUrl)) {
+	void loadRemotePairingPage().catch(() => {});
+} else if (readRemoteDeviceTokenSync()) {
+	void loadRemoteWorkspace().catch(() => {});
+} else {
+	void loadRemoteAuthRequiredView().catch(() => {});
+}
 
 function fallbackHeroTitle(): string {
 	return appLocale() === "zh-CN"
@@ -144,18 +187,20 @@ function App() {
 			return <div className="h-full w-full bg-background" />;
 		}
 		return (
-			<RemotePairingPage
-				onPaired={(pairedToken) => {
-					setAuthExpired(false);
-					setToken(pairedToken);
-					window.history.replaceState(null, "", "/");
-					setCurrentUrl(new URL("/", resolveCurrentPageUrl()).href);
-				}}
-				onOpenApp={() => {
-					window.history.replaceState(null, "", "/");
-					setCurrentUrl(new URL("/", resolveCurrentPageUrl()).href);
-				}}
-			/>
+			<Suspense fallback={<div className="h-full w-full bg-background" />}>
+				<RemotePairingPage
+					onPaired={(pairedToken) => {
+						setAuthExpired(false);
+						setToken(pairedToken);
+						window.history.replaceState(null, "", "/");
+						setCurrentUrl(new URL("/", resolveCurrentPageUrl()).href);
+					}}
+					onOpenApp={() => {
+						window.history.replaceState(null, "", "/");
+						setCurrentUrl(new URL("/", resolveCurrentPageUrl()).href);
+					}}
+				/>
+			</Suspense>
 		);
 	}
 
@@ -164,24 +209,20 @@ function App() {
 			return <div className="h-full w-full bg-background" />;
 		}
 		return (
-			<RemoteAuthRequiredView
-				expired={authExpired}
-				authError={authError}
-				submitting={submittingToken}
-				onSubmitToken={handleManualToken}
-				onOpenPairing={openPairing}
-			/>
+			<Suspense fallback={<div className="h-full w-full bg-background" />}>
+				<RemoteAuthRequiredView
+					expired={authExpired}
+					authError={authError}
+					submitting={submittingToken}
+					onSubmitToken={handleManualToken}
+					onOpenPairing={openPairing}
+				/>
+			</Suspense>
 		);
 	}
 
 	const heroTitle = localeReady ? t("chat.todayPrompt") : fallbackHeroTitle();
 	const loadingLabel = localeReady ? t("common.loading") : undefined;
-
-	if (!localeReady) {
-		return (
-			<WorkspaceSkeleton label={loadingLabel} titlePlaceholder={heroTitle} />
-		);
-	}
 
 	return (
 		<Suspense

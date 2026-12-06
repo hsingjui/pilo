@@ -1,6 +1,13 @@
 import { isDefaultWorkspace } from "@shared/api/projects-types";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
-import { type RefObject, useEffect, useMemo, useState } from "react";
+import {
+	lazy,
+	type RefObject,
+	Suspense,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 
 import { t } from "../../../app/state/i18n";
 import {
@@ -22,7 +29,6 @@ import {
 	sidebarRowRadiusClass,
 } from "../workspace/layout-classes";
 import { projectDisplayName } from "../workspace/project-labels";
-import { SidebarArchiveView } from "./SidebarArchiveView";
 import {
 	SidebarDrawerShell,
 	type WorkspaceSidebarDrawerHandle,
@@ -35,7 +41,16 @@ import {
 } from "./SidebarHeader";
 import { SidebarProjectTree } from "./SidebarProjectTree";
 import { type SidebarRowClasses, SidebarSessionRow } from "./SidebarSessionRow";
-import { SidebarProjectListSkeleton } from "./SidebarSkeleton";
+import {
+	SidebarArchiveSkeleton,
+	SidebarProjectListSkeleton,
+} from "./SidebarSkeleton";
+
+const SidebarArchiveView = lazy(() =>
+	import("./SidebarArchiveView").then((mod) => ({
+		default: mod.SidebarArchiveView,
+	})),
+);
 
 export type { WorkspaceSidebarDrawerHandle };
 
@@ -368,14 +383,24 @@ function SidebarContent({
 			{/* Scrollable session tree / recent / archived list */}
 			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-4">
 				{archiveView ? (
-					<SidebarArchiveView
-						projectId={archiveView.projectId}
-						groups={archiveData.groups}
-						loading={archiveData.loading}
-						failed={archiveData.failed}
-						isDesktop={isDesktop}
-						renderSessionRow={renderSessionRow}
-					/>
+					<Suspense
+						fallback={
+							<SidebarArchiveSkeleton
+								isDesktop={isDesktop}
+								showProjectHeader={!archiveView.projectId}
+								label={t("common.loading")}
+							/>
+						}
+					>
+						<SidebarArchiveView
+							projectId={archiveView.projectId}
+							groups={archiveData.groups}
+							loading={archiveData.loading}
+							failed={archiveData.failed}
+							isDesktop={isDesktop}
+							renderSessionRow={renderSessionRow}
+						/>
+					</Suspense>
 				) : state.status.type === "starting" ? (
 					<SidebarProjectListSkeleton isDesktop={isDesktop} />
 				) : mode === "recent" ? (

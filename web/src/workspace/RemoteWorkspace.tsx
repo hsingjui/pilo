@@ -11,6 +11,7 @@ import {
 } from "../../../app/state/app-state";
 import { ChatConversationView } from "../chat/ChatConversationView";
 import { ImageLightbox } from "../chat/ChatImageLightbox";
+import { preloadMarkdownRenderer } from "../chat/MarkdownText";
 import { useScrollbarGutterWidth } from "../chat/use-scrollbar-gutter";
 import { useSignal } from "../reactive/react";
 import {
@@ -79,10 +80,17 @@ export function RemoteWorkspace({
 	}, [token, onAuthExpired]);
 
 	if (!runtime) {
+		const ready = isAppLocaleReady();
 		return (
 			<WorkspaceSkeleton
-				label={t("common.loading")}
-				titlePlaceholder={t("chat.todayPrompt")}
+				label={ready ? t("common.loading") : undefined}
+				titlePlaceholder={
+					ready
+						? t("chat.todayPrompt")
+						: appLocale() === "zh-CN"
+							? "今天要做点什么？"
+							: "What would you like to work on today?"
+				}
 			/>
 		);
 	}
@@ -118,7 +126,7 @@ function RemoteWorkspaceView({
 		toasts,
 	} = runtime;
 
-	useSignal(() => {
+	const localeReady = useSignal(() => {
 		appLocale();
 		return isAppLocaleReady();
 	});
@@ -319,13 +327,44 @@ function RemoteWorkspaceView({
 		return queue.watchSession(activeSessionKey);
 	}, [activeSessionKey, queue]);
 
+	// Prioritize the active project's session list first, then load remaining
+	// projects shortly after so multi-project workspaces do not saturate startup.
 	useEffect(() => {
-		for (const project of appState.projects) {
-			if (!appState.sessionIndexes[project.id]) {
+		if (appState.projects.length === 0) return;
+		if (activeProjectId && !appState.sessionIndexes[activeProjectId]) {
+			void store.loadSessions(activeProjectId, false);
+		}
+		const rest = appState.projects.filter(
+			(project) =>
+				project.id !== activeProjectId && !appState.sessionIndexes[project.id],
+		);
+		if (rest.length === 0) return;
+		const timer = window.setTimeout(() => {
+			for (const project of rest) {
 				void store.loadSessions(project.id, false);
 			}
+		}, 120);
+		return () => window.clearTimeout(timer);
+	}, [appState.projects, appState.sessionIndexes, activeProjectId, store]);
+
+	// Warm the lazy Markdown engine in idle time once the workspace is ready so
+	// opening a session or receiving the first reply renders without delay.
+	useEffect(() => {
+		if (appState.status.type !== "ready") return;
+		if (typeof window.requestIdleCallback === "function") {
+			const handle = window.requestIdleCallback(
+				() => {
+					void preloadMarkdownRenderer().catch(() => {});
+				},
+				{ timeout: 1_500 },
+			);
+			return () => window.cancelIdleCallback(handle);
 		}
-	}, [appState.projects, appState.sessionIndexes, store]);
+		const timer = window.setTimeout(() => {
+			void preloadMarkdownRenderer().catch(() => {});
+		}, 300);
+		return () => window.clearTimeout(timer);
+	}, [appState.status.type]);
 
 	useSignal(queue.revision);
 	const queueEntries = activeSessionKey ? queue.entries(activeSessionKey) : [];
@@ -490,11 +529,17 @@ function RemoteWorkspaceView({
 		(connState !== "connected" && connState !== "connecting") ||
 		recoveryState === "recovered";
 
-	if (appState.status.type === "starting") {
+	if (appState.status.type === "starting" || !localeReady) {
 		return (
 			<WorkspaceSkeleton
-				label={t("common.loading")}
-				titlePlaceholder={t("chat.todayPrompt")}
+				label={localeReady ? t("common.loading") : undefined}
+				titlePlaceholder={
+					localeReady
+						? t("chat.todayPrompt")
+						: appLocale() === "zh-CN"
+							? "今天要做点什么？"
+							: "What would you like to work on today?"
+				}
 				isDesktop={isDesktop}
 			/>
 		);

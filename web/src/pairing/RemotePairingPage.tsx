@@ -4,7 +4,8 @@ import { CheckCircle2, ExternalLink, ShieldCheck } from "lucide-react";
 
 import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
-import { Button, Spinner } from "../ui";
+import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import {
 	type RemotePairingOverrides,
 	useRemotePairing,

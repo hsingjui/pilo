@@ -8,7 +8,7 @@ import type {
 	ProjectScopedModel,
 } from "@shared/project-model-scope";
 import { RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
@@ -21,9 +21,23 @@ import {
 	PopoverTrigger,
 	Skeleton,
 } from "../ui";
-import { ModelPickerList } from "./ModelPickerList";
-import { ModelScopeEditor, modelIdentity } from "./ModelScopeEditor";
+import { ModelListSkeleton } from "./ComposerSkeleton";
 import { ThinkingLevelGrid } from "./ThinkingLevelGrid";
+
+const ModelPickerList = lazy(() =>
+	import("./ModelPickerList").then((mod) => ({
+		default: mod.ModelPickerList,
+	})),
+);
+const ModelScopeEditor = lazy(() =>
+	import("./ModelScopeEditor").then((mod) => ({
+		default: mod.ModelScopeEditor,
+	})),
+);
+
+function modelIdentity(provider: string, id: string): string {
+	return `${provider}\0${id}`;
+}
 
 export interface ComposerRunConfigProps {
 	models: readonly PiModel[];
@@ -284,39 +298,57 @@ export function ComposerRunConfig({
 			) : null}
 
 			{editingScope && onSaveScope ? (
-				<ModelScopeEditor
-					models={models}
-					scope={scope}
-					normalizedSearch={normalizedSearch}
-					draftKeys={scopeDraftKeys}
-					savingScope={savingScope}
-					onDraftKeysChange={setScopeDraftKeys}
-					onSaveScope={onSaveScope}
-					onClose={() => setEditingScope(false)}
-				/>
+				<Suspense
+					fallback={
+						<ModelListSkeleton
+							touchLayout={touchLayout}
+							label={t("common.loading")}
+						/>
+					}
+				>
+					<ModelScopeEditor
+						models={models}
+						scope={scope}
+						normalizedSearch={normalizedSearch}
+						draftKeys={scopeDraftKeys}
+						savingScope={savingScope}
+						onDraftKeysChange={setScopeDraftKeys}
+						onSaveScope={onSaveScope}
+						onClose={() => setEditingScope(false)}
+					/>
+				</Suspense>
 			) : (
 				<>
-					<ModelPickerList
-						touchLayout={touchLayout}
-						loading={loading}
-						busy={busy}
-						showModels={showModels}
-						visibleModels={visibleModels}
-						activeModel={activeModel}
-						defaultKey={defaultKey}
-						ambiguousNames={ambiguousNames}
-						view={view}
-						normalizedSearch={normalizedSearch}
-						listError={listError}
-						triggerDisabled={triggerDisabled}
-						hasScopeReady={hasScopeReady}
-						canSaveScope={onSaveScope !== undefined}
-						onSelectModel={(model) => {
-							onSelectModel(model);
-							if (!touchLayout) handleOpenChange(false);
-						}}
-						onToggleDefault={handleToggleDefault}
-					/>
+					<Suspense
+						fallback={
+							<ModelListSkeleton
+								touchLayout={touchLayout}
+								label={t("common.loading")}
+							/>
+						}
+					>
+						<ModelPickerList
+							touchLayout={touchLayout}
+							loading={loading}
+							busy={busy}
+							showModels={showModels}
+							visibleModels={visibleModels}
+							activeModel={activeModel}
+							defaultKey={defaultKey}
+							ambiguousNames={ambiguousNames}
+							view={view}
+							normalizedSearch={normalizedSearch}
+							listError={listError}
+							triggerDisabled={triggerDisabled}
+							hasScopeReady={hasScopeReady}
+							canSaveScope={onSaveScope !== undefined}
+							onSelectModel={(model) => {
+								onSelectModel(model);
+								if (!touchLayout) handleOpenChange(false);
+							}}
+							onToggleDefault={handleToggleDefault}
+						/>
+					</Suspense>
 
 					{!touchLayout && onSaveScope && view === "scope" ? (
 						<div className="flex shrink-0 items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
