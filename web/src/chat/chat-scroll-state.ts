@@ -1,0 +1,368 @@
+import {
+	CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
+	type ChatScrollElementLike,
+	getChatScrollMaxOffset,
+	shouldShowChatScrollToLatest,
+} from "@shared/chat/chat-scroll-to-latest";
+
+const SCROLL_DIRECTION_EPSILON_PX = 0.5;
+const PIN_TO_END_EPSILON_PX = 1;
+
+export interface ChatScrollSnapshot {
+	following: boolean;
+	showScrollToLatest: boolean;
+}
+
+export interface ChatScrollResizeResult extends ChatScrollSnapshot {
+	shouldPinToEnd: boolean;
+}
+
+export interface ChatScrollDisclosureCollapseResult extends ChatScrollSnapshot {
+	shouldCatchUpSmooth: boolean;
+}
+
+export interface ChatScrollState {
+	snapshot(): ChatScrollSnapshot;
+	canAutoFollow(): boolean;
+	resetForSession(initiallyFollowing?: boolean): ChatScrollSnapshot;
+	startProgrammaticScrollToEnd(): ChatScrollSnapshot;
+	syncScrollTop(scrollTop: number): void;
+	pauseForDisclosure(metrics: ChatScrollElementLike): ChatScrollSnapshot;
+	resumeAfterDisclosureCollapse(
+		metrics: ChatScrollElementLike,
+	): ChatScrollDisclosureCollapseResult;
+	pinForKeyboard(durationMs?: number): void;
+	onVisibilityChange(
+		hidden: boolean,
+		metrics: ChatScrollElementLike | null,
+	): ChatScrollSnapshot;
+	onTouchStart(scrollTop?: number): void;
+	onTouchEnd(metrics: ChatScrollElementLike): ChatScrollSnapshot;
+	onWheel(deltaY: number, metrics: ChatScrollElementLike): ChatScrollSnapshot;
+	onScroll(metrics: ChatScrollElementLike): ChatScrollSnapshot;
+	onScrollEnd(metrics: ChatScrollElementLike): ChatScrollSnapshot;
+	onResize(metrics: ChatScrollElementLike): ChatScrollResizeResult;
+}
+
+/**
+ * Returns true if the event target lies inside a nested scrollable descendant
+ * (such as an expanded tool output `<pre>` or compact activity container) that
+ * can still scroll vertically in the requested direction, so outer chat scroll
+ * following is not interrupted by inner scrolling.
+ */
+export function hasNestedVerticalScroll(
+	target: EventTarget | null,
+	stopAt: Element | null,
+	deltaY?: number,
+): boolean {
+	if (!(target instanceof Element)) return false;
+	let current: Element | null = target;
+	while (current && current !== stopAt) {
+		const style = window.getComputedStyle(current);
+		const overflowY = style.overflowY;
+		if (
+			(overflowY === "auto" || overflowY === "scroll") &&
+			current.scrollHeight > current.clientHeight + 1
+		) {
+			if (deltaY === undefined || deltaY === 0) return true;
+			if (deltaY < 0 && current.scrollTop > 0) return true;
+			if (
+				deltaY > 0 &&
+				current.scrollTop + current.clientHeight < current.scrollHeight - 1
+			) {
+				return true;
+			}
+		}
+		current = current.parentElement;
+	}
+	return false;
+}
+
+function isWithinHideThreshold(metrics: ChatScrollElementLike): boolean {
+	return !shouldShowChatScrollToLatest(metrics, true);
+}
+
+/**
+ * Scroll-following and scroll-to-latest button state machine for the React
+ * virtualized chat list.
+ *
+ * Key invariants:
+ * - Scrolling back to the bottom updates follow intent without forcing a
+ *   programmatic scroll jump mid-gesture.
+ * - Uses hysteresis (`shared/chat/chat-scroll-to-latest.ts`) and suppresses
+ *   transient button re-appearances while scrolling downward or during a
+ *   programmatic jump to the end (e.g. while virtualized items finish measuring).
+ */
+export function createChatScrollState(
+	initiallyFollowing = true,
+): ChatScrollState {
+	let following = initiallyFollowing;
+	let showScrollToLatest = false;
+	let touchActive = false;
+	let programmaticScrollToEnd = false;
+	let lastScrollTop: number | null = null;
+	let wasFollowingBeforeDisclosure = false;
+	let hiddenSuspended = false;
+	let wasFollowingBeforeHide = initiallyFollowing;
+	let keyboardPinUntilMs = 0;
+
+	const snapshot = (): ChatScrollSnapshot => ({
+		following,
+		showScrollToLatest,
+	});
+
+	return {
+		snapshot,
+
+		canAutoFollow() {
+			if (hiddenSuspended) return false;
+			if (Date.now() < keyboardPinUntilMs) return true;
+			return following && !touchActive;
+		},
+
+		resetForSession(nextFollowing = true) {
+			following = nextFollowing;
+			showScrollToLatest = !nextFollowing;
+			touchActive = false;
+			programmaticScrollToEnd = nextFollowing;
+			lastScrollTop = null;
+			wasFollowingBeforeDisclosure = false;
+			hiddenSuspended = false;
+			keyboardPinUntilMs = 0;
+			return snapshot();
+		},
+
+		startProgrammaticScrollToEnd() {
+			following = true;
+			showScrollToLatest = false;
+			programmaticScrollToEnd = true;
+			wasFollowingBeforeDisclosure = false;
+			return snapshot();
+		},
+
+		syncScrollTop(scrollTop: number) {
+			lastScrollTop = scrollTop;
+		},
+
+		pauseForDisclosure(metrics) {
+			if (following) {
+				wasFollowingBeforeDisclosure = true;
+			}
+			programmaticScrollToEnd = false;
+			following = false;
+			lastScrollTop = metrics.scrollTop;
+			showScrollToLatest = shouldShowChatScrollToLatest(
+				metrics,
+				showScrollToLatest,
+			);
+			return snapshot();
+		},
+
+		resumeAfterDisclosureCollapse(metrics) {
+			lastScrollTop = metrics.scrollTop;
+			if (wasFollowingBeforeDisclosure) {
+				wasFollowingBeforeDisclosure = false;
+				following = true;
+				showScrollToLatest = false;
+				const maxOffset = getChatScrollMaxOffset(metrics);
+				const needsCatchUp =
+					maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
+				programmaticScrollToEnd = needsCatchUp;
+				return { ...snapshot(), shouldCatchUpSmooth: needsCatchUp };
+			}
+			showScrollToLatest = shouldShowChatScrollToLatest(
+				metrics,
+				showScrollToLatest,
+			);
+			return { ...snapshot(), shouldCatchUpSmooth: false };
+		},
+
+		pinForKeyboard(durationMs = 450) {
+			if (following) {
+				keyboardPinUntilMs = Date.now() + durationMs;
+			}
+		},
+
+		onVisibilityChange(hidden, metrics) {
+			if (hidden) {
+				hiddenSuspended = true;
+				wasFollowingBeforeHide = following;
+				return snapshot();
+			}
+			hiddenSuspended = false;
+			following = wasFollowingBeforeHide;
+			if (metrics) {
+				lastScrollTop = metrics.scrollTop;
+				showScrollToLatest = following
+					? false
+					: shouldShowChatScrollToLatest(metrics, showScrollToLatest);
+			}
+			return snapshot();
+		},
+
+		onTouchStart(scrollTop) {
+			touchActive = true;
+			programmaticScrollToEnd = false;
+			if (scrollTop !== undefined) {
+				lastScrollTop = scrollTop;
+			}
+		},
+
+		onTouchEnd(metrics) {
+			touchActive = false;
+			lastScrollTop = metrics.scrollTop;
+			if (isWithinHideThreshold(metrics)) {
+				following = true;
+				showScrollToLatest = false;
+			}
+			return snapshot();
+		},
+
+		onWheel(deltaY, metrics) {
+			if (deltaY < 0 && metrics.scrollTop > 0) {
+				programmaticScrollToEnd = false;
+				wasFollowingBeforeDisclosure = false;
+				following = false;
+				showScrollToLatest = shouldShowChatScrollToLatest(
+					metrics,
+					showScrollToLatest,
+				);
+			}
+			return snapshot();
+		},
+
+		onScroll(metrics) {
+			const maxOffset = getChatScrollMaxOffset(metrics);
+			const distanceFromBottom = Math.max(0, maxOffset - metrics.scrollTop);
+			const prevScrollTop = lastScrollTop;
+			const scrolledUp =
+				prevScrollTop !== null &&
+				metrics.scrollTop < prevScrollTop - SCROLL_DIRECTION_EPSILON_PX;
+			const scrolledDown =
+				prevScrollTop !== null &&
+				metrics.scrollTop > prevScrollTop + SCROLL_DIRECTION_EPSILON_PX;
+			lastScrollTop = metrics.scrollTop;
+
+			if (maxOffset <= 0) {
+				following = true;
+				showScrollToLatest = false;
+				programmaticScrollToEnd = false;
+				return snapshot();
+			}
+
+			if (programmaticScrollToEnd && !touchActive && !scrolledUp) {
+				if (isWithinHideThreshold(metrics)) {
+					programmaticScrollToEnd = false;
+				}
+				following = true;
+				showScrollToLatest = false;
+				return snapshot();
+			}
+
+			if (scrolledUp) {
+				programmaticScrollToEnd = false;
+				if (
+					touchActive ||
+					distanceFromBottom >= CHAT_FOLLOW_BOTTOM_THRESHOLD_PX
+				) {
+					wasFollowingBeforeDisclosure = false;
+					following = false;
+				}
+				showScrollToLatest = shouldShowChatScrollToLatest(
+					metrics,
+					showScrollToLatest,
+				);
+				return snapshot();
+			}
+
+			if (scrolledDown) {
+				if (isWithinHideThreshold(metrics)) {
+					following = true;
+					showScrollToLatest = false;
+				}
+				// While scrolling down toward the bottom, keep a hidden button hidden
+				// even if virtualized item measurement briefly increases `scrollHeight`.
+				return snapshot();
+			}
+
+			// First observed scroll without a prior baseline (e.g. scrollbar drag).
+			if (prevScrollTop === null) {
+				const nextShow = shouldShowChatScrollToLatest(
+					metrics,
+					showScrollToLatest,
+				);
+				showScrollToLatest = nextShow;
+				if (nextShow) {
+					following = false;
+				} else if (isWithinHideThreshold(metrics)) {
+					following = true;
+				}
+				return snapshot();
+			}
+
+			// Scroll offset unchanged (e.g. browser emitted scroll during layout/resize).
+			if (following && !touchActive) {
+				showScrollToLatest = false;
+				return snapshot();
+			}
+
+			showScrollToLatest = shouldShowChatScrollToLatest(
+				metrics,
+				showScrollToLatest,
+			);
+			return snapshot();
+		},
+
+		onScrollEnd(metrics) {
+			programmaticScrollToEnd = false;
+			lastScrollTop = metrics.scrollTop;
+			if (touchActive) return snapshot();
+
+			const maxOffset = getChatScrollMaxOffset(metrics);
+			if (maxOffset <= 0) {
+				following = true;
+				showScrollToLatest = false;
+				return snapshot();
+			}
+
+			const nextShow = shouldShowChatScrollToLatest(
+				metrics,
+				showScrollToLatest,
+			);
+			showScrollToLatest = nextShow;
+			if (nextShow) {
+				following = false;
+			} else if (isWithinHideThreshold(metrics)) {
+				following = true;
+			}
+			return snapshot();
+		},
+
+		onResize(metrics) {
+			const maxOffset = getChatScrollMaxOffset(metrics);
+			if (maxOffset <= 0) {
+				following = true;
+				showScrollToLatest = false;
+				programmaticScrollToEnd = false;
+				lastScrollTop = 0;
+				return { ...snapshot(), shouldPinToEnd: false };
+			}
+
+			if (following && !touchActive) {
+				showScrollToLatest = false;
+				const shouldPinToEnd =
+					(!programmaticScrollToEnd || Date.now() < keyboardPinUntilMs) &&
+					maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
+				return { ...snapshot(), shouldPinToEnd };
+			}
+
+			if (!touchActive) {
+				showScrollToLatest = shouldShowChatScrollToLatest(
+					metrics,
+					showScrollToLatest,
+				);
+			}
+			return { ...snapshot(), shouldPinToEnd: false };
+		},
+	};
+}
