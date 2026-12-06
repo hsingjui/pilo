@@ -252,27 +252,14 @@ only when the public key below is configured.
 For a release, make sure the root `Cargo.toml` workspace version matches
 `nsh.json`, the desktop `Cargo.toml`, and the local package entries in both
 Cargo lockfiles. Push the matching `v<version>` tag. The workflow creates a
-draft only after all three builds succeed, the final packages are signed, and
-the nsh update manifest is signed. Review the packages before publishing. Tag
-runs reuse `TAURI_SIGNING_PRIVATE_KEY` and, if the key is password-protected,
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to give each package a matching `.sig`
-file. Manual runs do not produce these signatures.
+draft only after all three builds succeed and the nsh update manifest is signed.
+Individual downloads do not have separate `.sig` files. Review the packages
+before publishing.
 
-To verify a download, save the package and its `.sig` together. Decode the
-Tauri signature and verify it with the existing Pilo public key using Minisign:
-
-```bash
-asset=Pilo-vX.Y.Z-macos-arm64.dmg # Replace with the downloaded filename.
-openssl base64 -d -A -in "$asset.sig" -out "$asset.minisig"
-minisign -Vm "$asset" -P 'RWSj2ZxAmPuk9OWT1sIsn74KLN+X3OEX5FBIWkEZpFC/2wKDmCETb828'
-```
-
-These signatures verify downloads; they do not replace OS code signing. On
-macOS, the shared build ad hoc signs `pilo-server`. `nsh package` ad hoc
+On macOS, the shared build ad hoc signs `pilo-server`. `nsh package` ad hoc
 signs the app, and the workflow signs it again after adding the WebUI and
 runtimes, before creating the DMG and the update tarball. The app is not
-notarized. Users of the old Tauri app must install the first nsh version
-manually; future updates use nsh, not the old Tauri feed.
+notarized.
 
 ### nsh app updates
 
@@ -303,7 +290,8 @@ Nightly.
 The workflow takes the next patch after the latest published stable release
 and appends `-nightly.<run_number>` (e.g. `0.6.3-nightly.142` after `0.6.2`).
 It stamps that version into CI checkouts only, and reuses it on reruns. All
-three desktop packages are built and signed before the channel changes.
+three desktop builds must succeed and the update manifest must be signed
+before the channel changes.
 Only the live manifest and its signature are replaced; uploaded packages keep
 their names and bytes. Before replacing the live files, the publisher backs up
 the current signed pair on GitHub. If interrupted, the next publish attempt

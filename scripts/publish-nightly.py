@@ -56,7 +56,7 @@ def upload_packages(existing, version):
             asset = None
         if not asset:
             pending.append(str(path))
-        elif path.suffix != ".sig" and asset["digest"] != sha256(path):
+        elif asset["digest"] != sha256(path):
             raise SystemExit(f"{path.name} already exists with different bytes; start a new build")
     if pending:
         gh("upload", TAG, *pending, check=True)

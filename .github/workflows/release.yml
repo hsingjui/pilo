@@ -442,24 +442,10 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-
-      - name: Install release signer
+      - name: Verify release packages
         shell: bash
-        run: |
-          npm install --prefix "$RUNNER_TEMP/pilo-release-signer" --ignore-scripts --no-audit --no-fund @tauri-apps/cli@2.11.4
-
-      - name: Sign release packages
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing GitHub Actions secret: TAURI_SIGNING_PRIVATE_KEY}"
           for file in "Pilo-v$VERSION-windows-x64-setup.exe" "Pilo-Portable-$VERSION-windows-x86_64.zip" \
             "Pilo-v$VERSION-macos-arm64.dmg" "Pilo-$VERSION-macos-aarch64.tar.gz" \
             "Pilo-$VERSION-linux-x86_64.tar.gz" "Pilo-v$VERSION-linux-x64."{deb,rpm,AppImage}; do
@@ -467,11 +453,6 @@ jobs:
               echo "Missing release asset: $file" >&2
               exit 1
             fi
-          done
-          for package in release-assets/*; do
-            test -s "$package"
-            "$RUNNER_TEMP/pilo-release-signer/node_modules/.bin/tauri" signer sign "$package"
-            test -s "$package.sig"
           done
 
       - name: Setup nsh manifest signer
