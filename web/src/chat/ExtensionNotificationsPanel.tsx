@@ -61,7 +61,7 @@ export function ExtensionNotificationsPanel({
 						<div
 							key={notification.id}
 							role={notification.type === "error" ? "alert" : "status"}
-							className="flex min-w-0 items-start gap-2.5 py-2.5 pr-1.5 pl-3 sm:py-2"
+							className="flex min-w-0 items-center gap-2.5 py-2.5 pr-1.5 pl-3 sm:py-2"
 						>
 							<NotificationIcon type={notification.type} />
 							<span className="min-w-0 flex-1 leading-5 [overflow-wrap:anywhere] text-foreground/85">

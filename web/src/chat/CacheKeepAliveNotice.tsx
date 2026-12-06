@@ -64,7 +64,7 @@ export function CacheKeepAliveNotice({
 	return (
 		<div
 			data-testid="chat-cache-keep-alive-notice"
-			className="pilo-panel-enter mb-1.5 flex min-w-0 items-start gap-2.5 rounded-xl border border-border/60 bg-muted py-2 pr-1.5 pl-3 text-xs text-muted-foreground"
+			className="pilo-panel-enter mb-1.5 flex min-w-0 items-center gap-2.5 rounded-xl border border-border/60 bg-muted py-2 pr-1.5 pl-3 text-xs text-muted-foreground"
 		>
 			<span
 				className="flex h-5 shrink-0 items-center justify-center"

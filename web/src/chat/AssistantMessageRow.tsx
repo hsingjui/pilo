@@ -279,9 +279,9 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
 				{errorText ? (
 					<div
 						role="alert"
-						className="mt-2 flex items-start gap-2 rounded-(--pilo-radius-lg) border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive"
+						className="mt-2 flex items-center gap-2 rounded-(--pilo-radius-lg) border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive"
 					>
-						<AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+						<AlertCircle className="size-3.5 shrink-0" />
 						<span className="min-w-0 [overflow-wrap:anywhere]">
 							{errorText}
 						</span>

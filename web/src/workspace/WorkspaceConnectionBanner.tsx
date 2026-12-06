@@ -24,9 +24,7 @@ export function WorkspaceConnectionBanner({
 		<div
 			data-testid="mobile-connection-banner"
 			role="alert"
-			className={`pilo-panel-enter mb-1.5 flex min-w-0 ${
-				hasDescription ? "items-start" : "items-center"
-			} gap-2.5 rounded-xl border border-border/60 bg-muted py-2 ${
+			className={`pilo-panel-enter mb-1.5 flex min-w-0 items-center gap-2.5 rounded-xl border border-border/60 bg-muted py-2 ${
 				hasAction ? "pr-1.5 pl-3" : "px-3"
 			} text-xs`}
 		>
@@ -74,7 +72,7 @@ export function WorkspaceConnectionBanner({
 					type="button"
 					data-testid="mobile-reconnect-button"
 					onClick={onReconnect}
-					className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-hover active:text-foreground"
+					className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-hover active:text-foreground"
 				>
 					<RefreshCw className="size-3.5" />
 					<span>{t("common.retry")}</span>
