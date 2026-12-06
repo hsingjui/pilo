@@ -62,11 +62,6 @@ jobs:
       - name: Node tests
         run: pnpm test
 
-      - name: Setup nsh
-        uses: ./.github/actions/setup-nsh
-        with:
-          version: ${{ env.NSH_VERSION }}
-
       - name: Package WebUI
         run: pnpm build:web
 
