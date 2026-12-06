@@ -3,16 +3,12 @@ import {
 	computed,
 	createAnimatedValue,
 	effect,
-	keyboardFrame,
 	reduceMotion,
-	Scroll,
 	Text,
 	token,
 	untracked,
 	View,
-	windowSize,
 } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 
 import {
 	getComposerContextUsage,
@@ -32,7 +28,6 @@ import { Foreground } from "../ui/foreground";
 import { HoverCard } from "../ui/hover-card";
 import { Icon } from "../ui/icon";
 import { MOTION, tactileTransition } from "../ui/motion";
-import { Popover } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { composerToolbarGap } from "./composer-layout";
 
@@ -47,14 +42,13 @@ function formatPercent(value: number | undefined) {
 function ContextRing(props: {
 	percent: () => number;
 	animatedRatio: ReturnType<typeof createAnimatedValue>;
-	size?: number;
 }) {
 	const color = Foreground();
-	const size = () => props.size ?? chatPx(16);
+	const size = chatPx(16);
 	const endAngle = props.animatedRatio.mul(Math.PI * 2).add(-Math.PI / 2);
 	return (
 		<Canvas
-			style={{ width: size(), height: size() }}
+			style={{ width: size, height: size }}
 			accessible={false}
 			draw={(cx, canvasSize) => {
 				cx.scale(canvasSize.width / 24, canvasSize.height / 24);
@@ -80,12 +74,7 @@ const sectionTitle =
 const rowLabel = "font-sans text-xs text-muted-foreground";
 const rowValue = "font-mono text-[11px] tabular-nums text-popover-foreground";
 
-function DetailRow(props: {
-	label: string;
-	value: string;
-	class?: string;
-	touch?: boolean;
-}) {
+function DetailRow(props: { label: string; value: string; class?: string }) {
 	return (
 		<View
 			class={classNames(
@@ -93,39 +82,20 @@ function DetailRow(props: {
 				props.class,
 			)}
 		>
-			<Text
-				class={classNames(
-					rowLabel,
-					props.touch && "text-(length:--pilo-ui-text-xs) leading-snug",
-				)}
-			>
-				{props.label}
-			</Text>
-			<Text
-				class={classNames(
-					rowValue,
-					props.touch && "text-(length:--pilo-ui-text-2xs) leading-tight",
-				)}
-			>
-				{props.value}
-			</Text>
+			<Text class={rowLabel}>{props.label}</Text>
+			<Text class={rowValue}>{props.value}</Text>
 		</View>
 	);
 }
 
 /**
  * The composer's context usage: the percent and a ring, its details (the
- * context, the session's tokens and cost) in a card on hover, as the React
- * `ComposerContextUsage`.
+ * context, the session's tokens and cost) in a card on hover.
  */
 export function ComposerContextUsage(props: {
 	usage: () => ChatSessionRuntimeState | null;
 	/** The selected model's window. */
 	contextWindow: () => number | undefined;
-	/** Uses tap-to-open Popover with 40px touch height on mobile / WebUI. */
-	touch?: boolean;
-	/** Visible height when the host already accounts for the keyboard. */
-	availableHeight?: () => number;
 	onCompact?: () => void;
 	compacting?: () => boolean;
 	pendingCompact?: () => boolean;
@@ -187,7 +157,6 @@ export function ComposerContextUsage(props: {
 			: stale()
 				? t("chat.contextUsageKnownPending")
 				: t("chat.contextUsage", { percent: formatPercent(percent()) });
-	const touch = Boolean(props.touch);
 	const triggerColor = () => {
 		const tone = usageTone();
 		if (tone === "danger") return token("destructive");
@@ -221,47 +190,16 @@ export function ComposerContextUsage(props: {
 			? untracked(() => (
 					<>
 						<Text
-							class={classNames(
-								triggerTextClass(),
-								touch && "text-xs text-(length:--pilo-ui-text-xs) leading-snug",
-							)}
-							style={
-								touch
-									? undefined
-									: { fontSize: chatPx(12), lineHeight: chatPx(12) }
-							}
+							class={triggerTextClass()}
+							style={{ fontSize: chatPx(12), lineHeight: chatPx(12) }}
 						>
 							{() => formatPercent(percent())}
 						</Text>
-						<ContextRing
-							percent={ringPercent}
-							animatedRatio={animatedRatio}
-							size={touch ? 16 : undefined}
-						/>
+						<ContextRing percent={ringPercent} animatedRatio={animatedRatio} />
 					</>
 				))
-			: untracked(() => (
-					<Icon name="CircleDashed" size={touch ? 16 : chatPx(16)} />
-				));
-	const trigger = touch ? (
-		<Foreground.Provider value={triggerColor}>
-			<BaseButton
-				testID="composer-context-usage"
-				accessibilityLabel={summary()}
-				class="relative shrink-0 flex-row items-center justify-center rounded-(--pilo-mobile-radius-md) hover:bg-hover active:bg-hover"
-				style={{
-					...tactileTransition("background-color, opacity"),
-					height: 40,
-					minWidth: 40,
-					paddingHorizontal: 6,
-					gap: 4,
-					opacity: stale() ? 0.6 : 1,
-				}}
-			>
-				{triggerContent}
-			</BaseButton>
-		</Foreground.Provider>
-	) : (
+			: untracked(() => <Icon name="CircleDashed" size={chatPx(16)} />);
+	const trigger = (
 		<Foreground.Provider value={triggerColor}>
 			<View
 				testID="composer-context-usage"
@@ -286,14 +224,7 @@ export function ComposerContextUsage(props: {
 		<View testID="composer-context-usage-details" class="w-full">
 			<View class="w-full gap-2 px-2.5 py-2.5">
 				<View class="flex-row flex-wrap items-center gap-x-2">
-					<Text
-						class={classNames(
-							sectionTitle,
-							touch && "text-(length:--pilo-ui-text-2xs) leading-tight",
-						)}
-					>
-						{() => t("chat.contextSection")}
-					</Text>
+					<Text class={sectionTitle}>{() => t("chat.contextSection")}</Text>
 					{() =>
 						props.onCompact && !pendingCompact()
 							? untracked(() => (
@@ -301,10 +232,7 @@ export function ComposerContextUsage(props: {
 										testID="composer-context-compact"
 										variant="ghost"
 										size="sm"
-										class={classNames(
-											"ml-auto gap-1.5 px-1.5",
-											touch ? "min-h-10" : "h-6",
-										)}
+										class="ml-auto h-6 gap-1.5 px-1.5"
 										disabled={compacting() || props.compactDisabled?.()}
 										onPress={props.onCompact}
 									>
@@ -319,12 +247,7 @@ export function ComposerContextUsage(props: {
 												/>
 											)
 										}
-										<Text
-											class={classNames(
-												"font-sans text-xs text-muted-foreground",
-												touch && "text-(length:--pilo-ui-text-xs) leading-snug",
-											)}
-										>
+										<Text class="font-sans text-xs text-muted-foreground">
 											{() =>
 												compacting()
 													? t("chat.compacting")
@@ -337,20 +260,10 @@ export function ComposerContextUsage(props: {
 					}
 				</View>
 				<View class="flex-row items-baseline justify-between gap-3">
-					<Text
-						class={classNames(
-							"font-sans text-sm font-semibold tabular-nums text-popover-foreground",
-							touch && "text-(length:--pilo-ui-text-sm) leading-tight",
-						)}
-					>
+					<Text class="font-sans text-sm font-semibold tabular-nums text-popover-foreground">
 						{() => formatPercent(percent())}
 					</Text>
-					<Text
-						class={classNames(
-							"font-mono text-[11px] tabular-nums text-muted-foreground",
-							touch && "text-(length:--pilo-ui-text-2xs) leading-tight",
-						)}
-					>
+					<Text class="font-mono text-[11px] tabular-nums text-muted-foreground">
 						{() => {
 							const { contextTokens, contextWindow } = context();
 							return `${formatCompactTokens(contextTokens)} / ${formatCompactTokens(contextWindow)}`;
@@ -370,24 +283,14 @@ export function ComposerContextUsage(props: {
 					const note = contextNote();
 					if (note === "unknown") {
 						return (
-							<Text
-								class={classNames(
-									"font-sans text-[11px] leading-4 text-muted-foreground",
-									touch && "text-(length:--pilo-ui-text-2xs) leading-snug",
-								)}
-							>
+							<Text class="font-sans text-[11px] leading-4 text-muted-foreground">
 								{() => t("chat.contextUsageUnknown")}
 							</Text>
 						);
 					}
 					if (note === "stale") {
 						return (
-							<Text
-								class={classNames(
-									"font-sans text-[11px] leading-4 text-muted-foreground",
-									touch && "text-(length:--pilo-ui-text-2xs) leading-snug",
-								)}
-							>
+							<Text class="font-sans text-[11px] leading-4 text-muted-foreground">
 								{() => t("chat.contextUsageAfterCompaction")}
 							</Text>
 						);
@@ -401,19 +304,11 @@ export function ComposerContextUsage(props: {
 									testID="composer-context-cancel-compact"
 									variant="ghost"
 									size="sm"
-									class={classNames(
-										"w-full justify-between px-1.5",
-										touch && "min-h-10",
-									)}
+									class="w-full justify-between px-1.5"
 									accessibilityLabel={t("chat.cancelCompactPending")}
 									onPress={props.onCancelPendingCompact}
 								>
-									<Text
-										class={classNames(
-											"font-sans text-xs text-muted-foreground",
-											touch && "text-(length:--pilo-ui-text-xs) leading-snug",
-										)}
-									>
+									<Text class="font-sans text-xs text-muted-foreground">
 										{() => t("chat.compactPending")}
 									</Text>
 									<Icon name="X" size={13} color={token("muted-foreground")} />
@@ -425,28 +320,16 @@ export function ComposerContextUsage(props: {
 			{() =>
 				breakdown().length > 0 ? (
 					<View class="w-full gap-2 border-t border-border/60 px-2.5 py-2">
-						<Text
-							class={classNames(
-								sectionTitle,
-								touch && "text-(length:--pilo-ui-text-2xs) leading-tight",
-							)}
-						>
-							{() => t("chat.tokensSection")}
-						</Text>
+						<Text class={sectionTitle}>{() => t("chat.tokensSection")}</Text>
 						<View class="gap-1.5">
 							{breakdown().map(([label, value]) => (
-								<DetailRow
-									label={label}
-									value={formatCompactTokens(value)}
-									touch={touch}
-								/>
+								<DetailRow label={label} value={formatCompactTokens(value)} />
 							))}
 						</View>
 						{cacheHitRate() !== undefined ? (
 							<DetailRow
 								label={t("chat.cacheHitRate")}
 								value={formatPercent(cacheHitRate())}
-								touch={touch}
 							/>
 						) : null}
 						<DetailRow
@@ -455,7 +338,6 @@ export function ComposerContextUsage(props: {
 							value={formatCompactTokens(
 								breakdown().reduce((sum, [, value]) => sum + value, 0),
 							)}
-							touch={touch}
 						/>
 					</View>
 				) : null
@@ -464,20 +346,8 @@ export function ComposerContextUsage(props: {
 				hasCost()
 					? untracked(() => (
 							<View class="w-full flex-row items-center justify-between gap-3 border-t border-border/60 bg-muted/45 px-2.5 py-2">
-								<Text
-									class={classNames(
-										rowLabel,
-										touch && "text-(length:--pilo-ui-text-xs) leading-snug",
-									)}
-								>
-									{() => t("chat.totalCost")}
-								</Text>
-								<Text
-									class={classNames(
-										"font-mono text-[11px] tabular-nums text-foreground",
-										touch && "text-(length:--pilo-ui-text-2xs) leading-tight",
-									)}
-								>
+								<Text class={rowLabel}>{() => t("chat.totalCost")}</Text>
+								<Text class="font-mono text-[11px] tabular-nums text-foreground">
 									{() => formatCost(cost())}
 								</Text>
 							</View>
@@ -486,33 +356,6 @@ export function ComposerContextUsage(props: {
 			}
 		</View>
 	);
-	if (touch) {
-		const popupWidth = () =>
-			Math.min(224, Math.max(200, windowSize().width - 16));
-		const maxScrollHeight = () =>
-			Math.max(
-				160,
-				Math.round(
-					(props.availableHeight?.() ??
-						windowSize().height - keyboardFrame().height) * 0.55,
-				),
-			);
-		return (
-			<Popover
-				placement="top"
-				align="end"
-				offset={8}
-				margin={8}
-				popupClass="overflow-hidden rounded-(--pilo-mobile-context-details-radius) p-0"
-				popupStyle={{ width: popupWidth() }}
-				trigger={trigger}
-			>
-				<Scroll bounces={false} style={{ maxHeight: maxScrollHeight() }}>
-					{details}
-				</Scroll>
-			</Popover>
-		);
-	}
 	return (
 		<HoverCard
 			openDelay={0}

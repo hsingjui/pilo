@@ -20,17 +20,8 @@ import {
 
 import {
 	CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
-	type ChatScrollElementLike,
 	shouldShowChatScrollToLatest,
 } from "@shared/chat/chat-scroll-to-latest";
-import {
-	createWebChatScrollFollower,
-	retryWebChatScrollAttachment,
-	WEB_CHAT_BOTTOM_TOLERANCE_PX,
-	type WebChatScrollCommand,
-	type WebChatScrollMetrics,
-	type WebChatWheelInput,
-} from "@shared/chat/web-chat-scroll";
 import {
 	createConversationOutline,
 	createSegmentedConversationOutline,
@@ -58,375 +49,8 @@ import { ConversationColumn } from "./conversation-column";
 // How close to its end the list still counts as at the end, in points.
 const followThreshold = CHAT_FOLLOW_BOTTOM_THRESHOLD_PX;
 const followEnd = { autoscrollToBottomThreshold: followThreshold };
-const webFollowEnd = {
-	autoscrollToBottomThreshold: WEB_CHAT_BOTTOM_TOLERANCE_PX,
-};
 // How far the list is scrolled before its top edge fades, in points.
 const fadeAfter = 16;
-
-type WebChatDomNode = {
-	parentElement?: WebChatDomNode | null;
-	scrollHeight?: number;
-	clientHeight?: number;
-	scrollTop?: number;
-};
-
-type WebChatWheelEvent = WebChatWheelInput & {
-	target?: WebChatDomNode | null;
-};
-
-type WebChatTouchEvent = {
-	target?: WebChatDomNode | null;
-	touches?: {
-		length: number;
-		[index: number]: { clientX: number; clientY: number };
-	};
-};
-
-type WebChatInputEvent = {
-	target?: { tagName?: string } | null;
-	isPrimary?: boolean;
-	pointerType?: string;
-};
-
-interface WebChatViewport extends ChatScrollElementLike {
-	style: {
-		setProperty(name: string, value: string): void;
-		removeProperty(name: string): void;
-	};
-	contains?: (node: unknown) => boolean;
-	querySelector(
-		selector: string,
-	): { getBoundingClientRect(): { height: number } } | null;
-	addEventListener(type: "scroll", listener: () => void): void;
-	addEventListener(
-		type: "wheel",
-		listener: (event: WebChatWheelEvent) => void,
-		options: { passive: boolean },
-	): void;
-	addEventListener(
-		type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
-		listener: (event: WebChatTouchEvent) => void,
-		options: { passive: boolean },
-	): void;
-	removeEventListener(type: "scroll", listener: () => void): void;
-	removeEventListener(
-		type: "wheel",
-		listener: (event: WebChatWheelEvent) => void,
-	): void;
-	removeEventListener(
-		type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
-		listener: (event: WebChatTouchEvent) => void,
-	): void;
-}
-
-function observeWebChatEnd(
-	list: ListRef,
-	initiallyFollowing: boolean,
-	onExtentChange: (metrics: WebChatScrollMetrics) => void,
-) {
-	type HostVisualViewport = {
-		height: number;
-		addEventListener(type: "resize", listener: () => void): void;
-		removeEventListener(type: "resize", listener: () => void): void;
-	};
-	type BrowserWindow = {
-		parent?: BrowserWindow;
-		performance?: { now(): number };
-		visualViewport?: HostVisualViewport | null;
-		getComputedStyle?: (element: unknown) => { overflowY?: string };
-		document?: {
-			hidden: boolean;
-			querySelector(selector: string): WebChatViewport | null;
-			addEventListener?: (
-				type: "focusin" | "pointerdown" | "visibilitychange",
-				listener: (event: WebChatInputEvent) => void,
-				capture?: boolean,
-			) => void;
-			removeEventListener?: (
-				type: "focusin" | "pointerdown" | "visibilitychange",
-				listener: (event: WebChatInputEvent) => void,
-				capture?: boolean,
-			) => void;
-		};
-		requestAnimationFrame(callback: () => void): number;
-		cancelAnimationFrame(frame: number): void;
-		ResizeObserver?: new (callback: () => void) => {
-			observe(element: object): void;
-			disconnect(): void;
-		};
-	};
-	const realm = globalThis as unknown as BrowserWindow;
-	const selector = '[data-testid="chat-messages"]';
-	let host = realm;
-	let viewport = realm.document?.querySelector(selector);
-	// nsh runs app code in an iframe but renders the list in the host page.
-	if (!viewport && realm.parent && realm.parent !== realm) {
-		try {
-			host = realm.parent;
-			viewport = host.document?.querySelector(selector);
-		} catch {
-			return;
-		}
-	}
-	// The nsh web host sizes this spacer to the virtual list's content extent.
-	const content = viewport?.querySelector(":scope > .nsh-spacer");
-	if (!viewport || !content || !host.ResizeObserver) return;
-
-	// The virtual list already anchors rows above the viewport. The browser
-	// must not also anchor to content pushed down by an open disclosure.
-	viewport.style.setProperty("overflow-anchor", "none");
-
-	const nowMs = () => host.performance?.now() ?? Date.now();
-	const readMetrics = (): WebChatScrollMetrics => ({
-		clientHeight: viewport.clientHeight,
-		scrollHeight: viewport.scrollHeight,
-		scrollTop: viewport.scrollTop,
-		contentHeight: content.getBoundingClientRect().height,
-	});
-	const follower = createWebChatScrollFollower(
-		readMetrics(),
-		initiallyFollowing,
-	);
-	const document = host.document;
-	let resumeFrame: number | undefined;
-	const suspended = () => document?.hidden || resumeFrame !== undefined;
-	const cancelResumeSync = () => {
-		if (resumeFrame === undefined) return;
-		host.cancelAnimationFrame(resumeFrame);
-		resumeFrame = undefined;
-	};
-
-	let restoreFrame: number | undefined;
-	const cancelRestoreSync = () => {
-		if (restoreFrame === undefined) return;
-		host.cancelAnimationFrame(restoreFrame);
-		restoreFrame = undefined;
-	};
-
-	let animatedEnd = false;
-	const scrollToEnd = (animated: boolean) => {
-		cancelRestoreSync();
-		follower.startScrollToEnd(readMetrics());
-		animatedEnd = animated;
-		list.scrollToEnd({ animated });
-	};
-	const stopAnimatedEnd = (offset: number) => {
-		if (!animatedEnd) return false;
-		animatedEnd = false;
-		// A DOM write does not stop nsh's animation or clear its moving target.
-		list.scrollToOffset({ offset, animated: false });
-		return true;
-	};
-	const applyCommand = (command: WebChatScrollCommand) => {
-		if (command.scrollTop === null) return;
-		if (command.animated && !reduceMotion()) {
-			scrollToEnd(true);
-		} else if (!stopAnimatedEnd(command.scrollTop)) {
-			viewport.scrollTop = command.scrollTop;
-		}
-	};
-
-	const hasNestedVerticalScroll = (
-		target: WebChatDomNode | null | undefined,
-		direction: -1 | 1,
-	) => {
-		let node = target ?? null;
-		while (node && node !== (viewport as unknown as WebChatDomNode)) {
-			const scrollHeight = node.scrollHeight ?? 0;
-			const clientHeight = node.clientHeight ?? 0;
-			if (scrollHeight > clientHeight + 1) {
-				const overflowY = host.getComputedStyle?.(node).overflowY;
-				if (
-					overflowY === "auto" ||
-					overflowY === "scroll" ||
-					overflowY === "overlay"
-				) {
-					const scrollTop = node.scrollTop ?? 0;
-					if (direction < 0 && scrollTop > 0) return true;
-					if (direction > 0 && scrollTop + clientHeight < scrollHeight - 1) {
-						return true;
-					}
-				}
-			}
-			node = node.parentElement ?? null;
-		}
-		return false;
-	};
-
-	let touchTarget: WebChatDomNode | null = null;
-	let lastTouchClientY: number | null = null;
-
-	const readWheel = (event: WebChatWheelEvent) => {
-		if (suspended()) return;
-		const direction = event.deltaY < 0 ? -1 : event.deltaY > 0 ? 1 : 0;
-		if (
-			direction !== 0 &&
-			Math.abs(event.deltaX) <= Math.abs(event.deltaY) &&
-			hasNestedVerticalScroll(event.target, direction)
-		) {
-			return;
-		}
-		cancelRestoreSync();
-		follower.onWheel(event, readMetrics());
-	};
-	const readTouchStart = (event: WebChatTouchEvent) => {
-		if (suspended()) return;
-		const touch = event.touches?.[0];
-		if (!touch) return;
-		touchTarget = event.target ?? null;
-		lastTouchClientY = touch.clientY;
-		cancelRestoreSync();
-		follower.onTouchStart(touch.clientY, touch.clientX);
-	};
-	const readTouchMove = (event: WebChatTouchEvent) => {
-		if (suspended() || lastTouchClientY === null) return;
-		const touch = event.touches?.[0];
-		if (!touch) return;
-		const dy = touch.clientY - lastTouchClientY;
-		lastTouchClientY = touch.clientY;
-		if (dy !== 0) {
-			// Finger moving down scrolls content up (-1); moving up scrolls down (+1).
-			const direction = dy > 0 ? -1 : 1;
-			if (hasNestedVerticalScroll(touchTarget ?? event.target, direction)) {
-				return;
-			}
-		}
-		follower.onTouchMove(touch.clientY, readMetrics(), touch.clientX);
-	};
-	const finishTouch = () => {
-		if (lastTouchClientY === null) return;
-		touchTarget = null;
-		lastTouchClientY = null;
-		follower.onTouchEnd(readMetrics());
-	};
-	const readTouchEnd = (event: WebChatTouchEvent) => {
-		if (!suspended() && !event.touches?.length) finishTouch();
-	};
-	const readScroll = () => {
-		if (!suspended()) applyCommand(follower.onScroll(readMetrics(), nowMs()));
-	};
-	const resize = new host.ResizeObserver(() => {
-		// Correct the rendered offset before paint, after nsh has applied its layout.
-		if (suspended()) return;
-		applyCommand(follower.onResize(readMetrics(), nowMs()));
-		// A reply growing below a paused list does not scroll it.
-		onExtentChange(readMetrics());
-	});
-
-	const visualViewport = host.visualViewport ?? null;
-	let lastVisualViewportHeight = visualViewport?.height ?? 0;
-	const readVisibilityChange = () => {
-		cancelResumeSync();
-		if (document?.hidden) {
-			follower.onSuspend();
-			return;
-		}
-		// Scroll/resize events queued while hidden must not change follow intent.
-		resumeFrame = host.requestAnimationFrame(() => {
-			resumeFrame = undefined;
-			lastVisualViewportHeight = visualViewport?.height ?? 0;
-			touchTarget = null;
-			lastTouchClientY = null;
-			applyCommand(follower.onResume(readMetrics(), nowMs()));
-		});
-	};
-	const readVisualViewportResize = () => {
-		if (!visualViewport || suspended()) return;
-		const nextHeight = visualViewport.height;
-		const shrank =
-			lastVisualViewportHeight > 0 && nextHeight < lastVisualViewportHeight - 1;
-		lastVisualViewportHeight = nextHeight;
-		if (shrank) {
-			applyCommand(
-				follower.onViewportShrinkIntent(readMetrics(), nowMs(), true),
-			);
-		}
-	};
-	const readInputIntent = (event: WebChatInputEvent) => {
-		if (suspended()) return;
-		const touchTap = event.pointerType === "touch" && event.isPrimary;
-		if (event.pointerType !== undefined && !touchTap) return;
-		const target = event.target;
-		const tag = target?.tagName?.toUpperCase();
-		if (
-			(tag === "TEXTAREA" || tag === "INPUT") &&
-			(!viewport.contains || !viewport.contains(target))
-		) {
-			// A new primary tap can follow a swipe whose target was recycled.
-			if (touchTap) finishTouch();
-			applyCommand(follower.onViewportShrinkIntent(readMetrics(), nowMs()));
-		}
-	};
-
-	viewport.addEventListener("scroll", readScroll);
-	viewport.addEventListener("wheel", readWheel, { passive: true });
-	viewport.addEventListener("touchstart", readTouchStart, { passive: true });
-	viewport.addEventListener("touchmove", readTouchMove, { passive: true });
-	viewport.addEventListener("touchend", readTouchEnd, { passive: true });
-	viewport.addEventListener("touchcancel", readTouchEnd, { passive: true });
-	visualViewport?.addEventListener("resize", readVisualViewportResize);
-	// Tapping an already-focused input can open the keyboard without focusin.
-	document?.addEventListener?.("pointerdown", readInputIntent, true);
-	document?.addEventListener?.("focusin", readInputIntent);
-	document?.addEventListener?.("visibilitychange", readVisibilityChange);
-	resize.observe(viewport);
-	resize.observe(content);
-
-	return {
-		isFollowing() {
-			return follower.isFollowing();
-		},
-		syncAfterRestore() {
-			cancelRestoreSync();
-			// Read the committed position even when restoring it emits no scroll event.
-			restoreFrame = host.requestAnimationFrame(() => {
-				restoreFrame = undefined;
-				follower.syncRestoredPosition(readMetrics());
-			});
-		},
-		pauseForDisclosure() {
-			cancelRestoreSync();
-			const metrics = readMetrics();
-			follower.pauseForDisclosure(metrics);
-			stopAnimatedEnd(metrics.scrollTop);
-		},
-		scrollToEnd,
-		setFollowing(value: boolean) {
-			cancelRestoreSync();
-			// The subsequent scrollToIndex replaces the list's target.
-			animatedEnd = false;
-			follower.setFollowing(value, readMetrics());
-		},
-		endScroll() {
-			if (suspended()) return;
-			const metrics = readMetrics();
-			const command = follower.onScrollEnd(metrics);
-			if (!stopAnimatedEnd(command.scrollTop ?? metrics.scrollTop)) {
-				applyCommand(command);
-			}
-		},
-		setDragging(value: boolean) {
-			if (!suspended()) follower.onDragChange(value, readMetrics());
-		},
-		disconnect() {
-			cancelResumeSync();
-			cancelRestoreSync();
-			resize.disconnect();
-			viewport.style.removeProperty("overflow-anchor");
-			viewport.removeEventListener("scroll", readScroll);
-			viewport.removeEventListener("wheel", readWheel);
-			viewport.removeEventListener("touchstart", readTouchStart);
-			viewport.removeEventListener("touchmove", readTouchMove);
-			viewport.removeEventListener("touchend", readTouchEnd);
-			viewport.removeEventListener("touchcancel", readTouchEnd);
-			visualViewport?.removeEventListener("resize", readVisualViewportResize);
-			document?.removeEventListener?.("pointerdown", readInputIntent, true);
-			document?.removeEventListener?.("focusin", readInputIntent);
-			document?.removeEventListener?.("visibilitychange", readVisibilityChange);
-		},
-	};
-}
 
 /**
  * A row is its message's place in the chat. The reducer names a reply anew
@@ -514,12 +138,10 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const firstVisibleIndex = signal(restore?.index ?? 0);
 	const atEnd = signal(restore === null);
 	const followPaused = signal(false);
-	const web = platform.os === "web";
 	const followsEnd = () => !restoring && atEnd() && !followPaused();
 	let suspendedFollowing: boolean | undefined;
 	// Stable positional indices keep `List.each` identical while a reply streams
-	// (avoiding both full-prefix array copies and per-delta list diffs on desktop
-	// and preserving measured cells on web).
+	// (avoiding both full-prefix array copies and per-delta list diffs).
 	const rowCount = computed(() =>
 		liveMessages
 			? props.historyPrefix().length + liveMessages().length
@@ -528,17 +150,13 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const rows = computed(() =>
 		Array.from({ length: rowCount() }, (_, index) => index),
 	);
-	const webEndAttached = signal(false);
-	let webEnd: ReturnType<typeof observeWebChatEnd>;
-	let userScrolledBeforeAttach = false;
 	const disclose = (update: () => void) => {
 		// Let details grow below the trigger instead of following the new end.
 		batch(() => {
-			if (webEnd) webEnd.pauseForDisclosure();
-			else followPaused.set(true);
+			followPaused.set(true);
 			update();
 		});
-		if (!web) keepPosition();
+		keepPosition();
 	};
 	const activeOutline = computed(() =>
 		getOutlineIndexForVisibleRange(outline(), firstVisibleIndex(), atEnd()),
@@ -548,7 +166,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const isAtEnd =
 			contentSize.height - (offset.y + size.height) <= followThreshold;
 		atEnd.set(isAtEnd);
-		if (isAtEnd && !webEnd) followPaused.set(false);
+		if (isAtEnd) followPaused.set(false);
 		away.set(
 			shouldShowChatScrollToLatest(
 				{
@@ -568,25 +186,14 @@ export function ChatMessages(props: ChatMessagesProps) {
 	let readingEpoch = 0;
 	let stopped = false;
 	const savePosition = props.onScrollPositionChange;
-	// Each chat keeps its own follow intent: one following the end reopens at
-	// the current end instead of where its reply had grown to when it was left.
-	const webFollowsEnd = () =>
-		web && !restoring && webEnd?.isFollowing() === true;
 	// Measure while the list is still mounted; a session switch can remove it at any time.
 	const keepPosition = () => {
 		if (stopped || !savePosition || !list) return;
-		if (webFollowsEnd()) {
+		if (suspendedFollowing !== undefined || restoring) return;
+		if (followsEnd()) {
 			readingEpoch++;
 			savePosition(null);
 			return;
-		}
-		if (!web) {
-			if (suspendedFollowing !== undefined || restoring) return;
-			if (followsEnd()) {
-				readingEpoch++;
-				savePosition(null);
-				return;
-			}
 		}
 		if (measuring) {
 			measureAgain = true;
@@ -599,11 +206,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 			.measureScrollPosition()
 			.then(
 				(position) => {
-					if (
-						position &&
-						epoch === readingEpoch &&
-						(web ? !webFollowsEnd() : !followsEnd())
-					) {
+					if (position && epoch === readingEpoch && !followsEnd()) {
 						savePosition(position);
 					}
 				},
@@ -614,32 +217,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 				if (measureAgain) keepPosition();
 			});
 	};
-	let cancelWebEndAttachment: (() => void) | undefined;
-	const attachWebEnd = () => {
-		if (stopped || webEnd) return true;
-		if (!list) return false;
-		const paused = untracked(followPaused);
-		webEnd = observeWebChatEnd(
-			list,
-			restore === null && !paused && !userScrolledBeforeAttach,
-			(metrics) =>
-				away.set(shouldShowChatScrollToLatest(metrics, untracked(away))),
-		);
-		if (!webEnd) return false;
-		cancelWebEndAttachment?.();
-		if (restore !== null && !restoring && !paused) webEnd.syncAfterRestore();
-		// Don't apply the list's relative end correction on top of the DOM's.
-		webEndAttached.set(true);
-		return true;
-	};
 	cleanup(() => {
-		if (webFollowsEnd()) {
-			readingEpoch++;
-			savePosition?.(null);
-		}
 		stopped = true;
-		cancelWebEndAttachment?.();
-		webEnd?.disconnect();
 	});
 	let visible: { start: number; end: number } | undefined;
 	const reportVisible = (info: {
@@ -655,13 +234,11 @@ export function ChatMessages(props: ChatMessagesProps) {
 		if (start === Number.POSITIVE_INFINITY) return;
 		if (restoring && restore !== null) {
 			restoring = false;
-			webEnd?.setFollowing(false);
 			list?.scrollToIndex({
 				index: restore.index,
 				viewOffset: -restore.offset,
 				animated: false,
 			});
-			webEnd?.syncAfterRestore();
 		}
 		if (visible?.start === start && visible?.end === end) return;
 		visible = { start, end };
@@ -673,7 +250,6 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const jumpToOutline = (index: number) => {
 		const entry = untracked(outline)[index];
 		if (!entry) return;
-		webEnd?.setFollowing(false);
 		list?.scrollToIndex({
 			index: entry.messageIndex,
 			viewPosition: 0,
@@ -683,27 +259,24 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const jumpToLatest = (animated: boolean) => {
 		restoring = false;
 		followPaused.set(false);
-		if (webEnd) webEnd.scrollToEnd(animated);
-		else list?.scrollToEnd({ animated });
+		list?.scrollToEnd({ animated });
 	};
-	if (!web) {
-		let hasBeenActive = false;
-		effect(() => {
-			if (lifecycle() !== "active") {
-				if (hasBeenActive) suspendedFollowing ??= untracked(followsEnd);
-				return;
-			}
-			hasBeenActive = true;
-			if (suspendedFollowing === undefined) return;
-			// Keep background layout events from replacing the saved intent.
-			const frame = requestAnimationFrame(() => {
-				const followOnResume = suspendedFollowing;
-				suspendedFollowing = undefined;
-				if (followOnResume) jumpToLatest(false);
-			});
-			return () => cancelAnimationFrame(frame);
+	let hasBeenActive = false;
+	effect(() => {
+		if (lifecycle() !== "active") {
+			if (hasBeenActive) suspendedFollowing ??= untracked(followsEnd);
+			return;
+		}
+		hasBeenActive = true;
+		if (suspendedFollowing === undefined) return;
+		// Keep background layout events from replacing the saved intent.
+		const frame = requestAnimationFrame(() => {
+			const followOnResume = suspendedFollowing;
+			suspendedFollowing = undefined;
+			if (followOnResume) jumpToLatest(false);
 		});
-	}
+		return () => cancelAnimationFrame(frame);
+	});
 	// Only react to new submissions, not the last one when reopening the chat.
 	let lastSubmission = untracked(() => props.lastSubmission?.());
 	effect(() => {
@@ -722,15 +295,6 @@ export function ChatMessages(props: ChatMessagesProps) {
 					testID="chat-messages"
 					ref={(node) => {
 						list = node;
-						if (!web || !node || stopped || webEnd || cancelWebEndAttachment) {
-							return;
-						}
-						// Layout can be reported before the host commits the list DOM.
-						cancelWebEndAttachment = retryWebChatScrollAttachment(
-							attachWebEnd,
-							(callback) => requestAnimationFrame(callback),
-							(frame) => cancelAnimationFrame(frame),
-						);
 					}}
 					class="min-h-0 flex-1"
 					contentClass="pt-6 pb-10"
@@ -740,38 +304,15 @@ export function ChatMessages(props: ChatMessagesProps) {
 					initialScrollIndex={restore?.index}
 					initialScrollAtEnd={restore === null}
 					maintainVisibleContentPosition={
-						webEndAttached() || followPaused()
-							? undefined
-							: web
-								? webFollowEnd
-								: followEnd
+						followPaused() ? undefined : followEnd
 					}
 					bounces={false}
 					smoothWheel
 					wheelLineHeight={platform.os === "windows" ? 20 : undefined}
 					scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 					footer={props.footer}
-					onLayout={
-						web
-							? () => {
-									attachWebEnd();
-								}
-							: undefined
-					}
 					onScroll={follow}
-					onScrollDragStart={
-						web
-							? () => {
-									if (webEnd) webEnd.setDragging(true);
-									else userScrolledBeforeAttach = true;
-								}
-							: undefined
-					}
-					onScrollDragEnd={web ? () => webEnd?.setDragging(false) : undefined}
-					onScrollEnd={() => {
-						if (web) webEnd?.endScroll();
-						keepPosition();
-					}}
+					onScrollEnd={keepPosition}
 					onViewableItemsChange={reportVisible}
 				>
 					{(item, index) => {
@@ -851,9 +392,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 									testID="chat-scroll-latest"
 									variant="secondary"
 									size="icon"
-									class={`pointer-events-auto rounded-full border border-border/70 shadow-md ${
-										platform.desktop ? "size-8" : "size-11"
-									}`}
+									class="pointer-events-auto size-8 rounded-full border border-border/70 shadow-md"
 									accessibilityLabel={t("chat.scrollLatest")}
 									tooltip={
 										<Tooltip>

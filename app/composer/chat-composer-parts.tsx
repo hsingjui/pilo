@@ -1,6 +1,5 @@
 import {
 	type JSX,
-	platform,
 	Scroll,
 	type ScrollRef,
 	Text,
@@ -264,7 +263,7 @@ export function MentionTabs(props: {
 				);
 			})}
 			{() =>
-				props.categoryFocused() && platform.desktop ? (
+				props.categoryFocused() ? (
 					<View class="ml-auto min-w-0 shrink flex-row items-center gap-1.5 pl-2 pr-1">
 						<ComposerKeyHint label="Tab" />
 						<Text class="min-w-0 shrink truncate font-sans text-[11px] text-muted-foreground">

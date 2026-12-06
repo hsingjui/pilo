@@ -1,12 +1,4 @@
-import {
-	computed,
-	type JSX,
-	type ListSlot,
-	platform,
-	Text,
-	untracked,
-	View,
-} from "nsh";
+import { computed, type JSX, type ListSlot, Text, untracked, View } from "nsh";
 
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import { t } from "../state/i18n";
@@ -83,7 +75,6 @@ export function ChatMessageList(props: ChatMessageListProps) {
 	const sessionKey = computed(() => transcript().sessionKey);
 	// Reading anchors only: without one, the list opens at the latest end.
 	const positions = new Map<string, { position: ChatScrollPosition | null }>();
-	const web = platform.os === "web";
 	const historyPrefix = computed(() => transcript().historyPrefix);
 	const liveMessages = computed(
 		() => transcript().conversation?.messages ?? noMessages,
@@ -191,7 +182,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
 						const previous = key === null ? undefined : positions.get(key);
 						// A late desktop measurement can save after a switch, but not
 						// once this chat has reopened with a new reading position.
-						const reading = (web && previous) || {
+						const reading = {
 							position: previous?.position ?? null,
 						};
 						if (key !== null) positions.set(key, reading);

@@ -90,14 +90,14 @@ Run `pnpm exec vite --host 127.0.0.1`, open
 Verify both Chromium and WebKit:
 WebKit can clamp selections at editing boundaries, so native-control tests
 compare the actual range before/after rather than assuming requested endpoints.
-Selection assertions do not replace visual verification in the desktop WebView.
+Selection assertions do not replace visual verification in real browsers.
 
 ## Review Standards
 
 - No unrelated refactors or formatting churn in a feature change.
 - Preserve type safety (see `type-safety.md`) and accessibility (`jsx-a11y`).
-- Reuse `web/ui` primitives and `web/lib` helpers before writing new ones.
-- Keep transport access behind `PiloClient` (`shared/api/pilo-client.ts`); components stay declarative.
+- Reuse `web/src/ui` primitives and `shared/` helpers before writing new ones.
+- Keep transport access behind `HostClient` (`shared/api/host-client.ts`); components stay declarative.
 - Built-in user-facing copy supports `zh-CN` and `en-US` through the i18n layer
   (`app/state/i18n.ts`); code identifiers stay English (see "Internationalization").
 

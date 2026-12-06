@@ -1,4 +1,4 @@
-import { computed, platform, Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 
 import { t } from "../state/i18n";
 import { createHover } from "../ui/hover";
@@ -16,7 +16,7 @@ export function ChatUserMessage(props: {
 }) {
 	const { message } = props;
 	const hover = createHover();
-	const reveal = () => !platform.desktop || hover.hovered();
+	const reveal = () => hover.hovered();
 	const hasText = () => Boolean(message().text.trim());
 	const images = () => message().images ?? [];
 	const hasImages = computed(() => images().length > 0);
@@ -26,11 +26,7 @@ export function ChatUserMessage(props: {
 	const showFooter = computed(() => hasText() || Boolean(message().time));
 	return (
 		<ConversationColumn
-			class={
-				platform.desktop && showFooter()
-					? "items-end pt-3 pb-0"
-					: "items-end py-3"
-			}
+			class={showFooter() ? "items-end pt-3 pb-0" : "items-end py-3"}
 		>
 			<View class="max-w-[70%] items-end gap-1.5" {...hover.props}>
 				{() =>

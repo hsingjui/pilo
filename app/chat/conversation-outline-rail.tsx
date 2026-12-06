@@ -2,7 +2,6 @@ import {
 	batch,
 	computed,
 	effect,
-	platform,
 	signal,
 	Text,
 	token,
@@ -61,8 +60,6 @@ export interface ConversationOutlineRailProps {
 }
 
 export function ConversationOutlineRail(props: ConversationOutlineRailProps) {
-	if (!platform.desktop) return null;
-
 	const layout = ConversationColumnLayout();
 	const viewport = signal({ width: 0, height: 0 });
 	const offset = signal(0);

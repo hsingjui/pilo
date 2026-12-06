@@ -1,4 +1,4 @@
-import { platform, signal, Text } from "nsh";
+import { signal, Text } from "nsh";
 
 import { formatLocalDateTime } from "@shared/format-date-time";
 import { Button } from "../ui/button";
@@ -35,8 +35,7 @@ export function ChatReplyTime(props: { time: string; endedAtMs?: number }) {
 						variant="ghost"
 						class="shrink-0 p-0"
 						style={{
-							height: chatFooterHeight(platform.desktop),
-							minWidth: platform.desktop ? undefined : 44,
+							height: chatFooterHeight,
 						}}
 						accessibilityLabel={detail()}
 						tooltip={open() ? undefined : textTooltip(detail)}

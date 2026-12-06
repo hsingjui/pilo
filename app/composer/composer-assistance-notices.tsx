@@ -10,7 +10,6 @@ export function ComposerAssistanceNotices(props: {
 	predictionUnavailable: () => boolean;
 	onDismissPrediction?: () => void;
 	onUndo?: () => void;
-	touch?: boolean;
 }) {
 	const { enhancement } = props;
 	return (
@@ -36,7 +35,7 @@ export function ComposerAssistanceNotices(props: {
 								testID="chat-composer-enhance-undo-action"
 								variant="ghost"
 								size="sm"
-								class={props.touch ? "min-h-11 px-2" : "h-6 px-2"}
+								class="h-6 px-2"
 								onPress={props.onUndo ?? enhancement.undo}
 							>
 								<Text class="font-sans text-xs font-medium text-foreground">
@@ -46,7 +45,7 @@ export function ComposerAssistanceNotices(props: {
 							<Button
 								variant="ghost"
 								size="icon"
-								class={props.touch ? "size-11 shrink-0" : "size-6"}
+								class="size-6"
 								accessibilityLabel={t("common.close")}
 								onPress={enhancement.dismissUndo}
 							>
@@ -75,7 +74,7 @@ export function ComposerAssistanceNotices(props: {
 						<Button
 							variant="ghost"
 							size="icon"
-							class={props.touch ? "size-11 shrink-0" : "-my-1 size-7 shrink-0"}
+							class="-my-1 size-7 shrink-0"
 							accessibilityLabel={t("common.close")}
 							onPress={props.onDismissPrediction}
 						>

@@ -2,7 +2,6 @@ import {
 	computed,
 	effect,
 	type JSX,
-	platform,
 	Scroll,
 	signal,
 	Text,
@@ -20,9 +19,6 @@ export function ChatActivityPreview(props: {
 	monospace?: boolean;
 	trigger: JSX.Element;
 }) {
-	// On touch screens, the row's press should still only run its own action.
-	if (!platform.desktop) return props.trigger;
-
 	const open = signal(false);
 	const hasText = computed(() => Boolean(props.text()));
 	effect(() => {

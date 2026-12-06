@@ -25,7 +25,7 @@ export function AppToastOverlay(props: AppToastStackProps) {
 				safeAreaTop: topInset,
 				safeAreaLeft: insets.left,
 				safeAreaRight: insets.right,
-				touch: Boolean(props.touch),
+				touch: false,
 			});
 		},
 		{
@@ -61,7 +61,6 @@ export function AppToastOverlay(props: AppToastStackProps) {
 						return (
 							<Toast
 								testID={`app-toast-${entry().id}`}
-								touch={props.touch}
 								transitionStatus={entry().status}
 								variant={toast.variant}
 								description={toasts.descriptionFor(
@@ -72,11 +71,7 @@ export function AppToastOverlay(props: AppToastStackProps) {
 									toast.actionLabel && (
 										<Button
 											testID={`app-toast-action-${entry().id}`}
-											class={
-												props.touch
-													? "shrink-0 min-h-10 rounded-(--pilo-mobile-radius-lg) px-3.5"
-													: "shrink-0 h-7 rounded-(--pilo-radius-lg) px-2.5"
-											}
+											class="shrink-0 h-7 rounded-(--pilo-radius-lg) px-2.5"
 											size="sm"
 											variant="default"
 											disabled={entry().status === "ending"}

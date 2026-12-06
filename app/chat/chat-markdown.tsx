@@ -1,14 +1,10 @@
 import {
-	cleanup,
 	computed,
-	effect,
 	Image,
 	openUrl,
-	platform,
 	signal,
 	Text,
 	token,
-	untracked,
 	View,
 	type Signal,
 } from "nsh";
@@ -34,7 +30,6 @@ import {
 } from "@shared/chat/chat-submission";
 import { fileBasename } from "@shared/chat/chat-tool-result";
 import { createStreamingMarkdownParser } from "@shared/chat/streaming-markdown-parser";
-import { createStreamingTextThrottle } from "@shared/chat/streaming-text-throttle";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 
 import { AppToaster } from "../ui/app-toasts";
@@ -223,22 +218,6 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 	);
 	const textKey = computed(() => props.textKey?.());
 	const isStreaming = computed(() => props.streaming?.() ?? false);
-	const web = platform.os === "web";
-	let renderedText = props.text;
-	if (web) {
-		const displayedText = signal(untracked(props.text));
-		const throttle = createStreamingTextThrottle({
-			onCommit: (next) => displayedText.set(next),
-		});
-		effect(() => {
-			const text = props.text();
-			const streaming = isStreaming();
-			const key = textKey();
-			untracked(() => throttle.push(text, streaming, key));
-		});
-		cleanup(() => throttle.dispose());
-		renderedText = displayedText;
-	}
 	const activeProject = computed(
 		() => props.project?.() ?? media.project?.() ?? null,
 	);
@@ -252,7 +231,7 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 		});
 	const document = computed<TextViewDocument>(() =>
 		parseStreamingDocument({
-			text: renderedText(),
+			text: props.text(),
 			streaming: isStreaming(),
 			key: textKey(),
 			annotate: Boolean(fileLinkHandler()),

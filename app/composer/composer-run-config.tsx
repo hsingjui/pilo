@@ -81,7 +81,7 @@ function SubTrigger(props: { label: () => string; value: () => string }) {
 	);
 }
 
-const useSidePopup = platform.desktop && platform.idiom !== "terminal";
+const useSidePopup = platform.idiom !== "terminal";
 
 function RunConfigSubmenu(
 	props: SubmenuProps & { anchor: () => Bounds | null; sidePopup?: boolean },
@@ -118,12 +118,10 @@ function RunConfigSubmenu(
 export function ComposerRunConfig(
 	props: ComposerRunConfigProps & {
 		toolbarWidth: () => number;
-		/** Uses 40px touch target and inline submenus for narrow / mobile web. */
-		touch?: boolean;
 	},
 ) {
 	const menuBounds = signal<Bounds | null>(null);
-	const sidePopup = useSidePopup && !props.touch;
+	const sidePopup = useSidePopup;
 	const selected = () => props.config()?.model ?? null;
 	const modelLabel = () => selected()?.name || selected()?.id || "—";
 	const thinking = () => props.config()?.thinkingLevel ?? null;
@@ -143,10 +141,7 @@ export function ComposerRunConfig(
 	const showThinkingInTrigger = computed(
 		() => thinkingPending() || (hasReasoning() && thinking() !== null),
 	);
-	const triggerStyle = () => {
-		const base = composerRunConfigStyle(props.toolbarWidth());
-		return props.touch ? { ...base, height: 40 } : base;
-	};
+	const triggerStyle = () => composerRunConfigStyle(props.toolbarWidth());
 	return (
 		<Menu
 			placement="top"
@@ -181,7 +176,7 @@ export function ComposerRunConfig(
 								: modelLabel()
 					}
 				>
-					<PiLogo size={props.touch ? 16 : chatPx(16)} />
+					<PiLogo size={chatPx(16)} />
 					{() =>
 						modelPending()
 							? untracked(() => (
@@ -294,10 +289,7 @@ export function ComposerRunConfig(
 										role="menuitemradio"
 										checked={thinking() === level}
 										indicatorClass="hidden"
-										class={classNames(
-											"min-w-40 justify-between",
-											props.touch && "min-h-11",
-										)}
+										class="min-w-40 justify-between"
 										onSelect={() => props.onThinking(level)}
 									>
 										<Text class="font-sans">{piThinkingLevelLabel(level)}</Text>

@@ -110,32 +110,6 @@ export type StartupTheme = Pick<
 >;
 const STARTUP_THEME_KEY = "pilo.startupTheme";
 
-function readBrowserStartupThemeSync(): string | null {
-	try {
-		const storage = (
-			globalThis as {
-				localStorage?: { getItem(key: string): string | null };
-			}
-		).localStorage;
-		return storage?.getItem(STARTUP_THEME_KEY) ?? null;
-	} catch {
-		return null;
-	}
-}
-
-function writeBrowserStartupThemeSync(value: string): void {
-	try {
-		const storage = (
-			globalThis as {
-				localStorage?: { setItem(key: string, value: string): void };
-			}
-		).localStorage;
-		storage?.setItem(STARTUP_THEME_KEY, value);
-	} catch {
-		// Ignore storage write failures in private/sandboxed browsing contexts.
-	}
-}
-
 function applyStartupThemeValue(
 	saved: StartupTheme | null,
 	options?: {
@@ -173,19 +147,6 @@ function applyStartupThemeValue(
 }
 
 /**
- * Synchronously applies the last saved startup theme from browser `localStorage`
- * when available, avoiding an async WASM Storage round-trip on Web cold start.
- */
-export function showStartupThemeSync(options?: {
-	schemeOverride?: Theme;
-	uiTextScale?: number;
-	codeFontSize?: number;
-}): StartupTheme | null {
-	const saved = parseStartupTheme(readBrowserStartupThemeSync());
-	return applyStartupThemeValue(saved, options);
-}
-
-/**
  * Shows the theme the last run saved, so a launch or reload does not flash
  * the default theme before the Host's settings arrive.
  */
@@ -194,10 +155,7 @@ export async function showStartupTheme(options?: {
 	uiTextScale?: number;
 	codeFontSize?: number;
 }): Promise<StartupTheme | null> {
-	const syncRaw = readBrowserStartupThemeSync();
-	const raw =
-		syncRaw ?? (await Storage.getItem(STARTUP_THEME_KEY).catch(() => null));
-	if (syncRaw === null && raw) writeBrowserStartupThemeSync(raw);
+	const raw = await Storage.getItem(STARTUP_THEME_KEY).catch(() => null);
 	return applyStartupThemeValue(parseStartupTheme(raw), options);
 }
 
@@ -283,7 +241,6 @@ export function followSavedAppearance(
 	effect(() => {
 		const saved = startupTheme();
 		if (!saved) return;
-		writeBrowserStartupThemeSync(saved);
 		void Storage.setItem(STARTUP_THEME_KEY, saved).catch((error: unknown) => {
 			console.warn("Failed to save the startup theme", error);
 		});

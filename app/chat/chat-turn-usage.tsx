@@ -1,12 +1,4 @@
-import {
-	computed,
-	platform,
-	reduceMotion,
-	signal,
-	Text,
-	token,
-	View,
-} from "nsh";
+import { computed, reduceMotion, signal, Text, token, View } from "nsh";
 
 import type { TokenUsage } from "@shared/api/token-usage";
 import { formatCompactTokens, formatCost } from "@shared/format-numbers";
@@ -15,7 +7,6 @@ import { t } from "../state/i18n";
 import { focusRingStyle } from "../ui/focus-ring-style";
 import { HoverCard } from "../ui/hover-card";
 import { Icon } from "../ui/icon";
-import { Popover } from "../ui/popover";
 import { chatMetadataText, chatPx } from "./layout";
 
 function UsageDetails(props: { usage: TokenUsage }) {
@@ -99,10 +90,10 @@ function UsageDetails(props: { usage: TokenUsage }) {
 export function ChatTurnUsage(props: { usage: TokenUsage }) {
 	const open = signal(false);
 	const total = () => formatCompactTokens(props.usage.total);
-	const UsageCard = platform.desktop ? HoverCard : Popover;
 	return (
-		<UsageCard
-			{...(platform.desktop ? { openDelay: 0, closeDelay: 150 } : {})}
+		<HoverCard
+			openDelay={0}
+			closeDelay={150}
 			open={open()}
 			onOpenChange={({ open: next }) => open.set(next)}
 			placement="top"
@@ -124,7 +115,6 @@ export function ChatTurnUsage(props: { usage: TokenUsage }) {
 					focusable
 					class="shrink-0 flex-row items-center rounded-(--pilo-radius-sm)"
 					style={{ gap: chatPx(4) }}
-					hitSlop={platform.desktop ? undefined : 14}
 					focusVisibleStyle={focusRingStyle(
 						token("ring"),
 						undefined,
@@ -134,9 +124,9 @@ export function ChatTurnUsage(props: { usage: TokenUsage }) {
 							opacity: 100,
 						},
 					)}
-					onFocus={platform.desktop ? () => open.set(true) : undefined}
-					onBlur={platform.desktop ? () => open.set(false) : undefined}
-					onPress={platform.desktop ? () => open.set(true) : undefined}
+					onFocus={() => open.set(true)}
+					onBlur={() => open.set(false)}
+					onPress={() => open.set(true)}
 				>
 					<Icon
 						name="Coins"
@@ -154,6 +144,6 @@ export function ChatTurnUsage(props: { usage: TokenUsage }) {
 			}
 		>
 			<UsageDetails usage={props.usage} />
-		</UsageCard>
+		</HoverCard>
 	);
 }

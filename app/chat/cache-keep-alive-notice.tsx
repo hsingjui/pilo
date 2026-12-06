@@ -29,8 +29,6 @@ export function CacheKeepAliveNotice(props: {
 	status: () => CacheKeepAliveStatus | null;
 	/** 显式停止/暂停本次保活（停止后台计费），与仅隐藏提示区分。 */
 	onPause?: () => void;
-	/** Touch/mobile layout with larger tap targets. */
-	touch?: boolean;
 }) {
 	const dismissed = signal(false);
 	const visible = signal(false);
@@ -113,9 +111,7 @@ export function CacheKeepAliveNotice(props: {
 						testID="chat-cache-keep-alive-pause"
 						variant="ghost"
 						size="sm"
-						class={
-							props.touch ? "min-h-10 shrink-0 px-2.5" : "h-6 shrink-0 px-2"
-						}
+						class="h-6 shrink-0 px-2"
 						onPress={props.onPause}
 					>
 						<Text class="font-sans text-xs text-foreground/80">
@@ -127,10 +123,7 @@ export function CacheKeepAliveNotice(props: {
 					testID="chat-cache-keep-alive-hide"
 					variant="ghost"
 					size="icon"
-					class={
-						props.touch ? "-my-1.5 h-8 w-10 shrink-0" : "-my-1 size-7 shrink-0"
-					}
-					hitSlop={props.touch ? { top: 4, bottom: 4 } : undefined}
+					class="-my-1 size-7 shrink-0"
 					accessibilityLabel={
 						activeKeepAlive()
 							? t("settings.cacheKeepAliveHideHint")

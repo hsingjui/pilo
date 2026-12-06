@@ -6,12 +6,10 @@
 
 ## Compiler Config
 
-`tsconfig.json`: `strict: true`, `noUnusedLocals`, `noUnusedParameters`,
-`noFallthroughCasesInSwitch`, `isolatedModules`, `noEmit`, JSX `react-jsx`.
-Path alias: `@/*` → `./src/*`. The project type-checks via `tsc` inside
-`pnpm build` locally and in CI. TypeScript checking stays outside the
-pre-commit hook to keep commits fast; use `pnpm exec tsc --noEmit` for a
-standalone check without a Vite build (there is no separate `typecheck` script).
+`web/tsconfig.json` and `shared/tsconfig.json`: `strict: true`, `noUnusedLocals`, `noUnusedParameters`,
+`noFallthroughCasesInSwitch`, `isolatedModules`, `noEmit`, JSX `react-jsx` (for `web/`).
+Path aliases: `@shared/*` → `./shared/*`, `@pilo-reactive` → `./web/src/reactive/index.ts`.
+Type-checking runs via `tsc -p shared && tsc -p web` inside `pnpm check` and `pnpm build`.
 
 ## Conventions
 
@@ -30,13 +28,6 @@ export type ChatMessage =
 - Types live next to the logic they describe (`conversation-types.ts`,
   `chat-runtime-types.ts`) and are imported with `import type { ... }` when
   used only as types.
-- Backend mirrors are declared on the frontend for every `invoke` call; give
-  `invoke<Result>` an explicit type argument:
-
-```ts
-return invoke<SessionIndexEntry[]>("session_list", { projectId });
-```
-
 - Prefer `readonly T[]` for inputs that must not be mutated
   (`initialImages?: readonly ChatImageAttachment[]`).
 - `as` casts are rare. The few in the codebase are at third-party library
@@ -55,5 +46,5 @@ return invoke<SessionIndexEntry[]>("session_list", { projectId });
 - Non-null assertion `!` on values that can legitimately be absent.
 - `enum` — use string-literal union types.
 - Duplicating backend types by hand where a shared protocol type exists
-  (`crates/pilo-protocol`); when unavoidable, keep the mirror minimal and next
-  to its client function in `web/lib`.
+  (`crates/pilo-protocol` / `shared/api/host-api.generated.ts`); keep protocol
+  types generated or in `shared/api/`.

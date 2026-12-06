@@ -547,15 +547,15 @@ mod tests {
                     bytes: bytes::Bytes::from_static(b"{}"),
                     mime_type: "application/manifest+json".into(),
                 }),
-                "app.50797f7b13.js" => Some(crate::web_assets::WebAsset {
-                    bytes: bytes::Bytes::from_static(b"console.log('nsh');"),
+                "assets/app.50797f7b13.js" => Some(crate::web_assets::WebAsset {
+                    bytes: bytes::Bytes::from_static(b"console.log('pilo');"),
                     mime_type: "application/javascript".into(),
                 }),
-                "nsh.04f05f7ecb.wasm" => Some(crate::web_assets::WebAsset {
+                "assets/engine.04f05f7ecb.wasm" => Some(crate::web_assets::WebAsset {
                     bytes: bytes::Bytes::from_static(b"wasm"),
                     mime_type: "application/wasm".into(),
                 }),
-                "browser.b998e17dc5/runtime.js" => Some(crate::web_assets::WebAsset {
+                "chunks.b998e17dc5/runtime.js" => Some(crate::web_assets::WebAsset {
                     bytes: bytes::Bytes::from_static(b"export {};"),
                     mime_type: "application/javascript".into(),
                 }),
@@ -570,7 +570,7 @@ mod tests {
         fn get_precompressed(&self, path: &str, extension: &str) -> Option<WebAsset> {
             let mime_type = match path {
                 "index.html" => "text/html",
-                "nsh.04f05f7ecb.wasm" => "application/wasm",
+                "assets/engine.04f05f7ecb.wasm" => "application/wasm",
                 _ => return None,
             };
             match extension {
@@ -605,9 +605,9 @@ mod tests {
         }
 
         for path in [
-            "/app.50797f7b13.js",
-            "/nsh.04f05f7ecb.wasm",
-            "/browser.b998e17dc5/runtime.js",
+            "/assets/app.50797f7b13.js",
+            "/assets/engine.04f05f7ecb.wasm",
+            "/chunks.b998e17dc5/runtime.js",
             "/icons/192.1b09b59f5c.png",
         ] {
             let response = serve_asset(
@@ -637,8 +637,7 @@ mod tests {
             "/api/missing",
             "/assets/missing.js",
             "/icons/missing.png",
-            "/facades/missing.js",
-            "/browser.b998e17dc5/missing.js",
+            "/chunks.b998e17dc5/missing.js",
             "/missing.js",
         ] {
             assert_eq!(
@@ -704,18 +703,18 @@ mod tests {
         assert_ne!(raw.headers()[header::ETAG], tag);
 
         headers.insert(header::ACCEPT_ENCODING, "br, identity;q=0".parse().unwrap());
-        let wasm = get("/nsh.04f05f7ecb.wasm", &headers);
+        let wasm = get("/assets/engine.04f05f7ecb.wasm", &headers);
         assert_eq!(wasm.headers()[header::CONTENT_ENCODING], "br");
         assert_eq!(
             wasm.headers()[header::CACHE_CONTROL],
             "public, max-age=31536000, immutable"
         );
         assert_eq!(
-            get("/app.50797f7b13.js", &headers).status(),
+            get("/assets/app.50797f7b13.js", &headers).status(),
             StatusCode::NOT_ACCEPTABLE
         );
         assert_eq!(
-            get("/app.00000000.js", &headers).status(),
+            get("/assets/app.00000000.js", &headers).status(),
             StatusCode::NOT_FOUND
         );
     }
@@ -727,8 +726,7 @@ mod tests {
         assert!(allows_spa_fallback("sessions/abc"));
         assert!(!allows_spa_fallback("assets/missing.js"));
         assert!(!allows_spa_fallback("icons/missing.png"));
-        assert!(!allows_spa_fallback("facades/missing.js"));
-        assert!(!allows_spa_fallback("browser.b998e17dc5/runtime.js"));
+        assert!(!allows_spa_fallback("chunks.b998e17dc5/runtime.js"));
         assert!(!allows_spa_fallback("manifest.webmanifest"));
         assert!(!allows_spa_fallback("api/v1/missing"));
     }
@@ -749,11 +747,11 @@ mod tests {
             "public, max-age=31536000, immutable"
         );
         assert_eq!(
-            asset_cache_control("app.50797f7b13.js"),
+            asset_cache_control("assets/app.50797f7b13.js"),
             "public, max-age=31536000, immutable"
         );
         assert_eq!(
-            asset_cache_control("nsh.04f05f7ecb.wasm"),
+            asset_cache_control("assets/engine.04f05f7ecb.wasm"),
             "public, max-age=31536000, immutable"
         );
         assert_eq!(
@@ -761,11 +759,7 @@ mod tests {
             "public, max-age=31536000, immutable"
         );
         assert_eq!(
-            asset_cache_control("browser.b998e17dc5/runtime.js"),
-            "public, max-age=31536000, immutable"
-        );
-        assert_eq!(
-            asset_cache_control("facades/nsh.7433008113.js"),
+            asset_cache_control("chunks.b998e17dc5/runtime.js"),
             "public, max-age=31536000, immutable"
         );
         assert_eq!(

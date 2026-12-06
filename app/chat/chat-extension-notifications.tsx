@@ -26,7 +26,6 @@ const NOTIFICATION_STYLE: Record<
 export function ChatExtensionNotifications(props: {
 	ui: ChatExtensionUi;
 	sessionKey: Accessor<string | null>;
-	touch?: boolean;
 }) {
 	const items = () => props.ui.notifications(props.sessionKey() ?? undefined);
 
@@ -54,7 +53,6 @@ export function ChatExtensionNotifications(props: {
 							<ExtensionNotificationRow
 								notification={notification}
 								bordered={index > 0}
-								touch={props.touch}
 								onDismiss={() => props.ui.dismissNotification(notification.id)}
 							/>
 						))}
@@ -68,7 +66,6 @@ export function ChatExtensionNotifications(props: {
 function ExtensionNotificationRow(props: {
 	notification: ExtensionNotification;
 	bordered: boolean;
-	touch?: boolean;
 	onDismiss: () => void;
 }) {
 	const style = NOTIFICATION_STYLE[props.notification.type];
@@ -94,15 +91,9 @@ function ExtensionNotificationRow(props: {
 				testID="chat-extension-notification-dismiss"
 				variant="ghost"
 				size="icon"
-				class={
-					props.touch ? "-my-1.5 h-9 w-9 shrink-0" : "-my-1 size-7 shrink-0"
-				}
+				class="-my-1 size-7 shrink-0"
 				accessibilityLabel={t("chat.closePluginNotifications")}
-				tooltip={
-					props.touch
-						? undefined
-						: textTooltip(() => t("chat.closePluginNotifications"))
-				}
+				tooltip={textTooltip(() => t("chat.closePluginNotifications"))}
 				onPress={props.onDismiss}
 			>
 				<Icon name="X" size={14} color={token("muted-foreground")} />

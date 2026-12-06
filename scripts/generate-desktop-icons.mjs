@@ -21,7 +21,7 @@ const shapeAttributes = {
 	polyline: ["points"],
 };
 
-/** Icons declared for the nsh desktop and web apps. */
+/** Icons declared for the nsh desktop app. */
 function readSourceIcons() {
 	return JSON.parse(
 		readFileSync(

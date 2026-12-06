@@ -1,4 +1,4 @@
-import { computed, platform, Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 
 import { hasTokenUsage } from "@shared/api/token-usage";
 import {
@@ -202,7 +202,7 @@ export function ChatAssistantMessage(props: {
 	});
 	return (
 		<ConversationColumn
-			class={platform.desktop && showFooter() ? "pt-3 pb-0" : "py-3"}
+			class={showFooter() ? "pt-3 pb-0" : "py-3"}
 			{...hover.props}
 		>
 			{props.body ? (
@@ -251,9 +251,8 @@ export function ChatAssistantMessage(props: {
 						class="flex-row flex-wrap items-center transition-opacity duration-150"
 						style={{
 							gap: chatPx(8),
-							marginTop: platform.desktop ? 0 : chatPx(2),
-							minHeight: chatFooterHeight(platform.desktop),
-							opacity: !platform.desktop || hover.hovered() ? 1 : 0,
+							minHeight: chatFooterHeight,
+							opacity: hover.hovered() ? 1 : 0,
 						}}
 						focusWithinStyle={{ opacity: 1 }}
 					>
@@ -262,14 +261,11 @@ export function ChatAssistantMessage(props: {
 							style={{ display: hasCopyText() || canFork() ? "flex" : "none" }}
 						>
 							{() =>
-								hasCopyText() ? (
-									<ChatCopyButton compact text={copyText} />
-								) : null
+								hasCopyText() ? <ChatCopyButton text={copyText} /> : null
 							}
 							{() =>
 								canFork() ? (
 									<ChatMessageAction
-										compact
 										testID={`fork:${message().id}`}
 										disabled={
 											(props.forkDisabled?.() ?? false) ||

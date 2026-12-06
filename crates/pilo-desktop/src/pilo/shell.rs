@@ -643,39 +643,39 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let root = data.path().join("webui");
         std::fs::create_dir(&root).unwrap();
-        let hashed = root.join("nsh.0123456789abcdef.wasm");
-        std::fs::write(&hashed, b"cached wasm").unwrap();
-        let plain = root.join("nsh.wasm");
-        std::fs::write(&plain, b"plain wasm").unwrap();
+        let hashed = root.join("app.0123456789abcdef.js");
+        std::fs::write(&hashed, b"cached js").unwrap();
+        let plain = root.join("app.js");
+        std::fs::write(&plain, b"plain js").unwrap();
         let assets = ShellWebAssets::new(root);
 
         assert_eq!(
             assets
-                .get("nsh.0123456789abcdef.wasm")
+                .get("app.0123456789abcdef.js")
                 .unwrap()
                 .bytes
                 .as_ref(),
-            b"cached wasm"
+            b"cached js"
         );
         std::fs::remove_file(&hashed).unwrap();
         assert_eq!(
             assets
-                .get("nsh.0123456789abcdef.wasm")
+                .get("app.0123456789abcdef.js")
                 .unwrap()
                 .bytes
                 .as_ref(),
-            b"cached wasm"
+            b"cached js"
         );
 
-        assert!(assets.get("nsh.wasm").is_some());
+        assert!(assets.get("app.js").is_some());
         std::fs::remove_file(&plain).unwrap();
-        assert!(assets.get("nsh.wasm").is_none());
+        assert!(assets.get("app.js").is_none());
     }
 
     #[test]
     fn web_assets_keeps_sidecar_mime_type_independent_of_cache_order() {
-        let wasm = "nsh.0123456789abcdef.wasm";
-        let gzip = "nsh.0123456789abcdef.wasm.gz";
+        let wasm = "engine.0123456789abcdef.wasm";
+        let gzip = "engine.0123456789abcdef.wasm.gz";
         for order in [[false, true], [true, false]] {
             let data = tempfile::tempdir().unwrap();
             let sidecar = data.path().join(gzip);

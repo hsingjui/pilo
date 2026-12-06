@@ -1,4 +1,4 @@
-import { type JSX, platform, Text, token } from "nsh";
+import { type JSX, Text, token } from "nsh";
 
 import { Button } from "../ui/button";
 import { Foreground } from "../ui/foreground";
@@ -11,15 +11,12 @@ export function ChatMessageAction(props: {
 	label: string;
 	testID?: string;
 	disabled?: boolean;
-	compact?: boolean;
 	visible?: boolean;
 	onPress: () => void;
 	children?: JSX.Element;
 }) {
 	const hover = createHover();
-	const size = chatFooterHeight(platform.desktop);
-	const width =
-		props.compact && platform.os === "web" ? Math.min(size, 32) : size;
+	const size = chatFooterHeight;
 	return (
 		<Button
 			testID={props.testID}
@@ -27,7 +24,7 @@ export function ChatMessageAction(props: {
 			size="icon"
 			class="rounded-(--pilo-radius-md) transition-opacity duration-100"
 			style={{
-				width,
+				width: size,
 				height: size,
 				opacity: props.visible === false ? 0 : 1,
 			}}

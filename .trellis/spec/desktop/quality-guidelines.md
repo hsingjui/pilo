@@ -2,8 +2,8 @@
 
 ## 迁移协作规则
 
-- 迁移功能验证以 macOS 为主；发布构建覆盖的平台见 [nsh 发版说明](../../../app/README.md#release-builds)。Tauri 壳与 React 前端均已从仓库移除，桌面端（`App.tsx` + `app/`）和 Remote WebUI（`web/`）统一基于 nsh 实现。范围见[迁移 PRD](../../tasks/11-19-nsh-desktop-migration/prd.md)和[功能对齐清单](../../tasks/11-19-nsh-desktop-migration/feature-parity.md)；清单里的「Tauri 基线」链接指向删除前的提交，需要时用 git 历史查看。
-- 用户可见的功能改动按需同步两端：桌面端与共用界面写在 `app/`，Remote WebUI 写在 `web/`，与界面无关的纯 TypeScript 逻辑放进 `shared/`。
+- 迁移功能验证以 macOS 为主；发布构建覆盖的平台见 [nsh 发版说明](../../../app/README.md#release-builds)。桌面端（`App.tsx` + `app/`）基于 nsh 实现，Remote WebUI（`web/src/`）基于 React 19 + Vite + Tailwind CSS 实现，两端共用 `app/state/`、`app/client/` 与 `shared/`。
+- 用户可见的功能改动按需同步两端：桌面端界面写在 `app/`，Remote WebUI 写在 `web/src/`，与界面无关的纯 TypeScript 逻辑放进 `shared/`。
 - 运行时位于 `crates/pilo-runtime`（数据模型在 `crates/pilo-domain`），壳只做适配，见[目录与边界](./directory-structure.md#原生模块边界)。
 - 每个功能完成后立即充分测试并提交，不攒文件合并成一次提交；测试覆盖实际正常、空态和失败行为。
 - nsh 交付分别运行 headless 与 macOS 原生测试；浏览器回归单独验证，结果按功能记录提交、测试、证据。验收项目见[功能对齐清单](../../tasks/11-19-nsh-desktop-migration/feature-parity.md)，测试分层见[迁移设计](../../tasks/11-19-nsh-desktop-migration/design.md#10-测试)。

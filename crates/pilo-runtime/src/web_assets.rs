@@ -13,7 +13,7 @@ pub trait WebAssets: Send + Sync {
     }
 }
 
-/// Matches nsh's fingerprinted filenames (`app.50797f7b13.js`, `browser.b998e17dc5`, `192.1b09b59f5c.png`).
+/// Matches fingerprinted static asset filenames (e.g. `assets/index.50797f7b13.js`, `icons/192.1b09b59f5c.png`).
 pub fn path_has_content_hash(path: &str) -> bool {
     path.split('/').any(|segment| {
         segment

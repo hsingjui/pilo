@@ -28,7 +28,6 @@ export { ChatExtensionUi } from "./chat-extension-ui";
 export function ChatExtensionPrompt(props: {
 	ui: ChatExtensionUi;
 	sessionKey: Accessor<string | null>;
-	availableHeight?: Accessor<number>;
 	inputFontSize?: Accessor<number>;
 	disabled?: Accessor<boolean>;
 }) {
@@ -47,7 +46,6 @@ const SPLIT_PREVIEW_MIN_WIDTH = 520;
 function ExtensionPrompt(props: {
 	ui: ChatExtensionUi;
 	dialog: PendingDialog;
-	availableHeight?: Accessor<number>;
 	inputFontSize?: Accessor<number>;
 	disabled?: Accessor<boolean>;
 }) {
@@ -115,10 +113,7 @@ function ExtensionPrompt(props: {
 		respond(
 			request.method === "confirm" ? { confirmed: true } : { value: value() },
 		);
-	const touch = Boolean(props.availableHeight);
-	const actionClass = touch ? "min-h-11" : "min-h-8";
-	const scrollMaxHeight = () =>
-		Math.min(240, (props.availableHeight?.() ?? windowSize().height) * 0.3);
+	const scrollMaxHeight = () => Math.min(240, windowSize().height * 0.3);
 	return (
 		<View
 			testID="chat-extension-prompt"
@@ -146,17 +141,13 @@ function ExtensionPrompt(props: {
 				<Button
 					variant="ghost"
 					size="icon"
-					class={touch ? "size-11 shrink-0" : "size-7 shrink-0"}
+					class="size-7 shrink-0"
 					accessibilityLabel={t("common.cancel")}
-					tooltip={touch ? undefined : textTooltip(() => t("common.cancel"))}
+					tooltip={textTooltip(() => t("common.cancel"))}
 					disabled={disabled()}
 					onPress={cancel}
 				>
-					<Icon
-						name="X"
-						size={touch ? 16 : 14}
-						color={token("muted-foreground")}
-					/>
+					<Icon name="X" size={14} color={token("muted-foreground")} />
 				</Button>
 			</View>
 			<View
@@ -187,8 +178,7 @@ function ExtensionPrompt(props: {
 										variant="ghost"
 										size="sm"
 										class={classNames(
-											"h-auto min-w-0 justify-start px-2 py-1.5",
-											actionClass,
+											"h-auto min-h-8 min-w-0 justify-start px-2 py-1.5",
 											splitPreview() && previewOption() === index && "bg-hover",
 										)}
 										accessibilityLabel={value}
@@ -288,7 +278,7 @@ function ExtensionPrompt(props: {
 					{request.method !== "select" ? (
 						<Button
 							size="sm"
-							class={actionClass}
+							class="min-h-8"
 							disabled={disabled()}
 							onPress={confirm}
 						>

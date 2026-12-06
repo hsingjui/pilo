@@ -268,13 +268,10 @@ export function showToast(toasts: AppToasts | null, toast: AppToast): void {
 
 export interface AppToastStackProps {
 	toasts: AppToasts;
-	/** Touch/mobile presentation: safe-area aware, responsive width, visible close button, upward swipe dismiss. */
-	touch?: boolean;
-	/** Override top safe-area inset (e.g. `MobileViewport().safeAreaTop`). */
 	topInset?: Accessor<number> | number;
 }
 
-/** The stack at the window's top center, as React's Sonner. */
+/** The stack at the window's top center. */
 export function AppToastStack(props: AppToastStackProps) {
 	const { toasts } = props;
 	const hasToasts = computed(() => toasts.entries().length > 0);
@@ -285,11 +282,7 @@ export function AppToastStack(props: AppToastStackProps) {
 		if (!loaded) return null;
 		const { AppToastOverlay } = loaded;
 		return untracked(() => (
-			<AppToastOverlay
-				toasts={toasts}
-				touch={props.touch}
-				topInset={props.topInset}
-			/>
+			<AppToastOverlay toasts={toasts} topInset={props.topInset} />
 		));
 	};
 }

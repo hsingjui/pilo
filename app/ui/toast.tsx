@@ -28,8 +28,6 @@ export interface ToastProps extends BaseToastProps {
 	icon?: JSX.Element;
 	closeButton?: boolean;
 	closeLabel?: string;
-	/** Touch/mobile presentation: mobile radius, upward swipe dismiss, always-visible close control. */
-	touch?: boolean;
 }
 
 export function Toast(props: ToastProps) {
@@ -39,8 +37,6 @@ export function Toast(props: ToastProps) {
 		"startingClass",
 		"endingClass",
 		"swipingClass",
-		"swipeDirection",
-		"swipeThreshold",
 		"children",
 		"variant",
 		"description",
@@ -48,7 +44,6 @@ export function Toast(props: ToastProps) {
 		"icon",
 		"closeButton",
 		"closeLabel",
-		"touch",
 		"onDismissRequest",
 	]);
 	const variant = () => variants[local.variant ?? "default"];
@@ -56,23 +51,9 @@ export function Toast(props: ToastProps) {
 	return (
 		<BaseToast
 			{...rest}
-			swipeDirection={
-				local.swipeDirection === undefined
-					? local.touch
-						? "up"
-						: undefined
-					: local.swipeDirection
-			}
-			swipeThreshold={local.swipeThreshold ?? (local.touch ? 28 : undefined)}
 			onDismissRequest={local.onDismissRequest}
 			class={classNames(
-				"group flex-row items-center gap-2.5 border border-border/80 bg-popover text-popover-foreground font-sans text-sm text-(length:--pilo-ui-text-sm) leading-snug",
-				local.touch && local.closeButton !== false && local.onDismissRequest
-					? "pl-3.5 pr-2"
-					: "px-3.5",
-				local.touch
-					? "rounded-(--pilo-mobile-radius-xl) py-1.5"
-					: "rounded-(--pilo-radius-xl) py-2.5",
+				"group flex-row items-center gap-2.5 rounded-(--pilo-radius-xl) border border-border/80 bg-popover px-3.5 py-2.5 text-popover-foreground font-sans text-sm text-(length:--pilo-ui-text-sm) leading-snug",
 				local.class,
 			)}
 			style={[
@@ -108,8 +89,7 @@ export function Toast(props: ToastProps) {
 			{() =>
 				local.closeButton !== false && local.onDismissRequest ? (
 					<ToastCloseButton
-						touch={local.touch}
-						class={local.touch ? "-my-2" : "-my-1"}
+						class="-my-1"
 						accessibilityLabel={local.closeLabel ?? "Dismiss notification"}
 						onPress={local.onDismissRequest}
 					/>

@@ -488,7 +488,6 @@ export function ChatComposer(props: ChatComposerProps) {
 	);
 
 	const showFocusHint = () =>
-		platform.desktop &&
 		!focused() &&
 		!ghostText() &&
 		!disabled() &&

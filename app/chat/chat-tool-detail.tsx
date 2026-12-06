@@ -1,4 +1,4 @@
-import { computed, Image, platform, Scroll, Text, token, View } from "nsh";
+import { computed, Image, Scroll, Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 
 import type { ToolCallActivity } from "@shared/chat/chat-activity-types";
@@ -154,8 +154,7 @@ export function ChatToolDetail(props: {
 		const text = flat.needsRawFallback ? formatUnknown(result) : flat.text;
 		return {
 			...flat,
-			text:
-				platform.os === "web" ? text.replace(/^(?:[ \t]*\r?\n)+/, "") : text,
+			text,
 		};
 	});
 	const detailText = computed(() =>
