@@ -274,7 +274,7 @@ async fn asset(state: RemoteHttpState, uri: Uri, method: Method, headers: Header
 
 fn accepts_sidecars(path: &str) -> bool {
     path == "index.html"
-        || (path_has_content_hash(path)
+        || ((path.starts_with("assets/") || path_has_content_hash(path))
             && matches!(
                 path.rsplit_once('.'),
                 Some((_, "wasm" | "js" | "css" | "bin"))
@@ -551,6 +551,10 @@ mod tests {
                     bytes: bytes::Bytes::from_static(b"console.log('pilo');"),
                     mime_type: "application/javascript".into(),
                 }),
+                "assets/RemoteWorkspace-Dfg8vX-l.js" => Some(crate::web_assets::WebAsset {
+                    bytes: bytes::Bytes::from_static(b"export function RemoteWorkspace() {}"),
+                    mime_type: "application/javascript".into(),
+                }),
                 "assets/engine.04f05f7ecb.wasm" => Some(crate::web_assets::WebAsset {
                     bytes: bytes::Bytes::from_static(b"wasm"),
                     mime_type: "application/wasm".into(),
@@ -570,6 +574,7 @@ mod tests {
         fn get_precompressed(&self, path: &str, extension: &str) -> Option<WebAsset> {
             let mime_type = match path {
                 "index.html" => "text/html",
+                "assets/RemoteWorkspace-Dfg8vX-l.js" => "application/javascript",
                 "assets/engine.04f05f7ecb.wasm" => "application/wasm",
                 _ => return None,
             };
@@ -707,6 +712,14 @@ mod tests {
         assert_eq!(wasm.headers()[header::CONTENT_ENCODING], "br");
         assert_eq!(
             wasm.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        let vite_chunk = get("/assets/RemoteWorkspace-Dfg8vX-l.js", &headers);
+        assert_eq!(vite_chunk.status(), StatusCode::OK);
+        assert_eq!(vite_chunk.headers()[header::CONTENT_ENCODING], "br");
+        assert_eq!(vite_chunk.headers()[header::VARY], "Accept-Encoding");
+        assert_eq!(
+            vite_chunk.headers()[header::CACHE_CONTROL],
             "public, max-age=31536000, immutable"
         );
         assert_eq!(

@@ -59,9 +59,10 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 	process.on(signal, () => shutdown(0));
 }
 
-function start(command, args, onExit = shutdown, onStdoutLine) {
+function start(command, args, onExit = shutdown, onStdoutLine, env) {
 	const child = spawn(command, args, {
 		cwd: root,
+		env: env ? { ...process.env, ...env } : process.env,
 		stdio: onStdoutLine ? ["inherit", "pipe", "inherit"] : "inherit",
 		detached: process.platform !== "win32",
 	});
@@ -90,12 +91,15 @@ function publishWebUi(stagingDir) {
 	// Keep old hashed assets available and publish the new entry only after its assets.
 	fs.cpSync(stagingDir, outDir, {
 		recursive: true,
-		filter: (source) => source !== index,
+		filter: (source) =>
+			source !== index && source !== `${index}.br` && source !== `${index}.gz`,
 	});
 	fs.copyFileSync(
 		path.join(root, "scripts", reloadFile),
 		path.join(outDir, reloadFile),
 	);
+	fs.rmSync(path.join(outDir, "index.html.br"), { force: true });
+	fs.rmSync(path.join(outDir, "index.html.gz"), { force: true });
 	const nextIndex = path.join(outDir, "index.html.tmp");
 	fs.writeFileSync(nextIndex, html.replace("</body>", `${reloadTag}\n</body>`));
 	fs.renameSync(nextIndex, path.join(outDir, "index.html"));
@@ -142,6 +146,8 @@ function startDesktopWithWeb() {
 				}
 				if (pending) rebuild();
 			},
+			undefined,
+			{ PILO_WEB_DEV: "1" },
 		);
 	};
 
