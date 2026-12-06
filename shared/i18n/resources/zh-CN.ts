@@ -207,8 +207,14 @@ const zhCN = {
 		remoteUpdateAction: "更新",
 		remoteConnecting: "正在连接 Pilo…",
 		remotePairRequired: "请在电脑端 Pilo 中打开远程访问并扫描二维码。",
-		remoteAuthorizationExpired:
-			"该设备认证已过期，请重新扫描 Pilo 中的二维码。",
+		remoteAuthTitle: "连接此设备",
+		remoteAuthExpiredTitle: "设备认证已过期",
+		remoteAuthSubtitle:
+			"此浏览器尚未获得访问权限，请通过电脑端 Pilo 完成配对。",
+		remoteAuthExpiredSubtitle:
+			"当前设备的授权已失效，请重新从电脑端 Pilo 配对。",
+		remoteAuthStepOpenDesktop: "在电脑端打开 Pilo 的「设置 › 远程访问」",
+		remoteAuthStepScanOrOpen: "扫描二维码，或直接打开配对链接",
 		remoteAuthorizationExpiring: "该设备认证即将过期",
 		remoteAuthorizationExpiresAt: "将于 {{date}} 过期",
 		remoteAuthorizationRenew: "续期",
@@ -245,9 +251,6 @@ const zhCN = {
 		remotePairingComplete: "当前地址已认证",
 		remotePairingContinue: "认证其他地址",
 		remoteOpenPilo: "进入 Pilo",
-		remoteManualTokenToggle: "已有设备令牌？手动输入",
-		remoteManualTokenPlaceholder: "粘贴设备令牌…",
-		remoteManualTokenInvalid: "设备令牌无效或已过期，请检查后重试。",
 		remotePairingAddressUsed:
 			"此地址已被另一请求配对。如果当前浏览器已有授权，可直接打开；否则请重新扫码。",
 		remotePairingStorageUnavailable:

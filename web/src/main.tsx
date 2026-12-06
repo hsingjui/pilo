@@ -23,8 +23,6 @@ import {
 	clearRemoteDeviceToken,
 	readRemoteDeviceTokenSync,
 	resolveCurrentPageUrl,
-	saveRemoteDeviceToken,
-	verifyRemoteToken,
 } from "./remote/browser";
 import { initWebThemeController } from "./remote/theme";
 import { initWebViewportController } from "./remote/viewport";
@@ -108,8 +106,6 @@ function App() {
 		isPairing ? null : readRemoteDeviceTokenSync(),
 	);
 	const [authExpired, setAuthExpired] = useState(false);
-	const [authError, setAuthError] = useState<string | null>(null);
-	const [submittingToken, setSubmittingToken] = useState(false);
 	const localeReady = useSignal(isAppLocaleReady);
 
 	useEffect(() => {
@@ -142,44 +138,14 @@ function App() {
 
 	const handleAuthExpired = useCallback(() => {
 		setAuthExpired(true);
-		setAuthError(null);
 		setToken(null);
 		void clearRemoteDeviceToken();
 	}, []);
 
 	const handleSignOut = useCallback(() => {
 		setAuthExpired(false);
-		setAuthError(null);
 		setToken(null);
 		void clearRemoteDeviceToken();
-	}, []);
-
-	const handleManualToken = useCallback((submitted: string) => {
-		const trimmed = submitted.trim();
-		if (!trimmed) return;
-		setAuthError(null);
-		setSubmittingToken(true);
-		void (async () => {
-			try {
-				await verifyRemoteToken(trimmed);
-				await saveRemoteDeviceToken(trimmed);
-				setAuthExpired(false);
-				setToken(trimmed);
-			} catch (error) {
-				setAuthError(
-					error instanceof Error && error.message === "REMOTE_AUTH_EXPIRED"
-						? t("settings.remoteManualTokenInvalid")
-						: t("settings.remotePairingNetworkError"),
-				);
-			} finally {
-				setSubmittingToken(false);
-			}
-		})();
-	}, []);
-
-	const openPairing = useCallback(() => {
-		window.history.pushState(null, "", "/pair");
-		setCurrentUrl(resolveCurrentPageUrl());
 	}, []);
 
 	if (isPairing) {
@@ -210,13 +176,7 @@ function App() {
 		}
 		return (
 			<Suspense fallback={<div className="h-full w-full bg-background" />}>
-				<RemoteAuthRequiredView
-					expired={authExpired}
-					authError={authError}
-					submitting={submittingToken}
-					onSubmitToken={handleManualToken}
-					onOpenPairing={openPairing}
-				/>
+				<RemoteAuthRequiredView expired={authExpired} />
 			</Suspense>
 		);
 	}

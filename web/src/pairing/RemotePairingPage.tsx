@@ -63,6 +63,7 @@ export function RemotePairingPage({
 	} = useRemotePairing({ onPaired, onOpenApp, overrides });
 
 	const errorMessage = failure ? translate.errors[failure] : null;
+	const showAddressList = !boot.target && Boolean(info);
 	const showCompactConnecting =
 		!failure && (busy || authorized) && (!info || info.addresses.length === 1);
 
@@ -97,9 +98,11 @@ export function RemotePairingPage({
 					<h1 className="text-lg leading-snug font-semibold text-foreground">
 						{translate.pageTitle}
 					</h1>
-					<p className="text-sm leading-normal text-muted-foreground">
-						{translate.pageHint}
-					</p>
+					{showAddressList ? (
+						<p className="text-sm leading-normal text-muted-foreground">
+							{translate.pageHint}
+						</p>
+					) : null}
 				</header>
 
 				{busy ? (

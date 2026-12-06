@@ -211,8 +211,16 @@ const enUS = {
 		remoteConnecting: "Connecting to Pilo…",
 		remotePairRequired:
 			"Open Remote WebUI in Pilo on your computer and scan its QR code.",
-		remoteAuthorizationExpired:
-			"This device authorization expired. Scan a new QR code from Pilo.",
+		remoteAuthTitle: "Connect this device",
+		remoteAuthExpiredTitle: "Authorization expired",
+		remoteAuthSubtitle:
+			"This browser isn't authorized yet. Pair it from Pilo on your computer.",
+		remoteAuthExpiredSubtitle:
+			"This device's authorization is no longer valid. Pair again from Pilo on your computer.",
+		remoteAuthStepOpenDesktop:
+			"Open Pilo on your computer and go to Settings › Remote WebUI",
+		remoteAuthStepScanOrOpen:
+			"Scan the QR code or open the pairing link on this device",
 		remoteAuthorizationExpiring: "Device authorization expires soon",
 		remoteAuthorizationExpiresAt: "Expires {{date}}",
 		remoteAuthorizationRenew: "Renew",
@@ -252,10 +260,6 @@ const enUS = {
 		remotePairingComplete: "This address is authorized",
 		remotePairingContinue: "Authorize another address",
 		remoteOpenPilo: "Open Pilo",
-		remoteManualTokenToggle: "Have a device token? Enter manually",
-		remoteManualTokenPlaceholder: "Paste device token…",
-		remoteManualTokenInvalid:
-			"This device token is invalid or expired. Check it and try again.",
 		remotePairingAddressUsed:
 			"This address was already paired by another request. Open it if this browser is authorized; otherwise scan a new QR code.",
 		remotePairingStorageUnavailable:
