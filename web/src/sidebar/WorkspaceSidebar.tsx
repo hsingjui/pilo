@@ -1,479 +1,471 @@
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import {
-	Archive,
-	ArchiveRestore,
-	Globe,
-	LogOut,
-	Monitor,
-	Moon,
-	MoreHorizontal,
-	Palette,
-	Pencil,
-	Plus,
-	Search,
-	Sun,
-	Trash2,
-	Type,
-	X,
-} from "lucide-react";
-import { useMemo, useState } from "react";
+import { isDefaultWorkspace } from "@shared/api/projects-types";
+import type { SidebarSession } from "@shared/sidebar/sidebar-types";
+import { type RefObject, useEffect, useMemo, useState } from "react";
 
-import type { Project } from "@shared/api/projects-types";
-import type { SessionIndexEntry } from "@shared/api/sessions-types";
-import type { BuiltinThemeFamily } from "@shared/theme-settings-types";
-
-import { appLocale, setAppLocale, t } from "../../../app/shell/i18n";
+import { t } from "../../../app/shell/i18n";
 import {
-	isSessionUnread,
-	type SessionSelection,
-} from "../../../app/state/app-state";
+	recentSessions as buildRecentSessions,
+	sessionRowKey,
+	sidebarGroups,
+	sidebarSessions,
+} from "../../../app/shell/sidebar-projects";
+import type { SessionSelection } from "../../../app/state/app-state";
 import type { AppStore } from "../../../app/state/app-store";
 import { useSignal } from "../reactive/react";
 import {
-	BUILTIN_THEME_FAMILIES,
-	colorSchemePreference,
-	cycleColorSchemePreference,
-	cycleWebFontScale,
-	fontScale,
-	setThemeFamily,
-	themeFamily,
-} from "../remote/theme";
+	selectDefaultExpandedProjectId,
+	selectDefaultWebProject,
+} from "../workspace/default-project";
+import {
+	sidebarRowActionSlotClass,
+	sidebarRowHeightClass,
+	sidebarRowRadiusClass,
+} from "../workspace/layout-classes";
+import { projectDisplayName } from "../workspace/project-labels";
+import { SidebarArchiveView } from "./SidebarArchiveView";
+import {
+	SidebarDrawerShell,
+	type WorkspaceSidebarDrawerHandle,
+} from "./SidebarDrawerShell";
+import { SidebarFooterControls } from "./SidebarFooterControls";
+import {
+	type ArchiveScope,
+	SidebarHeader,
+	type SidebarViewMode,
+} from "./SidebarHeader";
+import { SidebarProjectTree } from "./SidebarProjectTree";
+import { type SidebarRowClasses, SidebarSessionRow } from "./SidebarSessionRow";
+import { SidebarProjectListSkeleton } from "./SidebarSkeleton";
+
+export type { WorkspaceSidebarDrawerHandle };
 
 export interface WorkspaceSidebarProps {
 	store: AppStore;
 	isDesktop: boolean;
 	open: boolean;
 	onClose: () => void;
-	onRenameSession: (projectId: string, session: SessionIndexEntry) => void;
-	onDeleteSession: (projectId: string, session: SessionIndexEntry) => void;
-	onSignOut?: () => void;
+	drawerDragRef?: RefObject<WorkspaceSidebarDrawerHandle | null>;
+	onOpenSearch: () => void;
+	onRenameSession: (target: {
+		projectId: string;
+		sessionPath: string;
+		title: string;
+	}) => void;
+	onDeleteError?: (message: string) => void;
+	onArchiveNotice?: (archived: boolean, error?: string) => void;
+	onDefaultWorkspaceShown?: (connectionId: string, shown: boolean) => void;
 }
 
-function sessionDisplayTitle(session: SessionIndexEntry): string {
-	const override = session.titleOverride?.trim();
-	if (override) return override;
-	const name = session.name?.trim();
-	if (name) return name;
-	const first = session.firstUserMessagePreview?.trim();
-	if (first) return first;
-	return t("common.session");
-}
-
-function formatRelativeTime(
-	isoOrMs: string | number | null | undefined,
-): string {
-	if (!isoOrMs) return "";
-	const ts = typeof isoOrMs === "number" ? isoOrMs : Date.parse(isoOrMs);
-	if (!Number.isFinite(ts)) return "";
-	const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-	if (diffSec < 60) return `1${t("common.minute")}`;
-	const diffMin = Math.floor(diffSec / 60);
-	if (diffMin < 60) return `${diffMin}${t("common.minute")}`;
-	const diffHr = Math.floor(diffMin / 60);
-	if (diffHr < 24) return `${diffHr}${t("common.hour")}`;
-	return `${Math.floor(diffHr / 24)}d`;
-}
-
-function isSessionSelected(
+function isSidebarSessionSelected(
 	selection: SessionSelection | null,
-	projectId: string,
-	sessionPath: string,
+	session: SidebarSession,
 ): boolean {
-	return (
-		selection !== null &&
-		selection.projectId === projectId &&
-		selection.sessionPath === sessionPath
-	);
+	if (!selection || selection.projectId !== session.projectId) return false;
+	return session.sessionPath
+		? selection.sessionPath === session.sessionPath
+		: !selection.sessionPath && selection.sessionId === session.id;
 }
 
-const THEME_LABELS: Record<BuiltinThemeFamily, string> = {
-	lody: "Lody",
-	claude: "Claude",
-	grove: "Grove",
-	ocean: "Ocean",
-	ember: "Ember",
-	iris: "Iris",
-};
-
-export function WorkspaceSidebar({
+function SidebarContent({
 	store,
 	isDesktop,
 	open,
+	sidebarVisible,
 	onClose,
+	onOpenSearch,
 	onRenameSession,
-	onDeleteSession,
-	onSignOut,
-}: WorkspaceSidebarProps) {
+	onDeleteError,
+	onArchiveNotice,
+	onDefaultWorkspaceShown,
+}: Omit<WorkspaceSidebarProps, "drawerDragRef"> & {
+	sidebarVisible: boolean;
+}) {
 	const state = useSignal(store.state);
-	const scheme = useSignal(colorSchemePreference);
-	const scale = useSignal(fontScale);
-	const family = useSignal(themeFamily);
-	const locale = useSignal(appLocale);
-	const [query, setQuery] = useState("");
-	const [showArchived, setShowArchived] = useState(false);
+
+	const [mode, setMode] = useState<SidebarViewMode>("projects");
+	const [archiveView, setArchiveView] = useState<ArchiveScope | null>(null);
+	const [confirmingDeleteKey, setConfirmingDeleteKey] = useState<string | null>(
+		null,
+	);
+	const [sectionOverrides, setSectionOverrides] = useState<
+		Record<string, boolean>
+	>({});
+	const [projectLimits, setProjectLimits] = useState<Record<string, number>>(
+		{},
+	);
+	const [nowMs, setNowMs] = useState(() => Date.now());
+
+	const showSessionTime = state.preferences?.values.showSessionTime === true;
+
+	useEffect(() => {
+		if (!open) {
+			setConfirmingDeleteKey(null);
+		}
+	}, [open]);
+
+	useEffect(() => {
+		if (!sidebarVisible || !showSessionTime) return;
+		setNowMs(Date.now());
+		const timer = setInterval(() => setNowMs(Date.now()), 15_000);
+		return () => clearInterval(timer);
+	}, [sidebarVisible, showSessionTime]);
+
+	const showArchive = (scope: ArchiveScope | null) => {
+		setConfirmingDeleteKey(null);
+		setArchiveView(scope);
+	};
 
 	const activeSelection = state.navigation.session;
+	const activeProjectId = state.navigation.projectId;
 	const projects = state.projects;
+	const defaultWorkspaceShown =
+		state.preferences?.values.defaultWorkspaceVisibility;
 
-	const filteredProjects = useMemo(() => {
-		const q = query.trim().toLowerCase();
-		return projects.map((project: Project) => {
-			const sessions = state.sessionIndexes[project.id]?.sessions ?? [];
-			const visible = sessions.filter((s) => {
-				if (!showArchived && s.archivedAt) return false;
-				if (!q) return true;
-				const haystack =
-					`${sessionDisplayTitle(s)} ${project.name}`.toLowerCase();
-				return haystack.includes(q);
-			});
-			return { project, sessions: visible };
+	const envGroups = useMemo(
+		() =>
+			sidebarGroups(projects).map((group) => ({
+				...group,
+				projects: group.projects.filter(
+					(project) =>
+						!isDefaultWorkspace(project) ||
+						defaultWorkspaceShown?.[group.connection.id] === true,
+				),
+			})),
+		[projects, defaultWorkspaceShown],
+	);
+
+	const defaultExpandedProjectId = useMemo(() => {
+		if (
+			activeProjectId &&
+			envGroups.some((group) =>
+				group.projects.some((project) => project.id === activeProjectId),
+			)
+		) {
+			return activeProjectId;
+		}
+		return selectDefaultExpandedProjectId(envGroups);
+	}, [activeProjectId, envGroups]);
+
+	const projectNameById = useMemo(
+		() =>
+			new Map(
+				projects.map((project) => [project.id, projectDisplayName(project)]),
+			),
+		[projects],
+	);
+
+	// Load sessions for the default-expanded project when the sidebar opens.
+	useEffect(() => {
+		if (!sidebarVisible || !defaultExpandedProjectId) return;
+		if (!store.state().sessionIndexes[defaultExpandedProjectId]) {
+			void store.loadSessions(defaultExpandedProjectId);
+		}
+	}, [sidebarVisible, defaultExpandedProjectId, store]);
+
+	// Lazily load cached sessions for projects covered by the archive view.
+	useEffect(() => {
+		if (!archiveView) return;
+		const targets =
+			archiveView.projectId === undefined
+				? projects
+				: projects.filter((project) => project.id === archiveView.projectId);
+		const indexes = store.state().sessionIndexes;
+		for (const project of targets) {
+			const index = indexes[project.id];
+			if (!index || index.status === "failed") {
+				void store.loadCachedSessions(project.id);
+			}
+		}
+	}, [archiveView, projects, store]);
+
+	const recent = useMemo(() => {
+		if (!sidebarVisible || mode !== "recent") return [];
+		return buildRecentSessions(state, t("app.newChat"));
+	}, [sidebarVisible, mode, state]);
+
+	const archiveData = useMemo(() => {
+		if (!archiveView) {
+			return { groups: [], loading: false, failed: false };
+		}
+		const scoped =
+			archiveView.projectId === undefined
+				? projects
+				: projects.filter((project) => project.id === archiveView.projectId);
+		const groups = scoped
+			.map((project) => ({
+				project,
+				sessions: sidebarSessions(
+					state,
+					project.id,
+					t("app.newChat"),
+					"archived",
+				).sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)),
+			}))
+			.filter(({ sessions }) => sessions.length > 0)
+			.sort(
+				(a, b) =>
+					(b.sessions[0]?.archivedAt ?? 0) - (a.sessions[0]?.archivedAt ?? 0),
+			);
+		const loading = scoped.some(({ id }) => {
+			const status = state.sessionIndexes[id]?.status;
+			return status === undefined || status === "loading";
 		});
-	}, [projects, state.sessionIndexes, query, showArchived]);
+		const failed = scoped.some(
+			({ id }) => state.sessionIndexes[id]?.status === "failed",
+		);
+		return { groups, loading, failed };
+	}, [archiveView, projects, state]);
 
-	const handleSelectSession = (projectId: string, sessionPath: string) => {
-		store.selectSession(projectId, sessionPath);
+	const toggleSection = (key: string, defaultExpanded: boolean) => {
+		setSectionOverrides((prev) => ({
+			...prev,
+			[key]: !(prev[key] ?? defaultExpanded),
+		}));
+	};
+
+	const handleSelectSession = (session: SidebarSession) => {
+		setConfirmingDeleteKey(null);
+		if (session.sessionPath) {
+			store.selectSession(session.projectId, session.sessionPath);
+		} else {
+			store.selectDraft(session.projectId, session.id);
+		}
 		if (!isDesktop) onClose();
 	};
 
-	const handleNewSession = (projectId: string) => {
-		void store.selectProject(projectId);
+	const handleNewSession = (projectId?: string) => {
+		setConfirmingDeleteKey(null);
+		const targetProjectId =
+			projectId ?? activeProjectId ?? selectDefaultWebProject(projects)?.id;
+		if (!targetProjectId) return;
+		void store.selectProject(targetProjectId, { focusComposer: true });
 		if (!isDesktop) onClose();
 	};
 
 	const handleToggleArchive = async (
-		projectId: string,
-		session: SessionIndexEntry,
+		session: SidebarSession,
+		archived: boolean,
 	) => {
-		if (session.archivedAt) {
-			await store.unarchiveSession(projectId, session.sessionPath);
-		} else {
-			await store.archiveSession(projectId, session.sessionPath);
+		try {
+			if (archived) {
+				await store.archiveSession(session.projectId, session.sessionPath);
+			} else {
+				await store.unarchiveSession(session.projectId, session.sessionPath);
+			}
+			onArchiveNotice?.(archived);
+		} catch (error) {
+			onArchiveNotice?.(
+				archived,
+				error instanceof Error ? error.message : String(error),
+			);
 		}
 	};
 
-	const toggleLocale = () => {
-		setAppLocale(locale === "zh-CN" ? "en-US" : "zh-CN");
+	const handleConfirmDelete = async (session: SidebarSession) => {
+		setConfirmingDeleteKey(null);
+		try {
+			await store.deleteSession(session.projectId, session.sessionPath);
+		} catch (error) {
+			onDeleteError?.(error instanceof Error ? error.message : String(error));
+		}
 	};
 
-	const SchemeIcon =
-		scheme === "dark" ? Moon : scheme === "light" ? Sun : Monitor;
+	const classes = useMemo<SidebarRowClasses>(() => {
+		const rowRadiusClass = sidebarRowRadiusClass(isDesktop);
+		const rowHeightClass = sidebarRowHeightClass(isDesktop);
+		const actionSlotClass = sidebarRowActionSlotClass(isDesktop);
+		const rowActionClass = isDesktop
+			? `inline-flex ${actionSlotClass} shrink-0 cursor-pointer items-center justify-center ${rowRadiusClass} text-sidebar-foreground-muted transition-[background-color,color,transform] duration-[var(--dur-1)] hover:bg-sidebar-hover hover:text-sidebar-foreground active:scale-[0.94]`
+			: `inline-flex ${actionSlotClass} shrink-0 cursor-pointer items-center justify-center ${rowRadiusClass} text-sidebar-foreground-muted transition-[background-color,color,transform] duration-[var(--dur-1)] hover:bg-sidebar-hover active:scale-[0.94] active:bg-sidebar-hover hover:text-sidebar-foreground`;
+		const menuTriggerClass = isDesktop
+			? `inline-flex ${actionSlotClass} shrink-0 cursor-pointer items-center justify-center ${rowRadiusClass} text-sidebar-foreground-muted transition-[background-color,color,opacity] duration-[var(--dur-1)] hover:bg-sidebar-hover hover:text-sidebar-foreground active:bg-sidebar-hover data-[state=open]:bg-sidebar-hover data-[state=open]:text-sidebar-foreground`
+			: `inline-flex ${actionSlotClass} shrink-0 cursor-pointer items-center justify-center ${rowRadiusClass} text-sidebar-foreground-muted transition-[background-color,color] duration-[var(--dur-1)] hover:bg-sidebar-hover active:bg-sidebar-hover hover:text-sidebar-foreground data-[state=open]:bg-sidebar-hover data-[state=open]:text-sidebar-foreground`;
+		const rowFrameClass = (isSelected: boolean) =>
+			isDesktop
+				? isSelected
+					? "border pilo-sidebar-selected"
+					: "border border-transparent"
+				: isSelected
+					? "pilo-mobile-selected"
+					: "";
+		return {
+			rowRadiusClass,
+			rowHeightClass,
+			rowActionClass,
+			menuTriggerClass,
+			rowFrameClass,
+		};
+	}, [isDesktop]);
 
-	const sidebarContent = (
+	const renderSessionRow = (
+		session: SidebarSession,
+		showProjectName = false,
+	) => {
+		const key = sessionRowKey(session);
+		const selected = isSidebarSessionSelected(activeSelection, session);
+		const unread =
+			Boolean(session.unread) &&
+			!store.isViewingSession(session.projectId, session.sessionPath);
+		return (
+			<SidebarSessionRow
+				key={key}
+				session={session}
+				rowKey={key}
+				isDesktop={isDesktop}
+				selected={selected}
+				unread={unread}
+				confirming={confirmingDeleteKey === key}
+				showSessionTime={showSessionTime}
+				nowMs={nowMs}
+				projectName={
+					showProjectName ? projectNameById.get(session.projectId) : undefined
+				}
+				classes={classes}
+				onSelect={handleSelectSession}
+				onCloseMobile={onClose}
+				onRename={onRenameSession}
+				onRefreshProject={(projectId) => void store.loadSessions(projectId)}
+				onToggleArchive={(s, archived) => void handleToggleArchive(s, archived)}
+				onRequestDelete={setConfirmingDeleteKey}
+				onConfirmDelete={(s) => void handleConfirmDelete(s)}
+			/>
+		);
+	};
+
+	return (
 		<aside
-			className="flex h-full w-full flex-col border-r border-border bg-card text-card-foreground select-none"
-			style={{
-				paddingTop: "env(safe-area-inset-top, 0px)",
-				paddingBottom: "env(safe-area-inset-bottom, 0px)",
-			}}
+			className={`flex flex-col bg-sidebar text-sidebar-foreground select-none ${
+				isDesktop ? "pilo-sidebar-surface overflow-hidden" : "h-full w-full"
+			}`}
+			style={
+				isDesktop
+					? undefined
+					: {
+							paddingTop: "env(safe-area-inset-top, 0px)",
+							paddingBottom: "max(0.5rem, env(safe-area-inset-bottom, 0px))",
+							paddingLeft: "env(safe-area-inset-left, 0px)",
+						}
+			}
 		>
-			<div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-				<div className="flex min-w-0 items-center gap-2">
-					<span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">
-						P
-					</span>
-					<span className="truncate text-sm font-semibold tracking-tight">
-						Pilo Remote
-					</span>
-				</div>
-				{!isDesktop ? (
-					<button
-						type="button"
-						onClick={onClose}
-						aria-label={t("common.close")}
-						className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground"
-					>
-						<X className="h-4 w-4" />
-					</button>
-				) : null}
-			</div>
+			<SidebarHeader
+				isDesktop={isDesktop}
+				mode={mode}
+				archiveView={archiveView}
+				archiveProjectName={
+					archiveView?.projectId
+						? projectNameById.get(archiveView.projectId)
+						: undefined
+				}
+				hasProjects={projects.length > 0}
+				classes={classes}
+				onOpenSearch={onOpenSearch}
+				onCloseMobile={onClose}
+				onNewSession={() => handleNewSession()}
+				onChangeMode={setMode}
+				onShowArchive={showArchive}
+			/>
 
-			<div className="border-b border-border px-3 py-2">
-				<div className="relative">
-					<Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-					<input
-						type="search"
-						value={query}
-						onChange={(e) => setQuery(e.target.value)}
-						placeholder={t("common.sessions")}
-						className="w-full rounded-lg border border-input bg-background py-1.5 pr-2.5 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+			{/* Scrollable session tree / recent / archived list */}
+			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+				{archiveView ? (
+					<SidebarArchiveView
+						projectId={archiveView.projectId}
+						groups={archiveData.groups}
+						loading={archiveData.loading}
+						failed={archiveData.failed}
+						isDesktop={isDesktop}
+						renderSessionRow={renderSessionRow}
 					/>
-				</div>
-				<div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-					<span>
-						{projects.length} {t("common.projects")}
-					</span>
-					<button
-						type="button"
-						onClick={() => setShowArchived((v) => !v)}
-						className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-hover hover:text-foreground"
+				) : state.status.type === "starting" ? (
+					<SidebarProjectListSkeleton isDesktop={isDesktop} />
+				) : mode === "recent" ? (
+					recent.length === 0 ? (
+						<div
+							key="recent-empty"
+							className="pilo-view-enter px-3 py-10 text-center text-sm leading-tight text-sidebar-foreground-muted"
+						>
+							{t("sidebar.noSessions")}
+						</div>
+					) : (
+						<div
+							key="recent-list"
+							className="pilo-view-enter flex flex-col gap-1"
+						>
+							{recent.map((session) => renderSessionRow(session, true))}
+						</div>
+					)
+				) : envGroups.length === 0 ? (
+					<div
+						key="projects-empty"
+						className="pilo-view-enter px-3 py-10 text-center text-sm leading-tight text-sidebar-foreground-muted"
 					>
-						<Archive className="h-3 w-3" />
-						<span>
-							{showArchived ? t("common.hide") : t("sidebar.archive")}
-						</span>
-					</button>
-				</div>
-			</div>
-
-			<div className="flex-1 overflow-y-auto px-2 py-2">
-				{filteredProjects.length === 0 ? (
-					<div className="px-2 py-8 text-center text-xs text-muted-foreground">
-						{t("app.addProjectFirst")}
+						{projects.length === 0
+							? t("app.addProjectFirst")
+							: t("sidebar.noSessions")}
 					</div>
 				) : (
-					<div className="space-y-4">
-						{filteredProjects.map(({ project, sessions }) => (
-							<section key={project.id}>
-								<div className="mb-1 flex items-center justify-between gap-1 px-1.5">
-									<div className="min-w-0">
-										<div className="truncate text-xs font-semibold text-foreground">
-											{project.name}
-										</div>
-										{project.metadata.gitBranch ? (
-											<div className="truncate text-[10px] text-muted-foreground">
-												{project.metadata.gitBranch}
-											</div>
-										) : null}
-									</div>
-									<button
-										type="button"
-										onClick={() => handleNewSession(project.id)}
-										title={t("common.add")}
-										className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-hover"
-									>
-										<Plus className="h-3.5 w-3.5" />
-										<span>{t("common.add")}</span>
-									</button>
-								</div>
-
-								<div className="space-y-0.5">
-									{sessions.length === 0 ? (
-										<div className="px-2 py-1.5 text-[11px] text-muted-foreground">
-											{t("common.none")}
-										</div>
-									) : (
-										sessions.map((session) => {
-											const selected = isSessionSelected(
-												activeSelection,
-												project.id,
-												session.sessionPath,
-											);
-											const unread = isSessionUnread(
-												state,
-												project.id,
-												session.sessionPath,
-											);
-											return (
-												<div
-													key={session.sessionPath}
-													className={`flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors ${
-														selected
-															? "bg-primary/12 text-foreground"
-															: "text-foreground/85 hover:bg-hover/70"
-													}`}
-												>
-													<button
-														type="button"
-														onClick={() =>
-															handleSelectSession(
-																project.id,
-																session.sessionPath,
-															)
-														}
-														className="flex min-h-8 min-w-0 flex-1 flex-col text-left"
-													>
-														<div className="flex items-center gap-1.5">
-															{unread ? (
-																<span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
-															) : null}
-															<span
-																className={`truncate text-xs ${
-																	selected || unread
-																		? "font-medium"
-																		: "font-normal"
-																}`}
-															>
-																{sessionDisplayTitle(session)}
-															</span>
-														</div>
-														<div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
-															<span>
-																{formatRelativeTime(
-																	session.lastMessageAt ?? session.updatedAt,
-																)}
-															</span>
-															{session.archivedAt ? (
-																<span>· {t("sidebar.archive")}</span>
-															) : null}
-														</div>
-													</button>
-
-													<DropdownMenu.Root>
-														<DropdownMenu.Trigger asChild>
-															<button
-																type="button"
-																aria-label={t("common.more")}
-																className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-															>
-																<MoreHorizontal className="h-4 w-4" />
-															</button>
-														</DropdownMenu.Trigger>
-														<DropdownMenu.Portal>
-															<DropdownMenu.Content
-																sideOffset={4}
-																align="end"
-																className="z-50 min-w-[152px] rounded-lg border border-border bg-card p-1 text-xs text-card-foreground shadow-lg"
-															>
-																<DropdownMenu.Item
-																	onSelect={() =>
-																		onRenameSession(project.id, session)
-																	}
-																	className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 outline-none hover:bg-hover focus:bg-hover"
-																>
-																	<Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-																	<span>{t("navigation.rename")}</span>
-																</DropdownMenu.Item>
-																<DropdownMenu.Item
-																	onSelect={() =>
-																		void handleToggleArchive(
-																			project.id,
-																			session,
-																		)
-																	}
-																	className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 outline-none hover:bg-hover focus:bg-hover"
-																>
-																	{session.archivedAt ? (
-																		<ArchiveRestore className="h-3.5 w-3.5 text-muted-foreground" />
-																	) : (
-																		<Archive className="h-3.5 w-3.5 text-muted-foreground" />
-																	)}
-																	<span>{t("sidebar.archive")}</span>
-																</DropdownMenu.Item>
-																<DropdownMenu.Separator className="my-1 h-px bg-border" />
-																<DropdownMenu.Item
-																	onSelect={() =>
-																		onDeleteSession(project.id, session)
-																	}
-																	className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-destructive outline-none hover:bg-destructive/10 focus:bg-destructive/10"
-																>
-																	<Trash2 className="h-3.5 w-3.5" />
-																	<span>{t("navigation.delete")}</span>
-																</DropdownMenu.Item>
-															</DropdownMenu.Content>
-														</DropdownMenu.Portal>
-													</DropdownMenu.Root>
-												</div>
-											);
-										})
-									)}
-								</div>
-							</section>
-						))}
-					</div>
+					<SidebarProjectTree
+						state={state}
+						envGroups={envGroups}
+						activeProjectId={activeProjectId}
+						defaultExpandedProjectId={defaultExpandedProjectId}
+						defaultWorkspaceShown={defaultWorkspaceShown}
+						sectionOverrides={sectionOverrides}
+						projectLimits={projectLimits}
+						isDesktop={isDesktop}
+						classes={classes}
+						onToggleSection={toggleSection}
+						onLoadSessions={(projectId) => void store.loadSessions(projectId)}
+						onShowArchive={showArchive}
+						onNewSession={handleNewSession}
+						onShowMoreSessions={(projectId, nextLimit) =>
+							setProjectLimits((prev) => ({ ...prev, [projectId]: nextLimit }))
+						}
+						onDefaultWorkspaceShown={onDefaultWorkspaceShown}
+						renderSessionRow={renderSessionRow}
+					/>
 				)}
 			</div>
 
-			<div className="border-t border-border px-3 py-2">
-				<div className="flex flex-wrap items-center justify-between gap-1.5">
-					<div className="flex items-center gap-1">
-						<button
-							type="button"
-							onClick={() => cycleColorSchemePreference()}
-							title={scheme}
-							className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
-						>
-							<SchemeIcon className="h-3.5 w-3.5" />
-						</button>
-
-						<DropdownMenu.Root>
-							<DropdownMenu.Trigger asChild>
-								<button
-									type="button"
-									title={THEME_LABELS[family]}
-									className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
-								>
-									<Palette className="h-3.5 w-3.5" />
-									<span>{THEME_LABELS[family]}</span>
-								</button>
-							</DropdownMenu.Trigger>
-							<DropdownMenu.Portal>
-								<DropdownMenu.Content
-									side="top"
-									align="start"
-									sideOffset={6}
-									className="z-50 min-w-[136px] rounded-lg border border-border bg-card p-1 text-xs text-card-foreground shadow-lg"
-								>
-									{BUILTIN_THEME_FAMILIES.map((item) => (
-										<DropdownMenu.Item
-											key={item}
-											onSelect={() => setThemeFamily(item)}
-											className={`flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 outline-none hover:bg-hover focus:bg-hover ${
-												family === item ? "font-semibold text-primary" : ""
-											}`}
-										>
-											<span>{THEME_LABELS[item]}</span>
-											{family === item ? (
-												<span className="h-1.5 w-1.5 rounded-full bg-primary" />
-											) : null}
-										</DropdownMenu.Item>
-									))}
-								</DropdownMenu.Content>
-							</DropdownMenu.Portal>
-						</DropdownMenu.Root>
-
-						<button
-							type="button"
-							onClick={() => cycleWebFontScale()}
-							title={scale}
-							className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
-						>
-							<Type className="h-3.5 w-3.5" />
-							<span>
-								{scale === "small" ? "S" : scale === "large" ? "L" : "M"}
-							</span>
-						</button>
-
-						<button
-							type="button"
-							onClick={toggleLocale}
-							title={locale}
-							className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
-						>
-							<Globe className="h-3.5 w-3.5" />
-							<span>{locale === "zh-CN" ? "中" : "EN"}</span>
-						</button>
-					</div>
-
-					{onSignOut ? (
-						<button
-							type="button"
-							onClick={onSignOut}
-							title={t("common.close")}
-							className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:bg-hover hover:text-foreground"
-						>
-							<LogOut className="h-3.5 w-3.5" />
-						</button>
-					) : null}
-				</div>
-			</div>
+			<SidebarFooterControls
+				isDesktop={isDesktop}
+				archiveActive={archiveView !== null}
+				classes={classes}
+				onToggleArchive={() =>
+					showArchive(
+						archiveView !== null && archiveView.projectId === undefined
+							? null
+							: {},
+					)
+				}
+			/>
 		</aside>
 	);
+}
 
-	if (isDesktop) {
-		return <div className="h-full w-72 shrink-0">{sidebarContent}</div>;
-	}
-
-	if (!open) return null;
-
+export function WorkspaceSidebar({
+	isDesktop,
+	open,
+	onClose,
+	drawerDragRef,
+	...rest
+}: WorkspaceSidebarProps) {
 	return (
-		<div className="fixed inset-0 z-40 flex">
-			<div
-				className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
-				onClick={onClose}
-			/>
-			<div className="relative z-10 h-full w-[82vw] max-w-xs shadow-2xl">
-				{sidebarContent}
-			</div>
-		</div>
+		<SidebarDrawerShell
+			isDesktop={isDesktop}
+			open={open}
+			onClose={onClose}
+			drawerDragRef={drawerDragRef}
+		>
+			{(sidebarVisible) => (
+				<SidebarContent
+					{...rest}
+					isDesktop={isDesktop}
+					open={open}
+					sidebarVisible={sidebarVisible}
+					onClose={onClose}
+				/>
+			)}
+		</SidebarDrawerShell>
 	);
 }

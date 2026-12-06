@@ -12,32 +12,61 @@ import { createRoot } from "react-dom/client";
 
 import { isRemotePairingUrl } from "@shared/remote-pairing";
 
-import { initializeI18n, isAppLocaleReady } from "../../app/shell/i18n";
+import {
+	appLocale,
+	initializeI18n,
+	isAppLocaleReady,
+	t,
+} from "../../app/shell/i18n";
 import { RemotePairingPage } from "./pairing/RemotePairingPage";
 import { useSignal } from "./reactive/react";
 import {
 	clearRemoteDeviceToken,
-	loadRemoteDeviceToken,
+	readRemoteDeviceTokenSync,
 	resolveCurrentPageUrl,
 	saveRemoteDeviceToken,
+	verifyRemoteToken,
 } from "./remote/browser";
 import { RemoteAuthRequiredView } from "./remote/RemoteAuthRequiredView";
 import { initWebThemeController } from "./remote/theme";
 import { initWebViewportController } from "./remote/viewport";
+import { WorkspaceSkeleton } from "./workspace/WorkspaceSkeleton";
 
-const RemoteWorkspace = lazy(() =>
-	import("./workspace/RemoteWorkspace").then((mod) => ({
-		default: mod.RemoteWorkspace,
-	})),
-);
+let workspaceModulePromise:
+	| Promise<{
+			default: typeof import("./workspace/RemoteWorkspace").RemoteWorkspace;
+	  }>
+	| undefined;
+
+function loadRemoteWorkspace() {
+	workspaceModulePromise ??= import("./workspace/RemoteWorkspace")
+		.then((mod) => ({ default: mod.RemoteWorkspace }))
+		.catch((error) => {
+			workspaceModulePromise = undefined;
+			throw error;
+		});
+	return workspaceModulePromise;
+}
+
+const RemoteWorkspace = lazy(loadRemoteWorkspace);
 
 initializeI18n();
 
+function fallbackHeroTitle(): string {
+	return appLocale() === "zh-CN"
+		? "今天要做点什么？"
+		: "What would you like to work on today?";
+}
+
 function App() {
 	const [currentUrl, setCurrentUrl] = useState(resolveCurrentPageUrl);
-	const [token, setToken] = useState<string | null>(null);
-	const [tokenLoaded, setTokenLoaded] = useState(false);
+	const isPairing = isRemotePairingUrl(currentUrl);
+	const [token, setToken] = useState<string | null>(() =>
+		isPairing ? null : readRemoteDeviceTokenSync(),
+	);
 	const [authExpired, setAuthExpired] = useState(false);
+	const [authError, setAuthError] = useState<string | null>(null);
+	const [submittingToken, setSubmittingToken] = useState(false);
 	const localeReady = useSignal(isAppLocaleReady);
 
 	useEffect(() => {
@@ -59,38 +88,50 @@ function App() {
 		};
 	}, []);
 
-	const isPairing = isRemotePairingUrl(currentUrl);
-
 	useEffect(() => {
 		if (isPairing) return;
-		let cancelled = false;
-		void loadRemoteDeviceToken().then((loaded) => {
-			if (!cancelled) {
-				setToken(loaded);
-				setTokenLoaded(true);
-			}
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, [isPairing]);
+		const loaded = readRemoteDeviceTokenSync();
+		if (loaded) {
+			setToken((prev) => (prev === loaded ? prev : loaded));
+			void loadRemoteWorkspace().catch(() => {});
+		}
+	}, [isPairing, currentUrl]);
 
 	const handleAuthExpired = useCallback(() => {
 		setAuthExpired(true);
+		setAuthError(null);
 		setToken(null);
 		void clearRemoteDeviceToken();
 	}, []);
 
 	const handleSignOut = useCallback(() => {
 		setAuthExpired(false);
+		setAuthError(null);
 		setToken(null);
 		void clearRemoteDeviceToken();
 	}, []);
 
 	const handleManualToken = useCallback((submitted: string) => {
-		setAuthExpired(false);
-		setToken(submitted);
-		void saveRemoteDeviceToken(submitted);
+		const trimmed = submitted.trim();
+		if (!trimmed) return;
+		setAuthError(null);
+		setSubmittingToken(true);
+		void (async () => {
+			try {
+				await verifyRemoteToken(trimmed);
+				await saveRemoteDeviceToken(trimmed);
+				setAuthExpired(false);
+				setToken(trimmed);
+			} catch (error) {
+				setAuthError(
+					error instanceof Error && error.message === "REMOTE_AUTH_EXPIRED"
+						? t("settings.remoteManualTokenInvalid")
+						: t("settings.remotePairingNetworkError"),
+				);
+			} finally {
+				setSubmittingToken(false);
+			}
+		})();
 	}, []);
 
 	const openPairing = useCallback(() => {
@@ -98,17 +139,15 @@ function App() {
 		setCurrentUrl(resolveCurrentPageUrl());
 	}, []);
 
-	if (!localeReady) {
-		return <div className="min-h-dvh bg-background" />;
-	}
-
 	if (isPairing) {
+		if (!localeReady) {
+			return <div className="h-full w-full bg-background" />;
+		}
 		return (
 			<RemotePairingPage
 				onPaired={(pairedToken) => {
 					setAuthExpired(false);
 					setToken(pairedToken);
-					setTokenLoaded(true);
 					window.history.replaceState(null, "", "/");
 					setCurrentUrl(new URL("/", resolveCurrentPageUrl()).href);
 				}}
@@ -120,22 +159,36 @@ function App() {
 		);
 	}
 
-	if (!tokenLoaded) {
-		return <div className="min-h-dvh bg-background" />;
-	}
-
 	if (!token) {
+		if (!localeReady) {
+			return <div className="h-full w-full bg-background" />;
+		}
 		return (
 			<RemoteAuthRequiredView
 				expired={authExpired}
+				authError={authError}
+				submitting={submittingToken}
 				onSubmitToken={handleManualToken}
 				onOpenPairing={openPairing}
 			/>
 		);
 	}
 
+	const heroTitle = localeReady ? t("chat.todayPrompt") : fallbackHeroTitle();
+	const loadingLabel = localeReady ? t("common.loading") : undefined;
+
+	if (!localeReady) {
+		return (
+			<WorkspaceSkeleton label={loadingLabel} titlePlaceholder={heroTitle} />
+		);
+	}
+
 	return (
-		<Suspense fallback={<div className="min-h-dvh bg-background" />}>
+		<Suspense
+			fallback={
+				<WorkspaceSkeleton label={loadingLabel} titlePlaceholder={heroTitle} />
+			}
+		>
 			<RemoteWorkspace
 				token={token}
 				onAuthExpired={handleAuthExpired}

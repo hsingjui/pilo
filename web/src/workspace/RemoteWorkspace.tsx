@@ -1,189 +1,66 @@
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import {
-	Archive,
-	ArchiveRestore,
-	GitFork,
-	Loader2,
-	Menu,
-	Minimize2,
-	MoreVertical,
-	Pencil,
-	Plus,
-	Trash2,
-} from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-
 import { parseChatSessionKey } from "@shared/api/chat-session-key";
-import type { HostClient } from "@shared/api/host-client";
-import type { SessionIndexEntry } from "@shared/api/sessions-types";
+import type { SessionMention } from "@shared/chat/session-mentions";
+import { userErrorMessage } from "@shared/app-error";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { appLocale, isAppLocaleReady, t } from "../../../app/shell/i18n";
+import { openChatTarget } from "../../../app/shell/open-chat";
 import {
-	appLocale,
-	initializeI18n,
-	isAppLocaleReady,
-	t,
-} from "../../../app/shell/i18n";
-import {
-	conversationContext,
-	openChatTarget,
-} from "../../../app/shell/open-chat";
-import { SessionForker } from "../../../app/shell/session-fork";
-import { AppStore } from "../../../app/state/app-store";
-import { ChatRunConfigStore } from "../../../app/state/chat-run-config";
-import { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
-import { ModelCatalogStore } from "../../../app/state/model-catalog";
-import { effect } from "../reactive";
-import { createTranscriptSubscriptions } from "../../transcript-subscriptions";
+	isExternalTurnOpen,
+	isTemporarySessionId,
+} from "../../../app/state/app-state";
 import { ChatConversationView } from "../chat/ChatConversationView";
-import { ExtensionUiDialog } from "../chat/ExtensionUiDialog";
-import { PendingQueuePanel } from "../chat/PendingQueuePanel";
-import {
-	DeleteSessionDialog,
-	RenameSessionDialog,
-} from "../chat/SessionDialogs";
-import { WebComposerController } from "../composer/web-composer-controller";
-import { WorkspaceComposer } from "../composer/WorkspaceComposer";
+import { ImageLightbox } from "../chat/ChatImageLightbox";
+import { useScrollbarGutterWidth } from "../chat/use-scrollbar-gutter";
 import { useSignal } from "../reactive/react";
-import { HostChatQueueStore } from "../remote/host-chat-queue";
-import { createWebHostClient } from "../remote/transport";
+import {
+	applyDesktopPreferences,
+	applyDesktopThemeSettings,
+} from "../remote/theme";
 import { isDesktopViewport } from "../remote/viewport";
-import { WebExtensionUiStore } from "../remote/web-extension-ui";
-import { ToastStack, WebAppToasts } from "../shell/toasts";
-import { WorkspaceSidebar } from "../sidebar/WorkspaceSidebar";
+import { ToastStack } from "../shell/toasts";
+import {
+	WorkspaceSidebar,
+	type WorkspaceSidebarDrawerHandle,
+} from "../sidebar/WorkspaceSidebar";
+import {
+	SessionHeaderMenu,
+	type SessionHeaderMenuProps,
+} from "./SessionHeaderMenu";
+import { WorkspaceComposerDock } from "./WorkspaceComposerDock";
+import { WorkspaceStartupErrorBanner } from "./WorkspaceConnectionBanner";
+import { WorkspaceHeader } from "./WorkspaceHeader";
+import { WorkspaceOverlayPanels } from "./WorkspaceOverlayPanels";
+import {
+	type DeleteSessionTarget,
+	type RenameSessionTarget,
+	WorkspaceSessionDialogs,
+} from "./WorkspaceSessionDialogs";
+import { WorkspaceSkeleton } from "./WorkspaceSkeleton";
+import { selectDefaultWebProject } from "./default-project";
+import {
+	WORKSPACE_MAIN_SAFE_AREA_STYLE,
+	workspaceHeaderControlSlotClass,
+} from "./layout-classes";
+import { projectDisplayName } from "./project-labels";
+import { useDrawerEdgeSwipe } from "./use-drawer-edge-swipe";
+import { useWorkspaceFileLinks } from "./use-workspace-file-links";
+import {
+	createWorkspaceRuntime,
+	type WebRecoveryState,
+	type WorkspaceRuntime,
+} from "./workspace-runtime";
+
+export {
+	SessionHeaderMenu,
+	type SessionHeaderMenuProps,
+	type WebRecoveryState,
+};
 
 export interface RemoteWorkspaceProps {
 	token: string;
 	onAuthExpired: () => void;
 	onSignOut: () => void;
-}
-
-interface WorkspaceRuntime {
-	client: HostClient;
-	store: AppStore;
-	chat: ChatTranscriptStore;
-	catalog: ModelCatalogStore;
-	runConfig: ChatRunConfigStore;
-	queue: HostChatQueueStore;
-	composer: WebComposerController;
-	extensionUi: WebExtensionUiStore;
-	forker: SessionForker;
-	toasts: WebAppToasts;
-	reconnect: () => void;
-	dispose: () => void;
-}
-
-function createWorkspaceRuntime(
-	token: string,
-	onAuthExpired: () => void,
-): WorkspaceRuntime {
-	initializeI18n();
-	const { transport, client } = createWebHostClient(token, onAuthExpired);
-	const chat = new ChatTranscriptStore(client, conversationContext());
-	const store = new AppStore(client, chat);
-	const transcripts = createTranscriptSubscriptions(client, chat);
-	const stopWatchingTranscripts = effect(() =>
-		transcripts.watch(chat.watchedSessions()),
-	);
-	const catalog = new ModelCatalogStore(client);
-	const runConfig = new ChatRunConfigStore(client, catalog.state);
-	const toasts = new WebAppToasts();
-	const queue = new HostChatQueueStore(client);
-	const extensionUi = new WebExtensionUiStore(client, toasts);
-
-	const composer = new WebComposerController({
-		client,
-		queue,
-		runConfig,
-		toasts,
-		chatSessions: () => store.state().chatSessions,
-	});
-
-	const forker = new SessionForker(client, {
-		target: () => openChatTarget(store.state()),
-		messages: () => {
-			const s = chat.state();
-			return [
-				...s.historyPrefix.filter((m) => !m.historyPlaceholder),
-				...(s.conversation?.messages ?? []),
-			];
-		},
-		disabled: () => {
-			const s = chat.state();
-			return (
-				s.status !== "ready" ||
-				(s.conversation?.messages.some(
-					(m) => m.role === "assistant" && m.streaming,
-				) ??
-					false)
-			);
-		},
-		onForked: (projectId, sessionPath) => {
-			store.selectSession(projectId, sessionPath);
-			toasts.show({ variant: "info", title: t("chat.forkNewSession") });
-		},
-	});
-
-	let stopEvents: (() => void) | null = null;
-	let disposed = false;
-	void client
-		.connectEvents({
-			onMessage: (message) => {
-				if (message.type !== "events") return;
-				const active = openChatTarget(store.state());
-				for (const event of message.events) {
-					extensionUi.receive(
-						event,
-						active
-							? { sessionKey: active.sessionKey, projectId: active.projectId }
-							: null,
-						(text) => composer.setValue(text),
-					);
-					if (
-						event.type === "extension_ui_request" &&
-						event.method === "notify" &&
-						event.message
-					) {
-						toasts.show({ variant: "info", title: event.message });
-					}
-				}
-			},
-			onStatus: () => undefined,
-		})
-		.then((unsub) => {
-			if (disposed) unsub();
-			else stopEvents = unsub;
-		});
-
-	store.start();
-
-	return {
-		client,
-		store,
-		chat,
-		catalog,
-		runConfig,
-		queue,
-		composer,
-		extensionUi,
-		forker,
-		toasts,
-		reconnect: () => {
-			transport.reconnectNow();
-			store.retry();
-		},
-		dispose: () => {
-			disposed = true;
-			stopEvents?.();
-			stopWatchingTranscripts();
-			transcripts.dispose();
-			extensionUi.dispose();
-			composer.dispose();
-			queue.dispose();
-			toasts.dispose();
-			store.stop();
-			client.dispose();
-		},
-	};
 }
 
 export function RemoteWorkspace({
@@ -203,14 +80,20 @@ export function RemoteWorkspace({
 
 	if (!runtime) {
 		return (
-			<div className="flex h-dvh w-full items-center justify-center gap-2 bg-background text-sm text-muted-foreground">
-				<Loader2 className="h-4 w-4 animate-spin" />
-				<span>{t("common.loading")}</span>
-			</div>
+			<WorkspaceSkeleton
+				label={t("common.loading")}
+				titlePlaceholder={t("chat.todayPrompt")}
+			/>
 		);
 	}
 
-	return <RemoteWorkspaceView runtime={runtime} onSignOut={onSignOut} />;
+	return (
+		<RemoteWorkspaceView
+			key={runtime.id}
+			runtime={runtime}
+			onSignOut={onSignOut}
+		/>
+	);
 }
 
 function RemoteWorkspaceView({
@@ -230,30 +113,153 @@ function RemoteWorkspaceView({
 		composer,
 		extensionUi,
 		forker,
+		workspace,
+		terminals,
 		toasts,
 	} = runtime;
 
-	// Subscribe to reactive i18n so locale switches re-render the tree.
 	useSignal(() => {
 		appLocale();
 		return isAppLocaleReady();
 	});
 
 	const appState = useSignal(store.state);
+	const connState = useSignal(runtime.connectionState);
+	const recoveryState = useSignal(runtime.recoveryState);
+	const enhanceEnabled = useSignal(runtime.enhanceEnabled);
+	const predictionUnavailable = useSignal(runtime.predictionUnavailable);
+	const pendingCompactBySession = useSignal(runtime.pendingCompactBySession);
+	const compactingSessions = useSignal(runtime.compactingSessions);
 	const isDesktop = useSignal(isDesktopViewport);
 	const forkState = useSignal(forker.state);
 	const transcriptState = useSignal(chat.state);
 	const isBusy = useSignal(() => composer.running());
+	const lastSubmission = useSignal(composer.lastSubmission);
 
 	const [drawerOpen, setDrawerOpen] = useState(false);
-	const [renaming, setRenaming] = useState<{
-		projectId: string;
-		session: SessionIndexEntry;
+	const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [renaming, setRenaming] = useState<RenameSessionTarget | null>(null);
+	const [deleting, setDeleting] = useState<DeleteSessionTarget | null>(null);
+	const [workspaceImagePreview, setWorkspaceImagePreview] = useState<{
+		url: string;
+		name: string;
 	} | null>(null);
-	const [deleting, setDeleting] = useState<{
-		projectId: string;
-		session: SessionIndexEntry;
-	} | null>(null);
+
+	const activeWorkspaceProjectId = appState.navigation.projectId;
+	const activeFile = useSignal(() =>
+		workspace.activeFile(store.state().navigation.projectId),
+	);
+	const activeGit = useSignal(() => {
+		const pid = store.state().navigation.projectId;
+		return pid && workspace.isGitActive(pid) ? pid : null;
+	});
+	const activeTerminal = useSignal(() =>
+		terminals.activeTab(store.state().navigation.projectId),
+	);
+	const hasMountedTerminals = useSignal(() => terminals.tabs().length > 0);
+	const workspaceShowing = Boolean(activeTerminal || activeFile || activeGit);
+
+	useEffect(() => {
+		runtime.setAssistanceBlocked(
+			workspaceShowing ||
+				searchOpen ||
+				renaming !== null ||
+				deleting !== null ||
+				workspaceImagePreview !== null,
+		);
+	}, [
+		runtime,
+		workspaceShowing,
+		searchOpen,
+		renaming,
+		deleting,
+		workspaceImagePreview,
+	]);
+
+	useEffect(() => {
+		const idList = appState.projects.map((p) => p.id);
+		workspace.reconcileProjects(idList);
+		terminals.reconcileProjects(new Set(idList));
+	}, [appState.projects, workspace, terminals]);
+
+	const canUseGit =
+		client.hasMethod("git.status") && client.hasMethod("git.diff");
+	const canUseTerminal =
+		client.hasMethod("terminal.open") &&
+		client.hasMethod("terminal.write") &&
+		client.hasMethod("terminal.resize") &&
+		client.hasMethod("terminal.close");
+	const canPreviewFiles = client.hasMethod("project.file.preview");
+
+	const showChatLayer = useCallback(() => {
+		terminals.select(null);
+		workspace.selectChat(activeWorkspaceProjectId);
+	}, [terminals, workspace, activeWorkspaceProjectId]);
+
+	const { handleOpenFileLink, handleOpenToolFilePath } = useWorkspaceFileLinks({
+		projects: appState.projects,
+		activeWorkspaceProjectId,
+		client,
+		canPreviewFiles,
+		terminals,
+		workspace,
+		toasts,
+		onPreviewImage: setWorkspaceImagePreview,
+	});
+
+	const [workspaceRoot, setWorkspaceRoot] = useState<HTMLDivElement | null>(
+		null,
+	);
+	const drawerDragRef = useRef<WorkspaceSidebarDrawerHandle | null>(null);
+	const chatScrollRef = useRef<HTMLDivElement | null>(null);
+	const scrollbarGutterWidth = useScrollbarGutterWidth(
+		chatScrollRef,
+		appState.status.type !== "starting",
+	);
+
+	const handleOpenDrawer = useCallback(() => setDrawerOpen(true), []);
+	useDrawerEdgeSwipe({
+		root: workspaceRoot,
+		enabled:
+			!isDesktop &&
+			!drawerOpen &&
+			!workspaceShowing &&
+			!searchOpen &&
+			!renaming &&
+			!deleting,
+		drawerDragRef,
+		onOpen: handleOpenDrawer,
+	});
+
+	// Follow desktop Host theme family (builtin or custom) and preferences (locale, fonts).
+	useEffect(() => {
+		applyDesktopThemeSettings(appState.themeSettings);
+	}, [appState.themeSettings]);
+
+	useEffect(() => {
+		applyDesktopPreferences(appState.preferences?.values);
+		if (!(appState.preferences?.values.showPluginNotifications ?? false)) {
+			extensionUi.clearNotifications();
+		}
+	}, [appState.preferences, extensionUi]);
+
+	// Cmd+K / Ctrl+K opens global search palette.
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.shiftKey &&
+				!event.altKey &&
+				event.key.toLowerCase() === "k"
+			) {
+				event.preventDefault();
+				setSearchOpen((prev) => !prev);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, []);
 
 	useEffect(() => {
 		const notice = forkState.notice;
@@ -271,7 +277,7 @@ function RemoteWorkspaceView({
 	const activeProjectId =
 		activeSelection?.projectId ??
 		appState.navigation.projectId ??
-		appState.projects[0]?.id ??
+		selectDefaultWebProject(appState.projects)?.id ??
 		null;
 	const activeProject = useMemo(
 		() => appState.projects.find((p) => p.id === activeProjectId) ?? null,
@@ -288,57 +294,31 @@ function RemoteWorkspaceView({
 		);
 	}, [activeSelection, appState.sessionIndexes]);
 
-	// Use PR #63 Host-assigned draft bindings via shared openChatTarget().
 	const activeChatTarget = useMemo(() => openChatTarget(appState), [appState]);
 	const activeSessionKey = activeChatTarget?.sessionKey ?? null;
 
-	// Load model catalog whenever the active project changes.
-	useEffect(() => {
-		if (!activeProject) return;
-		void catalog.open(activeProject.id, activeProject.connection.id);
-	}, [activeProject, catalog]);
-
-	// Keep chat transcript, composer target, runConfig, and Host L2-1 queue
-	// subscription synchronized with the active session.
 	useEffect(() => {
 		if (!activeChatTarget) {
 			composer.setTarget(null);
-			chat.close();
-			runConfig.close();
 			return;
 		}
-		const sessionPath = activeChatTarget.sessionPath ?? undefined;
-		const target = {
+		composer.setTarget({
 			sessionKey: activeChatTarget.sessionKey,
 			projectId: activeChatTarget.projectId,
-			sessionPath,
-		};
-		composer.setTarget(target);
-		void chat.open(
-			{
-				sessionKey: activeChatTarget.sessionKey,
-				projectId: activeChatTarget.projectId,
-				sessionPath: activeChatTarget.sessionPath ?? null,
-			},
-			appState.status.type === "ready",
-		);
-		void runConfig.open(target);
-		const unwatchQueue = queue.watchSession(activeChatTarget.sessionKey);
-		return () => {
-			unwatchQueue();
-		};
+			sessionPath: activeChatTarget.sessionPath ?? undefined,
+		});
 	}, [
 		activeChatTarget?.sessionKey,
 		activeChatTarget?.projectId,
 		activeChatTarget?.sessionPath,
-		appState.status.type,
-		chat,
 		composer,
-		queue,
-		runConfig,
 	]);
 
-	// Automatically load sessions for all known projects.
+	useEffect(() => {
+		if (!activeSessionKey) return;
+		return queue.watchSession(activeSessionKey);
+	}, [activeSessionKey, queue]);
+
 	useEffect(() => {
 		for (const project of appState.projects) {
 			if (!appState.sessionIndexes[project.id]) {
@@ -350,50 +330,98 @@ function RemoteWorkspaceView({
 	useSignal(queue.revision);
 	const queueEntries = activeSessionKey ? queue.entries(activeSessionKey) : [];
 
+	const visibleMessageCount =
+		transcriptState.historyPrefix.filter((m) => !m.historyPlaceholder).length +
+		(transcriptState.conversation?.messages.length ?? 0);
+	const temporaryOpen = isTemporarySessionId(
+		appState.navigation.session?.sessionId,
+	);
+	const savedSessionOpen =
+		!temporaryOpen && Boolean(activeChatTarget?.sessionPath);
+	const isEmptyHero =
+		transcriptState.status !== "loading" &&
+		transcriptState.status !== "failed" &&
+		transcriptState.status !== "not_loaded" &&
+		!transcriptState.waitingForReply &&
+		visibleMessageCount === 0;
+	const headerOverlay = isEmptyHero && appState.status.type !== "failed";
+
 	const sessionTitle =
 		activeSessionEntry?.titleOverride?.trim() ||
 		activeSessionEntry?.name?.trim() ||
 		activeSessionEntry?.firstUserMessagePreview?.trim() ||
-		(activeProject ? activeProject.name : "Pilo Remote");
+		(temporaryOpen ? t("app.temporaryChat") : null);
 
-	const contextPercent = useSignal(() => {
-		const percent = runConfig.state()?.session?.contextPercent;
-		if (typeof percent !== "number" || !Number.isFinite(percent)) return null;
-		return Math.round(percent);
-	});
+	const showHeaderTitle =
+		temporaryOpen || savedSessionOpen || visibleMessageCount > 0;
+	const headerTitleText = sessionTitle ?? t("app.newChat");
 
-	const lastAssistantMessageId = useMemo(() => {
-		const live = transcriptState.conversation?.messages ?? [];
-		const all = [
-			...transcriptState.historyPrefix.filter((m) => !m.historyPlaceholder),
-			...live,
-		];
-		for (let i = all.length - 1; i >= 0; i -= 1) {
-			const msg = all[i];
-			if (msg && msg.role === "assistant" && !msg.streaming) {
-				return msg.id;
+	const workPreferences = useMemo(
+		() => ({
+			collapseCompletedActivity:
+				appState.preferences?.values.collapseCompletedActivity ?? true,
+			compactOutput: appState.preferences?.values.compactOutput ?? false,
+			showWorkDuration: appState.preferences?.values.showWorkDuration ?? true,
+		}),
+		[appState.preferences],
+	);
+
+	const { composerSessionMentions, composerSessionMentionsMap } =
+		useMemo(() => {
+			const list: { path: string; title: string; projectName: string }[] = [];
+			const map = new Map<string, SessionMention>();
+			for (const project of appState.projects) {
+				const projectLabel = projectDisplayName(project);
+				const sessions = appState.sessionIndexes[project.id]?.sessions ?? [];
+				for (const entry of sessions) {
+					if (entry.archivedAt != null || !entry.sessionPath) continue;
+					const title =
+						entry.titleOverride?.trim() ||
+						entry.name?.trim() ||
+						entry.firstUserMessagePreview?.trim() ||
+						t("common.session");
+					list.push({
+						path: entry.sessionPath,
+						title,
+						projectName: projectLabel,
+					});
+					map.set(entry.sessionPath, {
+						path: entry.sessionPath,
+						title,
+						projectId: project.id,
+						projectName: projectLabel,
+						connectionId: project.connection.id,
+						updatedAt:
+							typeof entry.updatedAt === "number"
+								? entry.updatedAt
+								: Date.parse(String(entry.updatedAt ?? "")) || 0,
+					});
+				}
 			}
-		}
-		return null;
-	}, [transcriptState.historyPrefix, transcriptState.conversation]);
+			return {
+				composerSessionMentions: list,
+				composerSessionMentionsMap: map,
+			};
+		}, [appState.projects, appState.sessionIndexes]);
 
-	const handleForkSession = (messageId?: string) => {
-		const targetId = messageId ?? lastAssistantMessageId;
-		if (!targetId) {
+	const activeChatSession = useMemo(
+		() =>
+			activeSessionKey
+				? (appState.chatSessions.find(
+						(entry) => entry.sessionKey === activeSessionKey,
+					) ?? null)
+				: null,
+		[appState.chatSessions, activeSessionKey],
+	);
+	const activeCacheKeepAlive = activeChatSession?.cacheKeepAlive ?? null;
+	const activeSessionCompacting = activeChatSession?.compacting === true;
+
+	const handleForkSession = (messageId: string) => {
+		if (!messageId) {
 			toasts.show({ variant: "info", title: t("chat.forkUnsaved") });
 			return;
 		}
-		void forker.forkAssistant(targetId);
-	};
-
-	const handleCompactContext = async () => {
-		if (!activeSessionKey) return;
-		try {
-			await client.sendChatCommand(activeSessionKey, { type: "compact" });
-			toasts.show({ variant: "info", title: t("chat.compacting") });
-		} catch {
-			toasts.show({ variant: "error", title: t("chat.compactFailedAction") });
-		}
+		void forker.forkAssistant(messageId);
 	};
 
 	const handleToggleArchiveActive = async () => {
@@ -412,6 +440,12 @@ function RemoteWorkspaceView({
 		}
 	};
 
+	const handleCopyText = (text: string) => {
+		void navigator.clipboard?.writeText(text).then(() => {
+			toasts.show({ variant: "info", title: t("chat.copied") });
+		});
+	};
+
 	const handleSwitchToBackgroundSession = (
 		projectId: string,
 		sessionKey: string,
@@ -428,278 +462,299 @@ function RemoteWorkspaceView({
 		}
 	};
 
+	const headerBtnBaseClass = `${workspaceHeaderControlSlotClass(isDesktop)} cursor-pointer transition-[background-color,color,transform] duration-[var(--dur-1)] hover:bg-hover active:scale-[0.95] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-40`;
+	const headerBtnClass = `${headerBtnBaseClass} text-foreground`;
+
+	const toggleTemporaryChat = () => {
+		if (!activeProjectId) return;
+		if (temporaryOpen) {
+			void store.selectProject(activeProjectId, { focusComposer: true });
+		} else {
+			void store.selectTemporary(activeProjectId);
+		}
+	};
+
+	const sessionId = activeSessionEntry?.piSessionId ?? null;
+	const sessionPath = activeChatTarget?.sessionPath ?? null;
+	const activeCompacting =
+		activeSessionCompacting ||
+		(activeSessionKey ? compactingSessions.has(activeSessionKey) : false);
+	const activePendingCompact = Boolean(
+		activeSessionKey && pendingCompactBySession[activeSessionKey],
+	);
+	const activeReadOnly = Boolean(
+		activeProjectId &&
+		isExternalTurnOpen(appState, activeProjectId, sessionPath ?? undefined),
+	);
+	const showConnectionBanner =
+		(connState !== "connected" && connState !== "connecting") ||
+		recoveryState === "recovered";
+
+	if (appState.status.type === "starting") {
+		return (
+			<WorkspaceSkeleton
+				label={t("common.loading")}
+				titlePlaceholder={t("chat.todayPrompt")}
+				isDesktop={isDesktop}
+			/>
+		);
+	}
+
+	if (appState.status.type === "closed") {
+		return (
+			<div
+				data-testid="mobile-runtime-stopped"
+				className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-2 bg-background p-6 text-center text-foreground"
+			>
+				<p className="text-base font-medium text-foreground">
+					{t("app.runtimeStopped")}
+				</p>
+				<p className="max-w-sm text-sm text-muted-foreground">
+					{t("app.runtimeStoppedDescription")}
+				</p>
+			</div>
+		);
+	}
+
 	return (
-		<div className="flex h-[100dvh] w-full overflow-hidden bg-background text-foreground">
+		<div
+			ref={setWorkspaceRoot}
+			className="pilo-mobile-swipe-surface flex h-full min-h-0 w-full overflow-hidden bg-background text-foreground"
+		>
 			<WorkspaceSidebar
 				store={store}
 				isDesktop={isDesktop}
-				open={drawerOpen}
-				onClose={() => setDrawerOpen(false)}
-				onSignOut={onSignOut}
-				onRenameSession={(projectId, session) =>
-					setRenaming({ projectId, session })
+				open={isDesktop ? desktopSidebarOpen : drawerOpen}
+				drawerDragRef={drawerDragRef}
+				onClose={() => {
+					if (isDesktop) setDesktopSidebarOpen(false);
+					else setDrawerOpen(false);
+				}}
+				onOpenSearch={() => setSearchOpen(true)}
+				onRenameSession={setRenaming}
+				onDeleteError={(message) =>
+					toasts.show({
+						variant: "error",
+						title: t("app.deleteSessionFailed"),
+						description: message,
+					})
 				}
-				onDeleteSession={(projectId, session) =>
-					setDeleting({ projectId, session })
-				}
+				onArchiveNotice={(archived, error) => {
+					if (error) {
+						toasts.show({
+							variant: "error",
+							title: archived
+								? t("app.archiveSessionFailed")
+								: t("app.unarchiveSessionFailed"),
+							description: error,
+						});
+					} else if (archived) {
+						toasts.show({ variant: "info", title: t("app.sessionArchived") });
+					}
+				}}
+				onDefaultWorkspaceShown={(connectionId, shown) => {
+					void client
+						.savePreferences({
+							defaultWorkspaceVisibility: { [connectionId]: shown },
+						})
+						.catch((error: unknown) => {
+							console.warn(
+								"Failed to save default workspace visibility",
+								error,
+							);
+						});
+				}}
 			/>
 
-			<div className="flex min-w-0 flex-1 flex-col">
-				<header
-					className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3 py-1.5 backdrop-blur-xs sm:px-4"
-					style={{
-						paddingTop: "calc(0.375rem + env(safe-area-inset-top, 0px))",
+			<main
+				className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+				style={WORKSPACE_MAIN_SAFE_AREA_STYLE}
+			>
+				<WorkspaceHeader
+					isDesktop={isDesktop}
+					desktopSidebarOpen={desktopSidebarOpen}
+					headerOverlay={headerOverlay}
+					showHeaderTitle={showHeaderTitle}
+					headerTitleText={headerTitleText}
+					temporaryOpen={temporaryOpen}
+					savedSessionOpen={savedSessionOpen}
+					hasActiveProject={Boolean(activeProjectId)}
+					canUseGit={Boolean(activeProject && canUseGit)}
+					canUseTerminal={Boolean(activeProject && canUseTerminal)}
+					headerBtnBaseClass={headerBtnBaseClass}
+					headerBtnClass={headerBtnClass}
+					sessionId={sessionId}
+					sessionPath={sessionPath}
+					archived={Boolean(activeSessionEntry?.archivedAt)}
+					canManageSession={Boolean(activeSessionEntry && activeSelection)}
+					isBusy={isBusy}
+					onToggleSidebar={() => {
+						if (isDesktop) setDesktopSidebarOpen((v) => !v);
+						else setDrawerOpen(true);
 					}}
-				>
-					<div className="flex min-w-0 items-center gap-2">
-						{!isDesktop ? (
-							<button
-								type="button"
-								onClick={() => setDrawerOpen(true)}
-								aria-label={t("common.sessions")}
-								className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground hover:bg-hover transition-colors"
-							>
-								<Menu className="h-4 w-4" />
-							</button>
-						) : null}
-						<div className="min-w-0">
-							<h1 className="truncate text-sm font-semibold leading-tight text-foreground">
-								{sessionTitle}
-							</h1>
-							{activeProject ? (
-								<div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-									<span className="truncate">{activeProject.name}</span>
-									{activeProject.metadata.gitBranch ? (
-										<>
-											<span>·</span>
-											<span className="truncate font-mono">
-												{activeProject.metadata.gitBranch}
-											</span>
-										</>
-									) : null}
-								</div>
-							) : null}
-						</div>
-					</div>
-
-					<div className="flex shrink-0 items-center gap-1.5">
-						{contextPercent !== null ? (
-							<span
-								title={t("chat.contextUsage", {
-									percent: `${contextPercent}%`,
-								})}
-								className="inline-flex items-center rounded-full border border-border bg-secondary/70 px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-							>
-								{contextPercent}%
-							</span>
-						) : null}
-
-						{appState.status.type === "failed" ? (
-							<button
-								type="button"
-								onClick={runtime.reconnect}
-								className="rounded-lg bg-destructive/15 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/25"
-							>
-								{t("common.retry")}
-							</button>
-						) : null}
-
-						{activeProjectId ? (
-							<button
-								type="button"
-								onClick={() =>
-									void store.selectProject(activeProjectId, {
-										focusComposer: true,
-									})
-								}
-								title={t("common.add")}
-								className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-secondary px-2 text-xs font-medium text-secondary-foreground hover:bg-hover transition-colors"
-							>
-								<Plus className="h-3.5 w-3.5" />
-								<span className="hidden sm:inline">{t("common.add")}</span>
-							</button>
-						) : null}
-
-						{activeSessionKey ? (
-							<DropdownMenu.Root>
-								<DropdownMenu.Trigger asChild>
-									<button
-										type="button"
-										aria-label={t("common.more")}
-										className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-hover hover:text-foreground"
-									>
-										<MoreVertical className="h-4 w-4" />
-									</button>
-								</DropdownMenu.Trigger>
-								<DropdownMenu.Portal>
-									<DropdownMenu.Content
-										sideOffset={6}
-										align="end"
-										className="z-50 min-w-[180px] rounded-xl border border-border bg-card p-1 text-xs text-card-foreground shadow-xl"
-									>
-										<DropdownMenu.Item
-											disabled={
-												!lastAssistantMessageId || !!forkState.forkingMessageId
-											}
-											onSelect={() => handleForkSession()}
-											className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 outline-none hover:bg-hover focus:bg-hover data-[disabled]:opacity-40"
-										>
-											{forkState.forkingMessageId ? (
-												<Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-											) : (
-												<GitFork className="h-3.5 w-3.5 text-muted-foreground" />
-											)}
-											<span>{t("chat.forkNewSession")}</span>
-										</DropdownMenu.Item>
-
-										<DropdownMenu.Item
-											onSelect={() => void handleCompactContext()}
-											className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 outline-none hover:bg-hover focus:bg-hover"
-										>
-											<Minimize2 className="h-3.5 w-3.5 text-muted-foreground" />
-											<span>{t("chat.compactContext")}</span>
-										</DropdownMenu.Item>
-
-										{activeSessionEntry && activeSelection ? (
-											<>
-												<DropdownMenu.Separator className="my-1 h-px bg-border" />
-												<DropdownMenu.Item
-													onSelect={() =>
-														setRenaming({
-															projectId: activeSelection.projectId,
-															session: activeSessionEntry,
-														})
-													}
-													className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 outline-none hover:bg-hover focus:bg-hover"
-												>
-													<Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-													<span>{t("chat.renameSession")}</span>
-												</DropdownMenu.Item>
-
-												<DropdownMenu.Item
-													onSelect={() => void handleToggleArchiveActive()}
-													className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 outline-none hover:bg-hover focus:bg-hover"
-												>
-													{activeSessionEntry.archivedAt ? (
-														<ArchiveRestore className="h-3.5 w-3.5 text-muted-foreground" />
-													) : (
-														<Archive className="h-3.5 w-3.5 text-muted-foreground" />
-													)}
-													<span>{t("sidebar.archive")}</span>
-												</DropdownMenu.Item>
-
-												<DropdownMenu.Item
-													onSelect={() =>
-														setDeleting({
-															projectId: activeSelection.projectId,
-															session: activeSessionEntry,
-														})
-													}
-													className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-destructive outline-none hover:bg-destructive/10 focus:bg-destructive/10"
-												>
-													<Trash2 className="h-3.5 w-3.5" />
-													<span>{t("chat.deleteSession")}</span>
-												</DropdownMenu.Item>
-											</>
-										) : null}
-									</DropdownMenu.Content>
-								</DropdownMenu.Portal>
-							</DropdownMenu.Root>
-						) : null}
-					</div>
-				</header>
-
-				<ExtensionUiDialog
-					extensionUi={extensionUi}
-					activeSessionKey={activeSessionKey ?? undefined}
-					onSwitchToSession={handleSwitchToBackgroundSession}
+					onOpenGit={() => {
+						if (!activeProject) return;
+						terminals.select(null);
+						workspace.openGit(activeProject.id);
+					}}
+					onOpenTerminal={() => {
+						if (!activeProject) return;
+						void terminals
+							.selectOrOpen(activeProject.id)
+							.catch((error: unknown) => {
+								toasts.show({
+									variant: "error",
+									title: t("terminal.openFailed"),
+									description: userErrorMessage(error),
+								});
+							});
+					}}
+					onNewChat={() => {
+						if (!activeProjectId) return;
+						showChatLayer();
+						void store.selectProject(activeProjectId, { focusComposer: true });
+					}}
+					onToggleTemporaryChat={toggleTemporaryChat}
+					onCopyText={handleCopyText}
+					onRenameSession={() => {
+						if (!activeSessionEntry || !activeSelection) return;
+						setRenaming({
+							projectId: activeSelection.projectId,
+							sessionPath: activeSessionEntry.sessionPath,
+							title:
+								activeSessionEntry.titleOverride ??
+								activeSessionEntry.name ??
+								activeSessionEntry.firstUserMessagePreview ??
+								"",
+						});
+					}}
+					onToggleArchiveSession={() => void handleToggleArchiveActive()}
+					onDeleteSession={() => {
+						if (!activeSessionEntry || !activeSelection) return;
+						setDeleting({
+							projectId: activeSelection.projectId,
+							session: activeSessionEntry,
+						});
+					}}
 				/>
+
+				{appState.status.type === "failed" && !showConnectionBanner ? (
+					<WorkspaceStartupErrorBanner onReconnect={runtime.reconnect} />
+				) : null}
 
 				<ChatConversationView
 					chat={chat}
 					client={client}
+					isDesktop={isDesktop}
 					sessionKey={activeSessionKey}
 					projectId={activeProjectId}
-					sessionPath={activeChatTarget?.sessionPath ?? null}
-					projectName={activeProject?.name ?? null}
+					sessionPath={sessionPath}
+					projectName={activeProject ? projectDisplayName(activeProject) : null}
 					sessionTitle={activeSessionEntry ? sessionTitle : null}
+					projects={appState.projects}
+					activeProject={activeProject}
+					workPreferences={workPreferences}
+					lastSubmission={lastSubmission}
+					onSelectProject={(projectId) =>
+						void store.selectProject(projectId, { focusComposer: false })
+					}
+					onFileLink={handleOpenFileLink}
+					onOpenFile={canPreviewFiles ? handleOpenToolFilePath : undefined}
+					sessionMentions={composerSessionMentionsMap}
+					compacting={activeCompacting}
 					resolveLocalImageUrl={composer.resolveLocalImageUrl}
-					onForkMessage={(messageId) => handleForkSession(messageId)}
+					canFork={savedSessionOpen}
+					onForkMessage={handleForkSession}
 					forkingMessageId={forkState.forkingMessageId}
-					forkDisabled={isBusy || !!forkState.forkingMessageId}
+					forkDisabled={
+						connState !== "connected" || isBusy || !!forkState.forkingMessageId
+					}
+					scrollContainerRef={chatScrollRef}
+					scrollbarGutterWidth={scrollbarGutterWidth}
 				/>
 
-				{activeSessionKey ? (
-					<PendingQueuePanel
-						entries={queueEntries}
-						onResend={(entryId) => void queue.resend(activeSessionKey, entryId)}
-						onUpdate={(entryId, text) =>
-							void queue.update(activeSessionKey, entryId, { text })
-						}
-						onRemove={(entryId) => void queue.remove(activeSessionKey, entryId)}
-						onClear={() => void queue.clear(activeSessionKey)}
-					/>
-				) : null}
-
-				<WorkspaceComposer
+				<WorkspaceComposerDock
+					client={client}
+					chat={chat}
 					composer={composer}
 					runConfig={runConfig}
 					catalog={catalog}
-					disabled={!activeProjectId}
+					queue={queue}
+					extensionUi={extensionUi}
+					toasts={toasts}
+					isDesktop={isDesktop}
+					scrollbarGutterWidth={scrollbarGutterWidth}
+					showConnectionBanner={showConnectionBanner}
+					connState={connState}
+					recoveryState={recoveryState}
+					activeProjectId={activeProjectId}
+					activeSessionKey={activeSessionKey}
+					activeCacheKeepAlive={activeCacheKeepAlive}
+					queueEntries={queueEntries}
+					composerSessionMentions={composerSessionMentions}
+					composerSessionMentionsMap={composerSessionMentionsMap}
+					activeReadOnly={activeReadOnly}
+					enhanceEnabled={enhanceEnabled}
+					sendShortcut={
+						appState.preferences?.values.sendMessageShortcut ?? "enter"
+					}
+					predictionUnavailable={predictionUnavailable}
+					activeCompacting={activeCompacting}
+					activePendingCompact={activePendingCompact}
+					canPreviewFiles={canPreviewFiles}
+					onReconnect={runtime.reconnect}
+					onSignOut={onSignOut}
+					onSwitchToBackgroundSession={handleSwitchToBackgroundSession}
+					onCancelPendingCompact={runtime.cancelPendingCompact}
+					onCompactContext={() => runtime.compactContext()}
+					onOpenToolFilePath={handleOpenToolFilePath}
+					onPreviewImage={setWorkspaceImagePreview}
 				/>
-			</div>
 
-			<RenameSessionDialog
-				open={renaming !== null}
-				initialTitle={
-					renaming?.session.titleOverride ??
-					renaming?.session.name ??
-					renaming?.session.firstUserMessagePreview ??
-					""
-				}
-				onCancel={() => setRenaming(null)}
-				onConfirm={async (newTitle) => {
-					if (!renaming) return;
-					try {
-						await store.renameSession(
-							renaming.projectId,
-							renaming.session.sessionPath,
-							newTitle,
-						);
-						setRenaming(null);
-					} catch {
-						toasts.show({
-							variant: "error",
-							title: t("chat.renameSessionFailed"),
-						});
-					}
-				}}
-			/>
+				<WorkspaceOverlayPanels
+					workspaceShowing={workspaceShowing}
+					hasMountedTerminals={hasMountedTerminals}
+					activeTerminal={activeTerminal}
+					activeFile={activeFile}
+					activeGit={activeGit}
+					activeWorkspaceProjectId={activeWorkspaceProjectId}
+					projects={appState.projects}
+					client={client}
+					workspace={workspace}
+					terminals={terminals}
+					preferences={appState.preferences?.values}
+					isDesktop={isDesktop}
+					canPreviewFiles={canPreviewFiles}
+					headerBtnClass={headerBtnClass}
+					toasts={toasts}
+					onShowChatLayer={showChatLayer}
+					onOpenFileLink={handleOpenFileLink}
+					onOpenToolFilePath={handleOpenToolFilePath}
+					onPreviewImage={setWorkspaceImagePreview}
+				/>
 
-			<DeleteSessionDialog
-				open={deleting !== null}
-				sessionTitle={
-					deleting?.session.titleOverride ||
-					deleting?.session.name ||
-					deleting?.session.firstUserMessagePreview ||
-					t("common.session")
-				}
-				onCancel={() => setDeleting(null)}
-				onConfirm={async () => {
-					if (!deleting) return;
-					try {
-						await store.deleteSession(
-							deleting.projectId,
-							deleting.session.sessionPath,
-						);
-						setDeleting(null);
-					} catch {
-						toasts.show({
-							variant: "error",
-							title: t("app.deleteSessionFailed"),
-						});
-					}
-				}}
+				<ImageLightbox
+					src={workspaceImagePreview?.url ?? null}
+					alt={workspaceImagePreview?.name ?? ""}
+					onClose={() => setWorkspaceImagePreview(null)}
+				/>
+			</main>
+
+			<WorkspaceSessionDialogs
+				store={store}
+				client={client}
+				appState={appState}
+				toasts={toasts}
+				isDesktop={isDesktop}
+				isBusy={isBusy}
+				activeProjectId={activeProjectId}
+				activeSelection={activeSelection}
+				searchOpen={searchOpen}
+				renaming={renaming}
+				deleting={deleting}
+				onCloseSearch={() => setSearchOpen(false)}
+				onCloseRename={() => setRenaming(null)}
+				onCloseDelete={() => setDeleting(null)}
 			/>
 
 			<ToastStack toasts={toasts} />
