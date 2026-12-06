@@ -76,6 +76,7 @@ not depend on a lease or a calling Pi session to resolve targets.
 | `sessions create\|send\|abort\|stop` | `chat.start/rpc/stop` with the shared create/first-prompt semantics. |
 | `sessions archive\|restore\|delete\|update` | `session.uiState.set` with `archived: true/false`; update patches title/pin without rewriting omitted fields; delete uses Host trash, never unlink. |
 | `open [path]`, `open --session <id>`, `version`, `--help` | OS open/activate; navigation only with a target; `version`/`--help` need no Host. |
+| `update check`, `update install [--no-restart]` | `desktop.update.check` / `desktop.update.install` (`Scope::Admin`); bridges to the desktop shell's `nsh/updater`. |
 
 - `create`/`send` read stdin JSON (`{"message":"…","title":"…"}`, `title` only
   for create). Reject blank messages, slash commands and busy targets; never
@@ -161,6 +162,16 @@ unknown session or query failure are command errors, not `not_running`.
   `launch_failed` / `launch_timeout` (offline; connects, each hello (≤ 5 s) and retry waits share one 30 s deadline;
   retries only connect + hello). Ambiguous prefixes are `conflict` listing up
   to 10 candidates; no match is `not_found`.
+
+## Software update (`pilo update`)
+
+- **Scope:** Local IPC advertises `capabilities.desktopUpdate: true`; without it the CLI fails with `incompatible` instead of sending `desktop.update.*`.
+- **Signatures:** `desktop.update.check {}` and `desktop.update.install {noRestart?}` are `Scope::Admin` (local only). `Runtime::desktop_updater()` connects them to the desktop shell's single `DesktopUpdate` instance in `app/shell/launch.tsx` (`serveDesktopUpdate`).
+- **Check contract:** Use the desktop app's channel setting (stable first, then Nightly if enabled). Do not open or dismiss the update dialog; reuse the displayed update if it is open. Return `{currentVersion, status, available, channel, version?, canInstall?, releaseNotes?, releaseUrl?}` with stripped GitHub release notes, falling back to the manifest.
+- **Install contract:** The CLI waits up to 600 s by default (`--timeout` overrides the CLI wait). Claim the shared install state before awaiting caller liveness. Download and verify/stage with `installOnQuit()`, then return `{currentVersion, status: "restarting" | "ready_to_restart", channel, version}`. Unless `--no-restart` was set, restart without waiting for active chat turns, but only after local IPC successfully writes and flushes the success frame. This confirms the transport write, not that the CLI processed it.
+- **Errors and cancellation:** No newer version returns `status: "latest"`; an active install or `canInstall: false` returns `conflict` (`rejected`), with a release URL for manual installs. A caller gone before staging is not staged. Once `installOnQuit()` starts, nsh cannot undo staging: the update may still install on a later normal quit, but an expired request or one with no successful IPC response write must not automatically restart the app.
+- **Regression cases:** A connected install writes its success frame before restarting; `--no-restart` stages without restarting; disconnect before staging skips staging; disconnect before the success frame is written prevents restart. A CLI install and a desktop click cannot start two downloads. Checking while the update dialog is open leaves it open.
+- **Do not** infer delivery from the internal oneshot receipt or a fixed delay. The IPC writer must publish confirmation after `write_frame()` succeeds.
 
 ## Installation
 

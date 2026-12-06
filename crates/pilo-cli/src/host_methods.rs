@@ -41,6 +41,19 @@ pub const DESKTOP_OPEN: Method = Method {
     ],
 };
 
+pub const DESKTOP_UPDATE_CHECK: Method = Method {
+    name: "desktop.update.check",
+    params: &[
+    ],
+};
+
+pub const DESKTOP_UPDATE_INSTALL: Method = Method {
+    name: "desktop.update.install",
+    params: &[
+        Param { name: "noRestart", ty: "Option<bool>", optional: true },
+    ],
+};
+
 pub const PROJECT_REMOVE: Method = Method {
     name: "project.remove",
     params: &[

@@ -24,6 +24,10 @@ Commands:
   open --session <id>                       Show a session by ID or unique ID
                                             prefix; ambiguous prefixes list matches
 
+  update check                              Check for a newer Pilo version
+  update install [--no-restart]             Download and install an available update;
+                                            restarts Pilo unless --no-restart is set
+
   settings get                              Preferences
   settings patch                            Field-level patch; stdin: JSON object
   settings theme get                        Theme settings

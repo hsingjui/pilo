@@ -87,6 +87,30 @@
 			"kind": "json",
 			"maxBinaryInputBytes": null,
 			"maxRequestBytes": 33554432,
+			"name": "desktop.update.check",
+			"params": [],
+			"scope": "admin",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
+			"name": "desktop.update.install",
+			"params": [
+				{
+					"name": "noRestart",
+					"optional": true,
+					"type": "Option<bool>"
+				}
+			],
+			"scope": "admin",
+			"timeoutMs": 45000
+		},
+		{
+			"kind": "json",
+			"maxBinaryInputBytes": null,
+			"maxRequestBytes": 33554432,
 			"name": "project.remove",
 			"params": [
 				{

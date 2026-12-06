@@ -38,6 +38,11 @@ const MAX_CONNECTIONS: usize = 32;
 /// Lifecycle methods owned by the desktop shell, never callable over IPC.
 const SHELL_ONLY_METHODS: &[&str] = &["host.shutdown"];
 
+tokio::task_local! {
+    // An update can trigger restart only after this call's success frame was written.
+    pub(crate) static RESPONSE_WRITTEN: watch::Receiver<bool>;
+}
+
 #[derive(Clone, Debug)]
 pub struct LocalIpcConfig {
     pub app_id: String,
@@ -106,6 +111,7 @@ impl Runtime {
         let mut capabilities = serde_json::to_value(crate::remote::api::v2::host_capabilities())
             .map_err(|error| error.to_string())?;
         capabilities["sessionCreateOptions"] = Value::Bool(true);
+        capabilities["desktopUpdate"] = Value::Bool(true);
         let shared = Arc::new(Shared {
             runtime: self.downgrade(),
             hello: HostHello {
@@ -201,15 +207,28 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 break;
             }
         };
-        let response = respond(&shared, frame, caller_left.clone()).await;
+        let (written, response_written) = watch::channel(false);
+        let response = respond(&shared, frame, caller_left.clone(), response_written).await;
+        // A desktop update still waiting for confirmation must not restart for a caller already gone.
+        if written.receiver_count() != 0 && *caller_left.borrow() {
+            break;
+        }
         if write_frame(&mut writer, &response).await.is_err() {
             break;
+        }
+        if response.get("result").is_some() {
+            written.send_replace(true);
         }
     }
     readers.shutdown().await;
 }
 
-async fn respond(shared: &Shared, frame: Value, caller_left: watch::Receiver<bool>) -> Value {
+async fn respond(
+    shared: &Shared,
+    frame: Value,
+    caller_left: watch::Receiver<bool>,
+    response_written: watch::Receiver<bool>,
+) -> Value {
     let id = frame
         .get("id")
         .cloned()
@@ -248,11 +267,12 @@ async fn respond(shared: &Shared, frame: Value, caller_left: watch::Receiver<boo
     };
     // Finish the call even if the client disconnects: a cancelled write could
     // otherwise leave its outcome unknown on the Host side as well.
-    let call = tokio::spawn(
-        crate::navigation::CALLER_LEFT.scope(caller_left, async move {
+    let call = tokio::spawn(crate::navigation::CALLER_LEFT.scope(
+        caller_left,
+        RESPONSE_WRITTEN.scope(response_written, async move {
             host_api::call(&runtime, &Principal::Local, &method, params).await
         }),
-    );
+    ));
     match call.await {
         Ok(Ok(result)) => json!({ "id": id, "result": result }),
         Ok(Err(error)) => json!({ "id": id, "error": error }),

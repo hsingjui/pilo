@@ -1,5 +1,6 @@
 import { computed, effect, mount, Storage, View } from "nsh";
 import {
+	Application,
 	currentWindow,
 	displays,
 	isAvailable,
@@ -8,6 +9,7 @@ import {
 	type WindowState,
 } from "nsh/desktop";
 
+import { chatRuntimeShowsActivity } from "@shared/chat/chat-session-runtime-model";
 import { LOCAL_HOST_ID } from "@shared/host-id";
 import {
 	createNativeHostClient,
@@ -33,6 +35,8 @@ import {
 	type DesktopWindowShell,
 } from "./desktop-shell";
 import { serveDesktopNavigation } from "./desktop-navigation";
+import { createDesktopUpdate } from "./desktop-update";
+import { serveDesktopUpdate } from "./desktop-update-bridge";
 import { appLocale, t } from "../state/i18n";
 import {
 	persistentScrollbarTheme,
@@ -134,6 +138,24 @@ export async function launch(
 	const remoteHostPairing = remote
 		? { registry, machineName: remote.machineName }
 		: undefined;
+	const desktopUpdate = (shell.createUpdate ?? createDesktopUpdate)({
+		restart: async () => {
+			if (desktop) {
+				await desktop.restart();
+			} else {
+				Application.restart();
+			}
+		},
+		hasActiveWork: () =>
+			registry.sessions().some((session) => {
+				const state = session.store.state();
+				if (state.pendingDrafts.size > 0) return true;
+				if (state.chatSessions.some((chat) => chatRuntimeShowsActivity(chat))) {
+					return true;
+				}
+				return session.terminals.tabs().some((tab) => !tab.exited);
+			}),
+	});
 	/** Follows one Host's session for as long as it is open. */
 	const SessionRuntime = (props: { session: HostSession }) => {
 		const { session } = props;
@@ -259,6 +281,7 @@ export async function launch(
 						<AppShell
 							{...session.shellProps(access, shell)}
 							desktop={desktop}
+							update={desktopUpdate}
 							remoteHostPairing={remoteHostPairing}
 						/>
 					);
@@ -282,5 +305,6 @@ export async function launch(
 		registry,
 		desktop: () => desktop,
 	});
+	void serveDesktopUpdate(pilo, desktopUpdate);
 	if (remote) void registry.load();
 }

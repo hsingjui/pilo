@@ -471,3 +471,103 @@ async fn create_reports_its_session_id_when_the_outcome_is_unknown() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_commands_bridge_check_install_and_errors() {
+    let home = Home::new();
+    let (runtime, server) = host(&home.0).await;
+    let updater = runtime.desktop_updater();
+    let ui = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        while let Some(request) = updater.next().await {
+            seen.push((request.action.clone(), request.no_restart));
+            match (request.action.as_str(), request.no_restart) {
+                ("check", _) => updater.complete(
+                    request.id,
+                    Some(serde_json::json!({
+                        "currentVersion": "0.6.2",
+                        "status": "available",
+                        "available": true,
+                        "channel": "stable",
+                        "version": "0.6.3",
+                        "canInstall": true,
+                        "releaseNotes": "- Fixes",
+                        "releaseUrl": "https://github.com/hsingjui/pilo/releases/tag/v0.6.3"
+                    })),
+                    None,
+                    None,
+                ),
+                ("install", Some(false)) => updater.complete(
+                    request.id,
+                    Some(serde_json::json!({
+                        "currentVersion": "0.6.2",
+                        "status": "restarting",
+                        "channel": "stable",
+                        "version": "0.6.3"
+                    })),
+                    None,
+                    None,
+                ),
+                ("install", Some(true)) => updater.complete(
+                    request.id,
+                    None,
+                    Some("conflict".to_owned()),
+                    Some("This Pilo installation cannot update automatically".to_owned()),
+                ),
+                _ => unreachable!("unexpected update request"),
+            }
+        }
+        seen
+    });
+
+    let run = |args: &[&str]| {
+        let path = home.0.clone();
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            pilo(&path, &refs, "")
+        })
+    };
+
+    let (code, checked, stderr) = run(&["--dev", "update", "check"]).await.unwrap();
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(checked["status"], "available");
+    assert_eq!(checked["version"], "0.6.3");
+
+    let (code, installed, stderr) = run(&["--dev", "update", "install"]).await.unwrap();
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(installed["status"], "restarting");
+
+    let (code, stdout, stderr) = run(&["--dev", "update", "install", "--no-restart"])
+        .await
+        .unwrap();
+    assert_eq!((code, stdout), (5, Value::Null), "{stderr}");
+    assert_eq!(error_category(&stderr), "rejected");
+    assert_eq!(error_code(&stderr), "conflict");
+
+    runtime.desktop_updater().close();
+    let seen = ui.await.unwrap();
+    assert_eq!(
+        seen,
+        vec![
+            ("check".to_owned(), None),
+            ("install".to_owned(), Some(false)),
+            ("install".to_owned(), Some(true)),
+        ]
+    );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_refuses_older_host_without_capability() {
+    let home = Home::new();
+    let host = fake_host(&home.0, true).await;
+    let path = home.0.clone();
+    let (code, stdout, stderr) =
+        tokio::task::spawn_blocking(move || pilo(&path, &["--dev", "update", "check"], ""))
+            .await
+            .unwrap();
+    host.abort();
+    assert_eq!((code, stdout), (4, Value::Null), "{stderr}");
+    assert_eq!(error_category(&stderr), "incompatible");
+}

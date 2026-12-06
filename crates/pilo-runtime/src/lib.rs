@@ -11,6 +11,7 @@ mod connection_models;
 pub mod connections;
 mod credentials;
 pub mod debug_trace;
+pub mod desktop_update;
 pub mod events;
 pub mod file_links;
 mod git;

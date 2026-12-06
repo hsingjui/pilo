@@ -1,6 +1,6 @@
 ---
 name: pilo-cli
-description: 通过本机 `pilo` CLI 控制运行中的 Pilo 桌面应用：打开应用/项目/会话、管理 Pilo 项目（增删查）、编排与查询 Pilo 会话（列表/历史/状态/新建/发送/打断/停止/归档/恢复/更新/删除），以及读写 Pilo 偏好与主题。凡涉及用 `pilo` 命令操作 Pilo 客户端或其托管的 Pi 会话时触发；开发 Pilo 自身源码或操作非 Pilo 工具时不要触发。
+description: 通过本机 `pilo` CLI 控制运行中的 Pilo 桌面应用：打开应用/项目/会话、检查并安装 Pilo 软件更新、管理 Pilo 项目（增删查）、编排与查询 Pilo 会话（列表/历史/状态/新建/发送/打断/停止/归档/恢复/更新/删除），以及读写 Pilo 偏好与主题。凡涉及用 `pilo` 命令操作 Pilo 客户端或其托管的 Pi 会话时触发；开发 Pilo 自身源码或操作非 Pilo 工具时不要触发。
 ---
 
 # Pilo CLI
@@ -20,6 +20,8 @@ description: 通过本机 `pilo` CLI 控制运行中的 Pilo 桌面应用：打�
 | 窗口 | `pilo open`                                                                                      | 启动或唤起 Pilo 桌面窗口                                                  |
 | 窗口 | `pilo open <dir>`                                                                                | 打开本地目录对应项目（未登记则自动添加）                                  |
 | 窗口 | `pilo open --session <id>`                                                                       | 跳转到指定会话（支持完整 ID 或唯一前缀）                                  |
+| 更新 | `pilo update check`                                                                              | 检查 Pilo 软件新版本与更新说明                                            |
+| 更新 | `pilo update install [--no-restart]`                                                             | 下载并安装可用更新；默认完成后直接重启打开新版（`--no-restart` 仅暂存）   |
 | 项目 | `pilo projects list`                                                                             | 列出全部项目及 `projectId`                                                |
 | 项目 | `pilo projects add --path <path> [--connection <id>]`                                            | 添加项目，`--connection` 默认 `local`                                     |
 | 项目 | `pilo projects remove <projectId>`                                                               | 移除项目                                                                  |
@@ -85,6 +87,18 @@ printf '{"title":"重构完成","pinned":false}' \
 pilo sessions archive <sessionId> --project <projectId>
 pilo settings theme get
 ```
+
+### 5. 检查并更新 Pilo 软件
+
+```bash
+pilo update check
+pilo update install
+pilo update install --no-restart
+```
+
+- 用户询问是否有新版本时先运行 `pilo update check`，汇报当前版本、最新版本号和 `releaseNotes`，不要擅自安装。
+- 用户确认更新后运行 `pilo update install`：命令会在下载并完成校验后立即返回 `{"status":"restarting",...}`，随后桌面端直接关闭并重启打开新版本；如当前安装方式不支持自动更新（如 Linux AppImage / 只读系统包），命令会返回 `rejected`，向用户提供 `releaseUrl` 手动下载即可。
+- 如只需先下载、等用户下次退出软件时再替换，可加 `--no-restart`。
 
 ## 退出码与异常处理
 

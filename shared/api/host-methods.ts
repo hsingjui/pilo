@@ -647,6 +647,28 @@ export type HostApiMethods = {
 			sessionPath?: string;
 		};
 	};
+	"desktop.update.check": {
+		params: EmptyParams;
+		result: {
+			currentVersion: string;
+			status: "available" | "latest" | "ready_to_restart";
+			available: boolean;
+			channel: "stable" | "nightly";
+			version?: string;
+			canInstall?: boolean;
+			releaseNotes?: string | null;
+			releaseUrl?: string;
+		};
+	};
+	"desktop.update.install": {
+		params: { noRestart?: boolean };
+		result: {
+			currentVersion: string;
+			status: "latest" | "ready_to_restart" | "restarting";
+			channel: "stable" | "nightly";
+			version?: string;
+		};
+	};
 	"session.status": {
 		params: { projectId: string; sessionId: string };
 		result: {
@@ -856,6 +878,8 @@ export const HOST_API_METHOD_META: Record<
 	"session.trash": { scope: "admin", kind: "json" },
 	"session.status": { scope: "admin", kind: "json" },
 	"desktop.open": { scope: "admin", kind: "json" },
+	"desktop.update.check": { scope: "admin", kind: "json" },
+	"desktop.update.install": { scope: "admin", kind: "json" },
 	"session.readStates": { scope: "chat", kind: "json" },
 	"session.markRead": { scope: "chat", kind: "json" },
 	"session.draft.create": { scope: "chat", kind: "json" },

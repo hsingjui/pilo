@@ -259,6 +259,55 @@ impl Pilo {
         .await
     }
 
+    /// Waits for the next software update request a local client (`pilo update`)
+    /// sent; `null` once the runtime closes. Answer each with `completeUpdateRequest`.
+    pub async fn next_update_request(this: Instance<Self>) -> Result<JsonValue, String> {
+        let task = this.with(|pilo| {
+            let host = pilo.host.clone();
+            pilo.executor.spawn(async move {
+                let updater =
+                    run_with_runtime(host, |runtime| async move { Ok(runtime.desktop_updater()) })
+                        .await?;
+                serde_json::to_value(updater.next().await).map_err(|error| error.to_string())
+            })
+        });
+        task.await
+            .map_err(|error| format!("Pilo update task failed: {error}"))?
+    }
+
+    /// Whether update request `id` is still active: its caller is waiting and
+    /// its deadline has not passed.
+    pub async fn update_request_current(this: Instance<Self>, id: f64) -> Result<bool, String> {
+        let id = update_request_id(id)?;
+        Self::with_runtime(this, move |runtime| async move {
+            Ok(runtime.desktop_updater().is_current(id))
+        })
+        .await
+    }
+
+    /// Completes update request `id`; a success receipt must be written to local IPC.
+    pub async fn complete_update_request(
+        this: Instance<Self>,
+        id: f64,
+        result: Option<JsonValue>,
+        error_code: Option<String>,
+        error_message: Option<String>,
+    ) -> Result<(), String> {
+        let id = update_request_id(id)?;
+        Self::with_runtime(this, move |runtime| async move {
+            if runtime
+                .desktop_updater()
+                .complete_and_wait(id, result, error_code, error_message)
+                .await
+            {
+                Ok(())
+            } else {
+                Err("the update response was not written to local IPC".to_owned())
+            }
+        })
+        .await
+    }
+
     /// Waits for an ordered batch, an inclusive gap, or a closed event stream.
     /// Session patches ride beside the batch in `sessionPatches`; they carry
     /// their own per-session versions, not event sequence numbers.
@@ -563,10 +612,18 @@ impl Drop for Pilo {
 mod tests;
 
 fn navigation_id(id: f64) -> Result<u64, String> {
+    positive_request_id(id, "navigation")
+}
+
+fn update_request_id(id: f64) -> Result<u64, String> {
+    positive_request_id(id, "update request")
+}
+
+fn positive_request_id(id: f64, label: &str) -> Result<u64, String> {
     if id.is_finite() && id >= 1.0 && id.fract() == 0.0 && id <= MAX_SAFE_INTEGER {
         Ok(id as u64)
     } else {
-        Err(format!("invalid navigation ID: {id}"))
+        Err(format!("invalid {label} ID: {id}"))
     }
 }
 

@@ -43,6 +43,9 @@ export type NativeHostBackend = Pick<
 			| "nextNavigation"
 			| "navigationCurrent"
 			| "completeNavigation"
+			| "nextUpdateRequest"
+			| "updateRequestCurrent"
+			| "completeUpdateRequest"
 		>
 	>;
 

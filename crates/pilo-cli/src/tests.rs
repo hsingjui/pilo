@@ -33,6 +33,8 @@ fn global_options_parse_anywhere() {
 #[test]
 fn every_documented_command_is_routed_and_unknown_ones_are_not() {
     for (command, write) in [
+        ("update check", false),
+        ("update install", true),
         ("settings get", false),
         ("settings patch", true),
         ("settings theme get", false),
@@ -59,6 +61,8 @@ fn every_documented_command_is_routed_and_unknown_ones_are_not() {
     }
     for command in [
         &["open"][..],
+        &["update"],
+        &["update", "now"],
         &["sessions"],
         &["sessions", "resume"],
         &["settings"],
@@ -108,6 +112,19 @@ fn flags_and_positionals_are_validated() {
     assert!(args.none().is_err());
     let args = Args::parse(&words(&["--limit", "x"]), &["limit"]).unwrap();
     assert!(args.count("limit").is_err());
+    let args = Args::parse(&words(&["--no-restart"]), &["no-restart"]).unwrap();
+    assert_eq!(args.flag("no-restart"), Some("true"));
+    assert!(Args::parse(&words(&["--no-restart=true"]), &["no-restart"]).is_err());
+}
+
+#[test]
+fn update_install_uses_extended_default_timeout() {
+    let options = parse_options(words(&["update", "install"])).unwrap();
+    assert_eq!(request_timeout(&options), UPDATE_INSTALL_TIMEOUT);
+    let explicit = parse_options(words(&["--timeout", "30", "update", "install"])).unwrap();
+    assert_eq!(request_timeout(&explicit), Duration::from_secs(30));
+    let check = parse_options(words(&["update", "check"])).unwrap();
+    assert_eq!(request_timeout(&check), DEFAULT_REQUEST_TIMEOUT);
 }
 
 #[test]
@@ -224,6 +241,8 @@ fn bundled_skill_documents_all_cli_commands() {
         "pilo version",
         "pilo help",
         "pilo open",
+        "pilo update check",
+        "pilo update install",
         "pilo projects list",
         "pilo projects add",
         "pilo projects remove",

@@ -12,9 +12,9 @@ use crate::{
     chat_service::{self, ChatSessionRequest},
     chat_sessions::{ChatSessionState, draft},
     connections::{self, ssh, wsl},
-    handle, navigation, next_prompt, pi_workspace, preferences, project, project_api,
-    prompt_enhancement, remote, remote_fs, runtime_api, session_api, session_naming, session_ops,
-    storage,
+    desktop_update, handle, navigation, next_prompt, pi_workspace, preferences, project,
+    project_api, prompt_enhancement, remote, remote_fs, runtime_api, session_api, session_naming,
+    session_ops, storage,
 };
 
 use super::{
@@ -104,6 +104,12 @@ register! {
     }
     "desktop.open": Admin Json |rt, _who| (path: Option<String>, session_id: Option<String>) {
         json(navigation::open(rt, path, session_id).await?)
+    }
+    "desktop.update.check": Admin Json |rt, _who| () {
+        json(desktop_update::check(rt).await?)
+    }
+    "desktop.update.install": Admin Json |rt, _who| (no_restart: Option<bool>) {
+        json(desktop_update::install(rt, no_restart).await?)
     }
     "project.remove": Chat Json |rt, _who| (project_id: String) {
         json(project_api::project_remove(rt, project_id).await.map_err(HostApiError::invalid)?)

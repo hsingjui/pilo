@@ -23,6 +23,8 @@ use error::CliError;
 use host_methods as m;
 
 const HELP: &str = include_str!("help.txt");
+const UPDATE_INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
+const BOOL_FLAGS: &[&str] = &["temporary", "no-restart"];
 
 /// The instance this binary connects to by default, injected at build time.
 fn app_id() -> &'static str {
@@ -34,6 +36,7 @@ struct Options {
     dev: bool,
     launch: bool,
     timeout: Duration,
+    timeout_explicit: bool,
     command: Vec<String>,
 }
 
@@ -42,6 +45,7 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Options, CliE
         dev: false,
         launch: false,
         timeout: DEFAULT_REQUEST_TIMEOUT,
+        timeout_explicit: false,
         command: Vec::new(),
     };
     let mut args = args.into_iter();
@@ -54,9 +58,11 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Options, CliE
                     .next()
                     .ok_or_else(|| CliError::invalid("--timeout requires seconds"))?;
                 options.timeout = parse_timeout(&value)?;
+                options.timeout_explicit = true;
             }
             _ if arg.starts_with("--timeout=") => {
                 options.timeout = parse_timeout(&arg["--timeout=".len()..])?;
+                options.timeout_explicit = true;
             }
             "-h" | "--help" => options.command = vec!["help".to_owned()],
             "--version" => options.command = vec!["version".to_owned()],
@@ -75,6 +81,19 @@ fn parse_timeout(value: &str) -> Result<Duration, CliError> {
         .ok_or_else(|| CliError::invalid("--timeout must be a number of seconds from 0 to 86400"))
 }
 
+fn request_timeout(options: &Options) -> Duration {
+    if !options.timeout_explicit
+        && matches!(
+            options.command.as_slice(),
+            [first, second, ..] if first == "update" && second == "install"
+        )
+    {
+        UPDATE_INSTALL_TIMEOUT
+    } else {
+        options.timeout
+    }
+}
+
 /// Positional arguments and options after the command words.
 struct Args {
     positional: Vec<String>,
@@ -89,11 +108,11 @@ impl Args {
         while let Some(word) = words.next() {
             if let Some(flag) = word.strip_prefix("--") {
                 let (name, value) = match flag.split_once('=') {
-                    Some(("temporary", _)) if known.contains(&"temporary") => {
-                        return Err(CliError::invalid("--temporary does not take a value"));
+                    Some((name, _)) if BOOL_FLAGS.contains(&name) && known.contains(&name) => {
+                        return Err(CliError::invalid(format!("--{name} does not take a value")));
                     }
                     Some((name, value)) => (name.to_owned(), value.to_owned()),
-                    None if flag == "temporary" && known.contains(&flag) => {
+                    None if BOOL_FLAGS.contains(&flag) && known.contains(&flag) => {
                         (flag.to_owned(), "true".to_owned())
                     }
                     None => (
@@ -222,6 +241,8 @@ fn new_session_id() -> Result<String, CliError> {
 fn host_command(words: &[String]) -> Option<(usize, bool)> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let entry = match words.as_slice() {
+        ["update", "check", ..] => (2, false),
+        ["update", "install", ..] => (2, true),
         ["settings", "theme", "get", ..] => (3, false),
         ["settings", "theme", "set", ..] => (3, true),
         ["settings", "get", ..] => (2, false),
@@ -244,6 +265,7 @@ async fn run_host(client: &mut Client, words: &[String], write: bool) -> Result<
     let (consumed, _) = host_command(words).expect("checked by the caller");
     let rest = &words[consumed..];
     let project_flags: &[&str] = match command {
+        ("update", "install") => &["no-restart"],
         ("sessions", "list") => &["project", "offset", "limit"],
         ("sessions", "history") => &["project", "start", "limit"],
         ("sessions", "create") => &["project", "model", "thinking", "temporary"],
@@ -252,6 +274,12 @@ async fn run_host(client: &mut Client, words: &[String], write: bool) -> Result<
         _ => &[],
     };
     let args = Args::parse(rest, project_flags)?;
+    if command.0 == "update" && client.hello().capabilities["desktopUpdate"].as_bool() != Some(true)
+    {
+        return Err(CliError::incompatible(
+            "The running Pilo does not support `pilo update`; update Pilo manually",
+        ));
+    }
     if command == ("sessions", "create")
         && ["model", "thinking", "temporary"]
             .iter()
@@ -266,6 +294,18 @@ async fn run_host(client: &mut Client, words: &[String], write: bool) -> Result<
         client.call(method, fields, write).await
     };
     match (command.0, command.1, consumed) {
+        ("update", "check", _) => {
+            args.none()?;
+            call(&m::DESKTOP_UPDATE_CHECK, &[]).await
+        }
+        ("update", "install", _) => {
+            args.none()?;
+            call(
+                &m::DESKTOP_UPDATE_INSTALL,
+                &[("noRestart", json!(args.flag("no-restart").map(|_| true)))],
+            )
+            .await
+        }
         ("settings", "theme", 3) => {
             args.none()?;
             if words[2] == "get" {
@@ -548,12 +588,13 @@ async fn run(options: Options) -> Result<Option<Value>, CliError> {
         ))
     })?;
     let endpoint = endpoint()?;
+    let timeout = request_timeout(&options);
     let mut client = if options.launch {
         own_app(&options)?
-            .connect(&endpoint, options.timeout, false)
+            .connect(&endpoint, timeout, false)
             .await?
     } else {
-        Client::connect(&endpoint, options.timeout).await?
+        Client::connect(&endpoint, timeout).await?
     };
     run_host(&mut client, words, write).await.map(Some)
 }

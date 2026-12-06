@@ -20,6 +20,7 @@ import {
 } from "nsh/updater";
 import process from "process";
 
+import manifest from "../../nsh.json";
 import { userErrorMessage } from "@shared/app-error";
 import { appLocale, t } from "../state/i18n";
 
@@ -40,6 +41,47 @@ export type DesktopUpdateStatus =
 	| "ready_to_restart"
 	| "installing"
 	| "error";
+
+export type DesktopUpdateChannel = "stable" | "nightly";
+
+export type CliUpdateErrorCode =
+	| "conflict"
+	| "unavailable"
+	| "invalid_params"
+	| "internal";
+
+export class CliUpdateError extends Error {
+	constructor(
+		readonly code: CliUpdateErrorCode,
+		message: string,
+	) {
+		super(message);
+		this.name = "CliUpdateError";
+	}
+}
+
+export interface CliUpdateCheckResult {
+	currentVersion: string;
+	status: "available" | "latest" | "ready_to_restart";
+	available: boolean;
+	channel: DesktopUpdateChannel;
+	version?: string;
+	canInstall?: boolean;
+	releaseNotes?: string | null;
+	releaseUrl?: string;
+}
+
+export interface CliUpdateInstallResult {
+	currentVersion: string;
+	status: "latest" | "ready_to_restart" | "restarting";
+	channel: DesktopUpdateChannel;
+	version?: string;
+}
+
+export interface CliUpdateInstallOutcome {
+	payload: CliUpdateInstallResult;
+	shouldRestart: boolean;
+}
 
 export interface DesktopUpdaterApi {
 	checkForUpdate: (
@@ -70,6 +112,8 @@ export interface DesktopUpdateOptions {
 	autoCheck?: boolean;
 	/** Enables the dev-only preview prompt; defaults to `appInfo().development`. */
 	isDev?: boolean;
+	/** Current running app version; defaults to `appInfo().version`. */
+	currentVersion?: string;
 }
 
 /** Maps an updater error to a user-facing message, as React's `formatUpdateError`. */
@@ -180,12 +224,15 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 	const fetchReleaseNotes =
 		options.fetchReleaseNotes ?? fetchGitHubReleaseNotes;
 	const isDev = options.isDev ?? appInfo().development;
+	const currentVersion =
+		options.currentVersion ?? appInfo().version ?? manifest.version;
 	const autoCheck = options.autoCheck ?? !isDev;
 
 	const status = signal<DesktopUpdateStatus>("idle");
 	const previewMode = signal(false);
 	const dialogOpen = signal(false);
 	const availableVersion = signal<string | null>(null);
+	const availableChannel = signal<DesktopUpdateChannel>("stable");
 	const releaseNotes = signal<string | null>(null);
 	const updateUrl = signal<string | null>(null);
 	const canInstall = signal(true);
@@ -215,6 +262,7 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 
 	let disposed = false;
 	let checking = false;
+	let pendingCheck: Promise<void> | null = null;
 	let openOnAvailable = false;
 	let installing = false;
 	let requestId = 0;
@@ -239,6 +287,7 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 		}
 		if (checking) {
 			if (openDialog) openOnAvailable = true;
+			await pendingCheck;
 			return;
 		}
 		openOnAvailable = openDialog;
@@ -255,41 +304,51 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 		downloadedBytes.set(0);
 		downloadTotalBytes.set(null);
 
-		try {
-			await nightlyLoaded;
-			if (currentRequest !== requestId) return;
-			const locale = appLocale();
-			let update = await updater.checkForUpdate({ locale });
-			if (currentRequest !== requestId) return;
-			// nsh downloads the result of the last check, so only check Nightly
-			// after confirming that there is no newer stable release.
-			if (!update && receiveNightly()) {
-				update = await updater.checkForUpdate({
-					channel: NIGHTLY_CHANNEL,
-					locale,
-				});
+		const runCheck = (async () => {
+			try {
+				await nightlyLoaded;
 				if (currentRequest !== requestId) return;
+				const locale = appLocale();
+				let channel: DesktopUpdateChannel = "stable";
+				let update = await updater.checkForUpdate({ locale });
+				if (currentRequest !== requestId) return;
+				// nsh downloads the result of the last check, so only check Nightly
+				// after confirming that there is no newer stable release.
+				if (!update && receiveNightly()) {
+					channel = "nightly";
+					update = await updater.checkForUpdate({
+						channel: NIGHTLY_CHANNEL,
+						locale,
+					});
+					if (currentRequest !== requestId) return;
+				}
+				availableChannel.set(channel);
+				if (!update) {
+					status.set("latest");
+					return;
+				}
+				availableVersion.set(update.version);
+				releaseNotes.set(update.notes ?? null);
+				updateUrl.set(update.url);
+				// AppImage's extract-and-run directory is writable, but is not the installed image.
+				const isAppImage =
+					platform.os === "linux" && process.env.PILO_APPIMAGE === "1";
+				canInstall.set(update.canInstall && !isAppImage);
+				status.set("available");
+				if (openOnAvailable) dialogOpen.set(true);
+			} catch (caught) {
+				if (currentRequest !== requestId) return;
+				error.set(formatUpdateError(caught));
+				status.set("error");
+			} finally {
+				if (currentRequest === requestId) {
+					checking = false;
+					pendingCheck = null;
+				}
 			}
-			if (!update) {
-				status.set("latest");
-				return;
-			}
-			availableVersion.set(update.version);
-			releaseNotes.set(update.notes ?? null);
-			updateUrl.set(update.url);
-			// AppImage's extract-and-run directory is writable, but is not the installed image.
-			const isAppImage =
-				platform.os === "linux" && process.env.PILO_APPIMAGE === "1";
-			canInstall.set(update.canInstall && !isAppImage);
-			status.set("available");
-			if (openOnAvailable) dialogOpen.set(true);
-		} catch (caught) {
-			if (currentRequest !== requestId) return;
-			error.set(formatUpdateError(caught));
-			status.set("error");
-		} finally {
-			if (currentRequest === requestId) checking = false;
-		}
+		})();
+		pendingCheck = runCheck;
+		await runCheck;
 	};
 
 	const setReceiveNightly = async (enabled: boolean) => {
@@ -389,10 +448,244 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 		}
 	};
 
+	const loadNotesForCli = async (
+		version: string,
+		fallback: string | null,
+	): Promise<string | null> => {
+		const controller = new AbortController();
+		const timeout = setTimeout(
+			() => controller.abort(),
+			RELEASE_NOTES_TIMEOUT_MS,
+		);
+		try {
+			const notes = await fetchReleaseNotes(
+				releaseTagForVersion(version),
+				controller.signal,
+				version,
+			);
+			return stripReleaseInstallNotes(notes ?? fallback);
+		} catch {
+			return stripReleaseInstallNotes(fallback);
+		} finally {
+			clearTimeout(timeout);
+		}
+	};
+
+	const checkForCli = async (): Promise<CliUpdateCheckResult> => {
+		if (disposed) {
+			throw new CliUpdateError("unavailable", "Pilo is closing");
+		}
+		if (savingNightly()) {
+			throw new CliUpdateError(
+				"conflict",
+				"Update settings are currently being saved; try again shortly",
+			);
+		}
+		const currentStatus = status();
+		if (
+			installing ||
+			currentStatus === "downloading" ||
+			currentStatus === "installing"
+		) {
+			throw new CliUpdateError(
+				"conflict",
+				"An update is already being downloaded or installed",
+			);
+		}
+		if (currentStatus === "ready_to_restart") {
+			const version = availableVersion();
+			if (version) {
+				return {
+					currentVersion,
+					status: "ready_to_restart",
+					available: true,
+					channel: availableChannel(),
+					version,
+					canInstall: true,
+					releaseNotes: await loadNotesForCli(version, releaseNotes()),
+					releaseUrl: releasePageUrl(version),
+				};
+			}
+		}
+		if (dialogOpen()) {
+			if (previewMode()) {
+				throw new CliUpdateError(
+					"conflict",
+					"Close the update preview before checking for updates",
+				);
+			}
+		} else {
+			await checkForUpdates({ openDialog: false });
+		}
+		if (disposed) {
+			throw new CliUpdateError("unavailable", "Pilo is closing");
+		}
+		if (status() === "error") {
+			throw new CliUpdateError(
+				"unavailable",
+				error() ?? "Unable to check for updates",
+			);
+		}
+		const version = availableVersion();
+		if (status() === "available" && version) {
+			return {
+				currentVersion,
+				status: "available",
+				available: true,
+				channel: availableChannel(),
+				version,
+				canInstall: canInstall(),
+				releaseNotes: await loadNotesForCli(version, releaseNotes()),
+				releaseUrl: releasePageUrl(version),
+			};
+		}
+		return {
+			currentVersion,
+			status: "latest",
+			available: false,
+			channel: availableChannel(),
+		};
+	};
+
+	const installForCli = async (
+		installOptions: {
+			noRestart?: boolean;
+			isCurrent?: () => Promise<boolean>;
+		} = {},
+	): Promise<CliUpdateInstallOutcome> => {
+		const noRestart = Boolean(installOptions.noRestart);
+		const isCurrent = installOptions.isCurrent ?? (async () => true);
+		if (disposed) {
+			throw new CliUpdateError("unavailable", "Pilo is closing");
+		}
+		if (savingNightly()) {
+			throw new CliUpdateError(
+				"conflict",
+				"Update settings are currently being saved; try again shortly",
+			);
+		}
+		const currentStatus = status();
+		if (
+			installing ||
+			currentStatus === "downloading" ||
+			currentStatus === "installing"
+		) {
+			throw new CliUpdateError(
+				"conflict",
+				"An update is already being downloaded or installed",
+			);
+		}
+		if (currentStatus === "ready_to_restart") {
+			const version = availableVersion();
+			if (version) {
+				return {
+					payload: {
+						currentVersion,
+						status: noRestart ? "ready_to_restart" : "restarting",
+						channel: availableChannel(),
+						version,
+					},
+					shouldRestart: !noRestart,
+				};
+			}
+		}
+		if (previewMode() || currentStatus !== "available" || !availableVersion()) {
+			await checkForUpdates({ openDialog: false });
+			if (disposed) {
+				throw new CliUpdateError("unavailable", "Pilo is closing");
+			}
+			if (installing) {
+				throw new CliUpdateError(
+					"conflict",
+					"An update is already being downloaded or installed",
+				);
+			}
+			if (status() === "error") {
+				throw new CliUpdateError(
+					"unavailable",
+					error() ?? "Unable to check for updates",
+				);
+			}
+		}
+		const version = availableVersion();
+		if (status() !== "available" || !version) {
+			return {
+				payload: {
+					currentVersion,
+					status: "latest",
+					channel: availableChannel(),
+				},
+				shouldRestart: false,
+			};
+		}
+		if (!canInstall()) {
+			const url = releasePageUrl(version);
+			throw new CliUpdateError(
+				"conflict",
+				`This Pilo installation cannot update automatically; download Pilo v${version} from ${url}`,
+			);
+		}
+		installing = true;
+		status.set("downloading");
+		error.set(null);
+		downloadedBytes.set(0);
+		downloadTotalBytes.set(null);
+
+		try {
+			if (!(await isCurrent())) {
+				status.set("available");
+				throw new CliUpdateError(
+					"unavailable",
+					"The update request expired or its caller disconnected before downloading",
+				);
+			}
+			await updater.downloadUpdate((event) => {
+				downloadedBytes.set(event.received);
+				downloadTotalBytes.set(event.total ?? null);
+			});
+			if (!(await isCurrent())) {
+				status.set("available");
+				throw new CliUpdateError(
+					"unavailable",
+					"The update request expired or its caller disconnected during download",
+				);
+			}
+			// nsh cannot undo staging once it starts. A later disconnect only blocks restart.
+			await updater.installOnQuit?.();
+			status.set("ready_to_restart");
+			if (!(await isCurrent())) {
+				throw new CliUpdateError(
+					"unavailable",
+					"The update request expired or its caller disconnected before restarting",
+				);
+			}
+			return {
+				payload: {
+					currentVersion,
+					status: noRestart ? "ready_to_restart" : "restarting",
+					channel: availableChannel(),
+					version,
+				},
+				shouldRestart: !noRestart,
+			};
+		} catch (caught) {
+			if (caught instanceof CliUpdateError) {
+				throw caught;
+			}
+			const message = formatUpdateError(caught);
+			error.set(message);
+			status.set("error");
+			throw new CliUpdateError("unavailable", message);
+		} finally {
+			installing = false;
+		}
+	};
+
 	const dispose = () => {
 		disposed = true;
 		requestId++;
 		checking = false;
+		pendingCheck = null;
 	};
 
 	if (autoCheck) {
@@ -423,6 +716,8 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 		checkForUpdates,
 		installUpdate,
 		restartToInstall,
+		checkForCli,
+		installForCli,
 		previewUpdate,
 		dispose,
 	};

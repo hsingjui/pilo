@@ -6,7 +6,10 @@ use std::{
 
 use pilo_ipc::{Endpoint, MAX_FRAME_BYTES, UnixEndpoint, read_frame, write_frame};
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, net::UnixStream};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, duplex},
+    net::UnixStream,
+};
 
 use super::*;
 use crate::host_paths::HostPaths;
@@ -146,6 +149,73 @@ async fn hello_then_local_calls_dispatch_with_full_scope() {
 
     server.stop().await;
     assert!(!endpoint.path.exists());
+}
+
+#[tokio::test]
+async fn disconnect_during_update_reply_does_not_confirm_restart() {
+    let scratch = Scratch::new();
+    let runtime = scratch.runtime();
+    let updater = runtime.desktop_updater();
+    let shared = Arc::new(Shared {
+        runtime: runtime.downgrade(),
+        hello: HostHello {
+            protocol: PROTOCOL_VERSION.to_owned(),
+            host_id: "test-host".to_owned(),
+            app_version: "0.6.2".to_owned(),
+            capabilities: json!({"desktopUpdate": true}),
+            installation: None,
+        },
+        connections: Semaphore::new(MAX_CONNECTIONS),
+    });
+    // The response is larger than the pipe, so the writer cannot finish if we only read its header.
+    const PIPE_CAPACITY: usize = 64;
+    let (mut client, stream) = duplex(PIPE_CAPACITY);
+    let server = tokio::spawn(serve(stream, shared));
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        write_frame(
+            &mut client,
+            &json!({"protocol": PROTOCOL_VERSION, "client": "pilo-cli", "version": "0.0.0"}),
+        )
+        .await
+        .unwrap();
+        let reply = read_frame(&mut client).await.unwrap().unwrap();
+        assert_eq!(reply["protocol"], PROTOCOL_VERSION);
+        write_frame(
+            &mut client,
+            &json!({"id": 1, "method": "desktop.update.install", "params": {}}),
+        )
+        .await
+        .unwrap();
+        let request = updater.next().await.unwrap();
+        assert!(updater.is_current(request.id));
+
+        let confirmed = updater.complete_and_wait(
+            request.id,
+            Some(json!({
+                "currentVersion": "0.6.2",
+                "status": "restarting",
+                "channel": "stable",
+                "version": "0.6.3",
+            })),
+            None,
+            None,
+        );
+        tokio::pin!(confirmed);
+        let mut header = [0; 4];
+        tokio::select! {
+            biased;
+            _ = &mut confirmed => panic!("restart was decided before the reply was written"),
+            read = client.read_exact(&mut header) => { read.unwrap(); }
+        }
+        assert!(u32::from_be_bytes(header) as usize > PIPE_CAPACITY);
+        drop(client);
+
+        assert!(!confirmed.await, "a partial reply must not allow restart");
+        server.await.unwrap();
+    })
+    .await
+    .expect("the IPC reply and restart decision must settle after disconnect");
 }
 
 #[tokio::test]

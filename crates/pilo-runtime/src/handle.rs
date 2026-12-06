@@ -55,6 +55,7 @@ pub struct RuntimeState {
     pub(crate) remote: super::RemoteServerManager,
     pub(crate) local_ipc: tokio::sync::Mutex<Option<super::local_ipc::LocalIpcServer>>,
     pub(crate) navigator: Arc<super::navigation::Navigator>,
+    pub(crate) desktop_updater: Arc<super::desktop_update::DesktopUpdater>,
 }
 
 impl std::ops::Deref for RuntimeState {
@@ -145,6 +146,7 @@ impl Runtime {
             remote: super::RemoteServerManager::default(),
             local_ipc: tokio::sync::Mutex::default(),
             navigator: Arc::default(),
+            desktop_updater: Arc::default(),
         }));
         runtime.servers.initialize_runtime(&runtime);
         runtime
@@ -190,6 +192,7 @@ impl Runtime {
             server.stop().await;
         }
         self.navigator.close();
+        self.desktop_updater.close();
         self.events.close_streams();
         self.terminal_events.close();
         self.servers.begin_shutdown();

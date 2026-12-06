@@ -466,6 +466,8 @@ mod tests {
             "session.trash",
             "session.status",
             "desktop.open",
+            "desktop.update.check",
+            "desktop.update.install",
         ]);
         let mut names = HashSet::new();
         for spec in methods() {
