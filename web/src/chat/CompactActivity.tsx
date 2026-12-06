@@ -14,6 +14,7 @@ import {
 	pickCompactLivePreview,
 	shouldAutoCollapseAssistantActivity,
 	summarizeAssistantActivity,
+	trimBlankEdgeLines,
 	type AssistantContentDisplaySections,
 	type AssistantContentItem,
 } from "@shared/chat/chat-activity-state";
@@ -274,6 +275,10 @@ export function CompactActivityGroup({
 		() => lastThinkingLine(latestThought?.text ?? "", TICKER_PREVIEW_CHARS),
 		[latestThought?.text],
 	);
+	const thoughtTooltip = useMemo(() => {
+		const text = latestThought?.text;
+		return text ? trimBlankEdgeLines(text) || undefined : undefined;
+	}, [latestThought?.text]);
 	const hasThought = thoughtLine.length > 0;
 
 	const liveToolDisplay = useMemo(
@@ -324,7 +329,7 @@ export function CompactActivityGroup({
 						<button
 							type="button"
 							aria-expanded={open}
-							title={latestThought?.text}
+							title={thoughtTooltip}
 							onClick={toggleOpen}
 							className={`${rowClass} text-muted-foreground ${open ? "bg-hover" : ""}`}
 						>

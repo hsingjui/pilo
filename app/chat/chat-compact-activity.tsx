@@ -20,6 +20,7 @@ import {
 	pickCompactLivePreview,
 	shouldAutoCollapseAssistantActivity,
 	summarizeAssistantActivity,
+	trimBlankEdgeLines,
 } from "@shared/chat/chat-activity-state";
 import type {
 	AssistantActivity,
@@ -339,7 +340,10 @@ export function ChatCompactActivityGroup(props: {
 							testID="chat-compact-thought-preview"
 							class={open() ? "bg-hover" : undefined}
 							expanded={open()}
-							previewText={() => latestThought()?.text ?? null}
+							previewText={() => {
+								const text = latestThought()?.text;
+								return text ? trimBlankEdgeLines(text) || null : null;
+							}}
 							onPress={toggleOpen}
 						>
 							<Icon name="Sparkles" size={14} />

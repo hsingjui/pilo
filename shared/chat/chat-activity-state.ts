@@ -140,6 +140,55 @@ export function lastThinkingLine(text: string, maxChars = 8_000): string {
 }
 
 /**
+ * Strips leading and trailing blank lines (empty or whitespace-only lines)
+ * while preserving leading indentation on the first non-blank line and internal
+ * blank lines.
+ */
+export function trimBlankEdgeLines(text: string): string {
+	let start = 0;
+	const length = text.length;
+
+	while (start < length) {
+		let lineEnd = start;
+		while (
+			lineEnd < length &&
+			text[lineEnd] !== "\n" &&
+			text[lineEnd] !== "\r"
+		) {
+			lineEnd += 1;
+		}
+		if (text.slice(start, lineEnd).trim().length > 0) break;
+		if (lineEnd === length) return "";
+		start =
+			text[lineEnd] === "\r" && text[lineEnd + 1] === "\n"
+				? lineEnd + 2
+				: lineEnd + 1;
+	}
+
+	let end = length;
+	while (end > start) {
+		let lineStart = end;
+		while (
+			lineStart > start &&
+			text[lineStart - 1] !== "\n" &&
+			text[lineStart - 1] !== "\r"
+		) {
+			lineStart -= 1;
+		}
+		if (text.slice(lineStart, end).trim().length > 0) break;
+		end = lineStart;
+		if (end > start && text[end - 1] === "\n") {
+			end -= 1;
+			if (end > start && text[end - 1] === "\r") end -= 1;
+		} else if (end > start && text[end - 1] === "\r") {
+			end -= 1;
+		}
+	}
+
+	return text.slice(start, end);
+}
+
+/**
  * Picks the single activity to show in the compact live ticker row:
  * the latest running item if any, otherwise the most recent activity item.
  */

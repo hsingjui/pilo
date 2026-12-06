@@ -1,7 +1,10 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { Collapsible } from "nsh/base";
 
-import { lastThinkingLine } from "@shared/chat/chat-activity-state";
+import {
+	lastThinkingLine,
+	trimBlankEdgeLines,
+} from "@shared/chat/chat-activity-state";
 import type { ThinkingActivity } from "@shared/chat/chat-activity-types";
 
 import { t } from "../state/i18n";
@@ -86,7 +89,9 @@ export function ChatThinkingActivity(props: {
 				expanded={hasDetails() ? open() : undefined}
 				disabled={!hasDetails()}
 				class={open() ? "bg-hover" : undefined}
-				previewText={() => (showPreview() ? activity().text : null)}
+				previewText={() =>
+					showPreview() ? trimBlankEdgeLines(activity().text) || null : null
+				}
 				onPress={() => props.expansion.setOpen(props.expansionKey(), !open())}
 			>
 				<Icon name="Sparkles" size={14} style={iconAlignment.style()} />

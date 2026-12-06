@@ -16,6 +16,7 @@ import {
 	splitAssistantContentForDisplay,
 	startAssistantThinkingContent,
 	summarizeAssistantActivity,
+	trimBlankEdgeLines,
 	upsertToolContent,
 	type AssistantContentItem,
 } from "../../shared/chat/chat-activity-state.ts";
@@ -526,6 +527,20 @@ test("lastThinkingLine extracts the final non-empty line", () => {
 	);
 	assert.equal(lastThinkingLine("   \n\t\n"), "");
 	assert.equal(lastThinkingLine("abcdef", 3), "abc");
+});
+
+test("trimBlankEdgeLines strips leading and trailing blank lines while keeping indentation and inner blank lines", () => {
+	assert.equal(trimBlankEdgeLines(""), "");
+	assert.equal(trimBlankEdgeLines("   "), "");
+	assert.equal(trimBlankEdgeLines("\n\n  \t \r\n"), "");
+	assert.equal(trimBlankEdgeLines("\nhello\n"), "hello");
+	assert.equal(trimBlankEdgeLines("\r\n\r\nhello\r\n\r\n"), "hello");
+	assert.equal(
+		trimBlankEdgeLines("\n  \n  first line\n\nsecond line\n\t \n"),
+		"  first line\n\nsecond line",
+	);
+	assert.equal(trimBlankEdgeLines("   \nhello\n   "), "hello");
+	assert.equal(trimBlankEdgeLines("hello\n\nworld"), "hello\n\nworld");
 });
 
 test("pickCompactLiveActivity prefers the latest running item and falls back to the last item", () => {
