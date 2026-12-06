@@ -17,7 +17,6 @@
 		".trellis/**",
 		"crates/pilo-desktop/target/**",
 		"dist/**",
-		"target/**",
-		"web/.nsh/**"
+		"target/**"
 	]
 }

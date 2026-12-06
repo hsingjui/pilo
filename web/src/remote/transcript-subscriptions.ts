@@ -1,5 +1,5 @@
 import type { HostClient } from "@shared/api/host-client";
-import type { ChatTranscriptStore } from "../app/state/chat-transcript-store";
+import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 
 export function createTranscriptSubscriptions(
 	client: Pick<HostClient, "subscribeSession">,

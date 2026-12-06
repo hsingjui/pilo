@@ -14,21 +14,6 @@
 			"@pilo-reactive": ["./app/reactive.ts"]
 		}
 	},
-	"include": [
-		"App.tsx",
-		"app/**/*.ts",
-		"app/**/*.tsx",
-		"web/**/*.ts",
-		"web/**/*.tsx"
-	],
-	"exclude": [
-		"target",
-		"crates",
-		"dist",
-		"node_modules",
-		"tests",
-		"scripts",
-		"web/src",
-		"web/vite.config.ts"
-	]
+	"include": ["App.tsx", "app/**/*.ts", "app/**/*.tsx"],
+	"exclude": ["target", "crates", "dist", "node_modules", "tests", "scripts"]
 }

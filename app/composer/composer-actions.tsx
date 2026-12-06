@@ -280,7 +280,7 @@ export function ComposerActions(props: {
 	);
 	// On phone/compact idioms `nsh/base`'s `Menu` turns into an unstyled bottom
 	// sheet anchored at the bottom-left. Anchor a Popover directly above the
-	// trigger instead (same pattern as `web/mobile-dropdown-menu.tsx`).
+	// trigger instead.
 	const sendModePicker = () =>
 		useAnchoredPopover ? (
 			<BasePopover

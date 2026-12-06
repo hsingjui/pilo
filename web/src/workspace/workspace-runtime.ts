@@ -18,7 +18,7 @@ import { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import { ModelCatalogStore } from "../../../app/state/model-catalog";
 import { TerminalStore } from "../../../app/state/terminal-store";
 import { WorkspaceStore } from "../../../app/state/workspace-store";
-import { createTranscriptSubscriptions } from "../../transcript-subscriptions";
+import { createTranscriptSubscriptions } from "../remote/transcript-subscriptions";
 import { WebComposerController } from "../composer/web-composer-controller";
 import {
 	type Accessor,

@@ -89,7 +89,6 @@ test("the release WebUI job uses the React build command", () => {
 		/^\s*(?:run: )?pnpm build:web\s*$/m.test(job),
 		"Expected the release WebUI job to run pnpm build:web",
 	);
-	assert.doesNotMatch(job, /build-nsh-web\.mjs/);
 });
 
 test("the release build produces the React WebUI bundle", (t) => {

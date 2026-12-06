@@ -31,7 +31,7 @@ import { createScope, effect } from "../../web/src/reactive/index.ts";
 import { HostChatQueueStore } from "../../web/src/remote/host-chat-queue.ts";
 import { WebAppToasts } from "../../web/src/shell/toasts.tsx";
 import { attachWebWorkspaceLifecycle } from "../../web/src/workspace/workspace-lifecycle.ts";
-import { createTranscriptSubscriptions } from "../../web/transcript-subscriptions.ts";
+import { createTranscriptSubscriptions } from "../../web/src/remote/transcript-subscriptions.ts";
 
 const target = { projectId: "p", sessionKey: "s" };
 const unused = () => {

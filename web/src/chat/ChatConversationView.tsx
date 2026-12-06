@@ -395,7 +395,7 @@ export function ChatConversationView({
 						) : null}
 					</div>
 
-					{/* Top scroll fade mask matching 10001 nsh WebUI */}
+					{/* Top scroll fade mask */}
 					{hasMessages ? (
 						<div
 							aria-hidden="true"

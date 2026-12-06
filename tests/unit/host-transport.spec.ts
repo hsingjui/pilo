@@ -14,7 +14,7 @@ import {
 	type WebSocketLike,
 } from "@shared/api/host-transport";
 import type { PiloClientEventMessage } from "@shared/api/pilo-client";
-import { createTranscriptSubscriptions } from "../../web/transcript-subscriptions";
+import { createTranscriptSubscriptions } from "../../web/src/remote/transcript-subscriptions";
 
 class FakeScheduler implements SchedulerLike {
 	private currentTime = 1_000;

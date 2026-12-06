@@ -540,7 +540,7 @@ mod tests {
         fn get(&self, path: &str) -> Option<crate::web_assets::WebAsset> {
             match path {
                 "index.html" => Some(crate::web_assets::WebAsset {
-                    bytes: bytes::Bytes::from_static(b"<html>nsh webui</html>"),
+                    bytes: bytes::Bytes::from_static(b"<html>pilo webui</html>"),
                     mime_type: "text/html".into(),
                 }),
                 "manifest.webmanifest" => Some(crate::web_assets::WebAsset {
@@ -600,7 +600,7 @@ mod tests {
                     .await
                     .unwrap()
                     .as_ref(),
-                b"<html>nsh webui</html>"
+                b"<html>pilo webui</html>"
             );
         }
 

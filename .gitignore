@@ -17,7 +17,6 @@ resources/pilo-server-*
 /desktop/target/
 crates/pilo-desktop/target/
 .nsh/
-web/.nsh/
 
 # Local scratch files and diagnostic test outputs
 /.tmp/

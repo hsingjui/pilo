@@ -96,9 +96,6 @@ function publishWebUi(stagingDir) {
 		path.join(root, "scripts", reloadFile),
 		path.join(outDir, reloadFile),
 	);
-	for (const file of ["index.html.br", "index.html.gz", "sw.js"]) {
-		fs.rmSync(path.join(outDir, file), { force: true });
-	}
 	const nextIndex = path.join(outDir, "index.html.tmp");
 	fs.writeFileSync(nextIndex, html.replace("</body>", `${reloadTag}\n</body>`));
 	fs.renameSync(nextIndex, path.join(outDir, "index.html"));
