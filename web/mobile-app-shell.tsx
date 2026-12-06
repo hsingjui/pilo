@@ -45,6 +45,7 @@ import {
 import type { SessionForker } from "../app/shell/session-fork";
 import { sidebarGroups } from "../app/shell/sidebar-projects";
 import type { ChatExtensionUi } from "../app/chat/chat-extension-ui";
+import { ChatExtensionNotifications } from "../app/chat/chat-extension-notifications";
 import { ChatHistorySkeleton } from "../app/chat/chat-history-skeleton";
 import { chatListView } from "../app/chat/chat-list-view";
 import type { ChatMarkdownFileLink } from "../app/chat/chat-markdown";
@@ -1391,6 +1392,13 @@ export function MobileAppShell(props: MobileAppShellProps) {
 																/>
 															));
 														}}
+														{props.extensionUi ? (
+															<ChatExtensionNotifications
+																ui={props.extensionUi}
+																sessionKey={chatSessionKey}
+																touch
+															/>
+														) : null}
 														{() => {
 															if (!props.extensionUi) return null;
 															const loaded = extensionPromptPanel.module();

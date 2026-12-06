@@ -5,6 +5,10 @@ import { userErrorMessage } from "@shared/app-error";
 import type { HostClient } from "@shared/api/host-client";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import {
+	ExtensionNotificationController,
+	type ExtensionNotification,
+} from "@shared/chat/extension-notifications";
+import {
 	isPiModelCatalogErrorTitle,
 	isPiModelCatalogTitle,
 	PI_MODEL_PROBE_SESSION_PREFIX,
@@ -29,15 +33,53 @@ export type PendingDialog = {
 	timer?: ReturnType<typeof setTimeout>;
 };
 
+export type { ExtensionNotification } from "@shared/chat/extension-notifications";
+
+export interface ChatExtensionUiOptions {
+	showPluginNotifications?: () => boolean;
+}
+
 export class ChatExtensionUi {
 	private readonly pending = signal<readonly PendingDialog[]>([]);
 	private readonly responding = signal<ReadonlySet<string>>(new Set());
+	private readonly notificationItems = signal<readonly ExtensionNotification[]>(
+		[],
+	);
+	private readonly showPluginNotifications: () => boolean;
+	private readonly notificationController: ExtensionNotificationController;
 	private disposed = false;
 
 	constructor(
 		private readonly client: Pick<HostClient, "sendChatCommand">,
 		private readonly toasts: AppToasts,
-	) {}
+		options?: ChatExtensionUiOptions,
+	) {
+		this.showPluginNotifications =
+			options?.showPluginNotifications ?? (() => false);
+		this.notificationController = new ExtensionNotificationController({
+			isEnabled: this.showPluginNotifications,
+			onChange: (items) => {
+				this.notificationItems.set(items);
+			},
+		});
+	}
+
+	notifications(
+		sessionKey: string | undefined,
+	): readonly ExtensionNotification[] {
+		if (!sessionKey || !this.showPluginNotifications()) return [];
+		return this.notificationItems().filter(
+			(item) => item.sessionKey === sessionKey,
+		);
+	}
+
+	dismissNotification(id: string) {
+		this.notificationController.dismiss(id);
+	}
+
+	clearNotifications() {
+		this.notificationController.clearAll();
+	}
 
 	dialog(sessionKey: string | undefined) {
 		return this.pending()
@@ -70,6 +112,7 @@ export class ChatExtensionUi {
 
 	receive(event: PiloClientEvent, composer: ComposerStore) {
 		if (this.disposed || !event.sessionKey) return;
+		this.notificationController.receive(event);
 		if (event.type === "process_state" || event.type === "pi_reattached") {
 			for (const dialog of this.pending()) {
 				if (dialog.target.sessionKey !== event.sessionKey) continue;
@@ -183,6 +226,8 @@ export class ChatExtensionUi {
 
 	dispose() {
 		this.disposed = true;
+		this.notificationController.dispose();
+		this.notificationItems.set([]);
 		for (const dialog of this.pending()) this.remove(dialog);
 	}
 

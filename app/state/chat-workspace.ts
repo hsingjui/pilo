@@ -1,5 +1,6 @@
 import type { HostClient } from "@shared/api/host-client";
 import { userErrorMessage } from "@shared/app-error";
+import { isAutoTitleFailedNotifyEvent } from "@shared/chat/extension-notifications";
 import type { ChatExtensionUi } from "../chat/chat-extension-prompt";
 import { ComposerStore } from "../composer/composer-store";
 import type { ComposerQueue } from "../composer/composer-store";
@@ -65,9 +66,8 @@ export function createWorkspaceComposer(deps: {
 	});
 	store.subscribeLiveEvents((event) => {
 		if (
-			event?.type !== "extension_ui_request" ||
-			event.method !== "notify" ||
-			event.id !== "pilo-auto-title-failed" ||
+			!event ||
+			!isAutoTitleFailedNotifyEvent(event) ||
 			composer.target()?.sessionKey !== event.sessionKey
 		) {
 			return;

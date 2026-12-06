@@ -207,7 +207,15 @@ function ConnectedWorkspace(props: {
 		client,
 		createWebQueuePersistence(tabStorage, hostId, props.deviceId),
 	);
-	const extensionUi = new ChatExtensionUi(client, toasts);
+	const extensionUi = new ChatExtensionUi(client, toasts, {
+		showPluginNotifications: () =>
+			store.state().preferences?.values.showPluginNotifications ?? false,
+	});
+	effect(() => {
+		if (!(store.state().preferences?.values.showPluginNotifications ?? false)) {
+			untracked(() => extensionUi.clearNotifications());
+		}
+	});
 	const workspaceStorage =
 		tabStorage && createWebWorkspaceStorage(tabStorage, hostId);
 	workspaceStorage?.restoreDrafts((target, text) =>

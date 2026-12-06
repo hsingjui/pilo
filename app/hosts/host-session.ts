@@ -1,4 +1,4 @@
-import { effect } from "nsh";
+import { effect, untracked } from "nsh";
 
 import type { HostClient } from "@shared/api/host-client";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
@@ -116,7 +116,10 @@ export class HostSession {
 		this.runConfig = new ChatRunConfigStore(client, this.catalog.state);
 		this.queue = new ChatQueueStore(client);
 		const queue = this.queue;
-		const extensionUi = new ChatExtensionUi(client, this.toasts);
+		const extensionUi = new ChatExtensionUi(client, this.toasts, {
+			showPluginNotifications: () =>
+				store.state().preferences?.values.showPluginNotifications ?? false,
+		});
 		this.extensionUi = extensionUi;
 		this.composer = createWorkspaceComposer({
 			client,
@@ -207,6 +210,13 @@ export class HostSession {
 		);
 		followOpenSessionRead(store);
 		followRunConfig(store, this.runConfig, this.catalog, chat);
+		effect(() => {
+			if (
+				!(store.state().preferences?.values.showPluginNotifications ?? false)
+			) {
+				untracked(() => this.extensionUi.clearNotifications());
+			}
+		});
 		if (context.desktop && context.notifications) {
 			this.notify = connectSessionNotifications(
 				client,

@@ -5,6 +5,10 @@ import type { HostClient } from "@shared/api/host-client";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import { userErrorMessage } from "@shared/app-error";
 import {
+	ExtensionNotificationController,
+	type ExtensionNotification,
+} from "@shared/chat/extension-notifications";
+import {
 	isPiModelCatalogErrorTitle,
 	isPiModelCatalogTitle,
 	PI_MODEL_PROBE_SESSION_PREFIX,
@@ -32,15 +36,55 @@ export interface PendingExtensionDialog {
 	timer?: ReturnType<typeof setTimeout>;
 }
 
+export type { ExtensionNotification } from "@shared/chat/extension-notifications";
+
+export interface WebExtensionUiStoreOptions {
+	showPluginNotifications?: () => boolean;
+}
+
 export class WebExtensionUiStore {
 	readonly pending = signal<readonly PendingExtensionDialog[]>([]);
 	readonly responding = signal<ReadonlySet<string>>(new Set());
+	readonly notificationItems = signal<readonly ExtensionNotification[]>([]);
+	private readonly client: Pick<HostClient, "sendChatCommand">;
+	private readonly toasts: WebAppToasts;
+	private readonly showPluginNotifications: () => boolean;
+	private readonly notificationController: ExtensionNotificationController;
 	private disposed = false;
 
 	constructor(
-		private readonly client: Pick<HostClient, "sendChatCommand">,
-		private readonly toasts: WebAppToasts,
-	) {}
+		client: Pick<HostClient, "sendChatCommand">,
+		toasts: WebAppToasts,
+		options?: WebExtensionUiStoreOptions,
+	) {
+		this.client = client;
+		this.toasts = toasts;
+		this.showPluginNotifications =
+			options?.showPluginNotifications ?? (() => false);
+		this.notificationController = new ExtensionNotificationController({
+			isEnabled: this.showPluginNotifications,
+			onChange: (items) => {
+				this.notificationItems.set(items);
+			},
+		});
+	}
+
+	notifications(
+		sessionKey: string | undefined,
+	): readonly ExtensionNotification[] {
+		if (!sessionKey || !this.showPluginNotifications()) return [];
+		return this.notificationItems().filter(
+			(item) => item.sessionKey === sessionKey,
+		);
+	}
+
+	dismissNotification(id: string): void {
+		this.notificationController.dismiss(id);
+	}
+
+	clearNotifications(): void {
+		this.notificationController.clearAll();
+	}
 
 	activeDialog(sessionKey: string | undefined): PendingExtensionDialog | null {
 		if (!sessionKey) return null;
@@ -68,6 +112,7 @@ export class WebExtensionUiStore {
 		setComposerValue: (text: string) => void,
 	): void {
 		if (this.disposed || !event.sessionKey) return;
+		this.notificationController.receive(event);
 		if (event.type === "process_state" || event.type === "pi_reattached") {
 			for (const dialog of this.pending()) {
 				if (dialog.sessionKey !== event.sessionKey) continue;
@@ -183,6 +228,8 @@ export class WebExtensionUiStore {
 
 	dispose(): void {
 		this.disposed = true;
+		this.notificationController.dispose();
+		this.notificationItems.set([]);
 		for (const dialog of this.pending()) this.remove(dialog);
 	}
 
