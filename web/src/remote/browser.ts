@@ -118,7 +118,7 @@ function removeLocalStorage(key: string): void {
 	}
 }
 
-export async function loadRemoteDeviceToken(): Promise<string | null> {
+export function readRemoteDeviceTokenSync(): string | null {
 	try {
 		const parsed = currentUrl();
 		const params = new URLSearchParams(parsed.hash.slice(1));
@@ -128,13 +128,17 @@ export async function loadRemoteDeviceToken(): Promise<string | null> {
 			const remaining = params.toString();
 			parsed.hash = remaining ? `#${remaining}` : "";
 			replaceHistoryUrl(parsed.href);
-			await saveRemoteDeviceToken(hashToken);
+			writeLocalStorage(REMOTE_TOKEN_KEY, hashToken);
 			return hashToken;
 		}
 	} catch {
 		// Fall back to stored credentials.
 	}
 	return readLocalStorage(REMOTE_TOKEN_KEY)?.trim() || null;
+}
+
+export async function loadRemoteDeviceToken(): Promise<string | null> {
+	return readRemoteDeviceTokenSync();
 }
 
 export async function saveRemoteDeviceToken(token: string): Promise<void> {

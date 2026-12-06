@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-remote-webui="">
 	<head>
 		<meta charset="UTF-8" />
 		<meta
@@ -7,6 +7,7 @@
 			content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
 		/>
 		<meta name="color-scheme" content="light dark" />
+		<meta name="theme-color" content="#ffffff" />
 		<meta name="apple-mobile-web-app-capable" content="yes" />
 		<meta
 			name="apple-mobile-web-app-status-bar-style"
@@ -16,20 +17,98 @@
 		<link
 			rel="icon"
 			type="image/svg+xml"
-			href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-size='18' font-weight='700' fill='%23fff'%3EP%3C/text%3E%3C/svg%3E"
+			href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 800'%3E%3Crect width='800' height='800' rx='180' fill='%23101010'/%3E%3Cpath fill='%23ffffff' fill-rule='evenodd' d='M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z'/%3E%3Cpath fill='%23ffffff' d='M517.36 400H634.72V634.72H517.36Z'/%3E%3C/svg%3E"
 		/>
 		<title>Pilo</title>
 		<script>
 			(() => {
 				try {
-					const stored = localStorage.getItem("pilo-ui-theme");
+					const root = document.documentElement;
+					root.dataset.remoteWebui = "";
+					const storedScheme =
+						localStorage.getItem("pilo.web.colorScheme") ??
+						localStorage.getItem("pilo.web.color-scheme.v1") ??
+						localStorage.getItem("pilo-ui-theme");
 					const mode =
-						stored === "dark" || stored === "light" ? stored : "system";
+						storedScheme === "dark" || storedScheme === "light"
+							? storedScheme
+							: "system";
 					const dark =
 						mode === "dark" ||
 						(mode === "system" &&
 							window.matchMedia("(prefers-color-scheme: dark)").matches);
-					if (dark) document.documentElement.classList.add("dark");
+					root.classList.toggle("dark", dark);
+					root.style.colorScheme = dark ? "dark" : "light";
+					const metaScheme = document.querySelector(
+						'meta[name="color-scheme"]',
+					);
+					if (metaScheme) {
+						metaScheme.setAttribute(
+							"content",
+							mode === "light"
+								? "only light"
+								: mode === "dark"
+									? "dark"
+									: "light dark",
+						);
+					}
+					const family = localStorage.getItem("pilo.web.themeFamily");
+					if (
+						family === "lody" ||
+						family === "claude" ||
+						family === "grove" ||
+						family === "ocean" ||
+						family === "ember" ||
+						family === "iris"
+					) {
+						root.dataset.themeFamily = family;
+					}
+					const storedScale =
+						localStorage.getItem("pilo.web.fontScale") ??
+						localStorage.getItem("pilo.web.font-scale.v1");
+					const scalePreset =
+						storedScale === "small" || storedScale === "large"
+							? storedScale
+							: "default";
+					const scaleMap = {
+						small: { ui: 1, reading: 14, code: 12 },
+						default: { ui: 16 / 14, reading: 16, code: 14 },
+						large: { ui: 18 / 14, reading: 18, code: 15 },
+					}[scalePreset];
+					root.dataset.fontScale = scalePreset;
+					root.style.setProperty(
+						"--pilo-reading-font-size",
+						`${scaleMap.reading}px`,
+					);
+					root.style.setProperty("--pilo-code-font-size", `${scaleMap.code}px`);
+					root.style.setProperty(
+						"--pilo-ui-text-2xs",
+						`${(11 * scaleMap.ui).toFixed(3)}px`,
+					);
+					root.style.setProperty(
+						"--pilo-ui-text-xs",
+						`${(12 * scaleMap.ui).toFixed(3)}px`,
+					);
+					root.style.setProperty(
+						"--pilo-ui-text-sm",
+						`${(14 * scaleMap.ui).toFixed(3)}px`,
+					);
+					root.style.setProperty(
+						"--pilo-ui-text-base",
+						`${(16 * scaleMap.ui).toFixed(3)}px`,
+					);
+					root.style.setProperty(
+						"--pilo-ui-text-lg",
+						`${(18 * scaleMap.ui).toFixed(3)}px`,
+					);
+					root.style.setProperty(
+						"--pilo-ui-text-xl",
+						`${(20 * scaleMap.ui).toFixed(3)}px`,
+					);
+					const metaTheme = document.querySelector('meta[name="theme-color"]');
+					if (metaTheme) {
+						metaTheme.setAttribute("content", dark ? "#101010" : "#ffffff");
+					}
 				} catch {
 					// Ignore storage errors in restricted browsing contexts.
 				}

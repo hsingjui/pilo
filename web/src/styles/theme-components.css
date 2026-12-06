@@ -1,0 +1,99 @@
+/* Shared native component rules driven strictly by --pilo-* tokens. */
+@layer components {
+	.pilo-sidebar-surface {
+		margin: var(--pilo-sidebar-margin);
+		height: var(--pilo-sidebar-height);
+		width: var(--pilo-sidebar-width);
+		border-style: solid;
+		border-width: var(--pilo-sidebar-border-width);
+		border-color: var(--pilo-sidebar-border-color);
+		border-radius: var(--pilo-sidebar-radius);
+		padding: var(--pilo-sidebar-padding);
+		box-shadow: var(--pilo-sidebar-shadow);
+	}
+
+	.pilo-mobile-sidebar {
+		width: max(
+			240px,
+			min(var(--pilo-mobile-sidebar-width), calc(100vw - 4rem))
+		);
+		border-radius: var(--pilo-mobile-sidebar-radius);
+	}
+
+	.pilo-mobile-sidebar-header {
+		min-height: max(44px, var(--pilo-mobile-sidebar-header-height));
+	}
+
+	.pilo-sidebar-selected {
+		border-color: var(--pilo-sidebar-selected-border);
+		background-color: var(--pilo-sidebar-selected-background);
+		color: var(--pilo-sidebar-selected-foreground);
+	}
+
+	.pilo-mobile-selected {
+		background-color: var(--pilo-mobile-selected-background);
+		box-shadow: inset 0 0 0 var(--pilo-mobile-selected-ring-width, 1px)
+			hsl(var(--sidebar-foreground) / 0.1);
+	}
+
+	.pilo-mobile-confirm-selected {
+		background-color: var(--pilo-mobile-confirm-selected-background);
+		box-shadow: inset 0 0 0 var(--pilo-mobile-selected-ring-width, 1px)
+			hsl(var(--sidebar-foreground) / 0.1);
+	}
+
+	.pilo-composer-layout {
+		padding: var(--pilo-ui-composer-padding);
+		gap: var(--pilo-ui-composer-gap);
+	}
+
+	.pilo-composer-surface {
+		border-color: var(--pilo-composer-border);
+		background-color: var(--pilo-composer-background);
+		--pilo-composer-elevation: var(--pilo-shadow-composer);
+	}
+
+	.pilo-composer-surface:hover {
+		--pilo-composer-elevation: var(
+			--pilo-shadow-composer-hover,
+			var(--pilo-shadow-composer)
+		);
+	}
+
+	.pilo-composer-surface:focus-within {
+		border-color: var(--pilo-composer-focus-border);
+		--pilo-composer-elevation: var(
+			--pilo-shadow-composer-focus,
+			var(--pilo-shadow-composer)
+		);
+	}
+
+	.pilo-menu-surface {
+		background-color: var(--pilo-menu-background);
+		box-shadow: var(--pilo-menu-shadow);
+		border-radius: var(--pilo-ui-menu-radius);
+		padding: var(--pilo-ui-menu-padding);
+		color: hsl(var(--popover-foreground));
+	}
+
+	.pilo-menu-item {
+		min-height: var(--pilo-ui-menu-item-height);
+		border-radius: var(--pilo-ui-menu-item-radius);
+		padding: var(--pilo-ui-menu-item-padding);
+		gap: var(--pilo-ui-menu-item-content-gap);
+	}
+
+	.pilo-menu-separator {
+		height: 1px;
+		background-color: var(--pilo-menu-edge);
+		margin: 0.25rem 0.375rem;
+	}
+
+	.pilo-sheet-surface {
+		background-color: hsl(var(--popover));
+		color: hsl(var(--popover-foreground));
+		border-top-left-radius: var(--pilo-sheet-radius);
+		border-top-right-radius: var(--pilo-sheet-radius);
+		box-shadow: var(--pilo-shadow-popover);
+	}
+}
