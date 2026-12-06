@@ -49,12 +49,12 @@ import { createRemoteStatus, RemoteDialog } from "../settings/remote-dialog";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { MOTION, viewTransition } from "../ui/motion";
-import { AppToaster, AppToasts, AppToastStack } from "./app-toasts";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { followSavedAppearance } from "./appearance";
 import { CommandPalette } from "./command-palette";
 import { deleteSessionWithToast } from "./delete-session";
 import { createDesktopUpdate } from "./desktop-update";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import { UpdateDialog } from "./update-dialog";
 import { AddProjectDialog } from "./add-project-dialog";
 import { FilePreviewLayer } from "./file-preview-view";
@@ -65,7 +65,7 @@ import {
 	StartupFailure,
 	StartupLoading,
 } from "./startup-frame";
-import { indexedChatSessionId, openChatTarget } from "./open-chat";
+import { indexedChatSessionId, openChatTarget } from "../state/open-chat";
 import {
 	canOpenToolFilePath,
 	openMarkdownFileLink,
@@ -75,7 +75,7 @@ import { HeaderActions } from "./header-actions";
 import { SessionHeader } from "./session-header";
 import { TerminalLayer } from "./terminal-view";
 import { WorkspaceStore } from "../state/workspace-store";
-import { NOTICE_MS as FORK_NOTICE_MS } from "./session-fork";
+import { NOTICE_MS as FORK_NOTICE_MS } from "../state/session-fork";
 import { createSidebarLayout } from "./sidebar-layout";
 import {
 	SidebarPanel,

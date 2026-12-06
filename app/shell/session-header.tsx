@@ -22,8 +22,8 @@ import {
 } from "@shared/project-workspace-tabs";
 import type { TerminalTab } from "../state/terminal-store";
 
-import { AppToaster, showToast } from "./app-toasts";
-import { PiLogo } from "./pi-logo";
+import { AppToaster, showToast } from "../ui/app-toasts";
+import { PiLogo } from "../ui/pi-logo";
 import { sidebarText } from "./sidebar-parts";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
@@ -43,7 +43,7 @@ import { Menu } from "../ui/menu";
 import { MenuItem } from "../ui/menu-item";
 import { MenuSeparator } from "../ui/menu-separator";
 import { Tooltip } from "../ui/tooltip";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 export interface SessionHeaderProps {
 	/** The session's title (runtime name, else the index entry's). */

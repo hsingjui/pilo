@@ -1,6 +1,6 @@
 import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 
-import { sidebarGroups } from "../../../app/shell/sidebar-projects";
+import { sidebarGroups } from "../../../app/state/sidebar-projects";
 
 /**
  * Picks the initial project for the WebUI in sidebar display order:

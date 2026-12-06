@@ -7,7 +7,7 @@ import type { HostTransport } from "@shared/api/host-transport-support";
 import type { Connection } from "@shared/api/pi-runtime-types";
 import type { Project } from "@shared/api/projects-types";
 
-import { conversationContext } from "../../app/shell/open-chat.ts";
+import { conversationContext } from "../../app/state/open-chat.ts";
 import { AppStore } from "../../app/state/app-store.ts";
 import { ChatRunConfigStore } from "../../app/state/chat-run-config.ts";
 import { ChatTranscriptStore } from "../../app/state/chat-transcript-store.ts";

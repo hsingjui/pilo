@@ -7,7 +7,7 @@ import type {
 } from "@shared/chat/chat-activity-state";
 import type { AssistantActivity } from "@shared/chat/chat-activity-types";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import {
 	chevronRotateStyle,

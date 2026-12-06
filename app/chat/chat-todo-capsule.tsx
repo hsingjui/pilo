@@ -19,7 +19,7 @@ import {
 	type ChatTodoTurnSource,
 } from "@shared/chat/chat-todos";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";

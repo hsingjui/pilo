@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { NumberInput } from "../ui/number-input";
 
 /**

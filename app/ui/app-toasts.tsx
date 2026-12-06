@@ -8,7 +8,7 @@ import {
 	untracked,
 } from "nsh";
 
-import type { ToastEntry, ToastManager } from "../ui/toast-stack";
+import type { ToastEntry, ToastManager } from "./toast-stack";
 
 type ToastRuntimeModule = typeof import("./app-toast-runtime");
 

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui";
 import type { WebSendMode } from "./web-composer-controller";
 

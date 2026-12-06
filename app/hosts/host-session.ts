@@ -14,19 +14,19 @@ import { ModelCatalogStore } from "../state/model-catalog";
 import { TerminalStore } from "../state/terminal-store";
 import { WorkspaceStore } from "../state/workspace-store";
 import type { AppShellProps } from "../shell/app-shell-props";
-import { AppToasts } from "../shell/app-toasts";
+import { AppToasts } from "../ui/app-toasts";
 import type { DesktopNotificationsApi } from "../shell/desktop-notifications";
 import type { DesktopShell, DesktopWindowShell } from "../shell/desktop-shell";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import {
 	conversationContext,
 	endLeftTemporaryChats,
 	followOpenSession,
 	followRunConfig,
 	openChatTarget,
-} from "../shell/open-chat";
-import { followOpenSessionRead } from "../shell/read-open-session";
-import { SessionForker } from "../shell/session-fork";
+} from "../state/open-chat";
+import { followOpenSessionRead } from "../state/read-open-session";
+import { SessionForker } from "../state/session-fork";
 import {
 	connectSessionNotifications,
 	type SessionNotifier,

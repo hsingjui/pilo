@@ -14,7 +14,7 @@ import {
 	PI_MODEL_PROBE_SESSION_PREFIX,
 } from "@shared/pi-model-catalog-extension";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { WebAppToasts } from "../shell/toasts";
 
 export type ExtensionUiRequest = Extract<

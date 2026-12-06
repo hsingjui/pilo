@@ -1,6 +1,6 @@
 import { computed, effect, untracked } from "@pilo-reactive";
 
-import type { AppStore } from "../state/app-store";
+import type { AppStore } from "./app-store";
 
 /** Marks completed turns read while the user is viewing their chat. */
 export function followOpenSessionRead(store: AppStore) {

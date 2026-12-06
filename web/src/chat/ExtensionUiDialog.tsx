@@ -1,6 +1,6 @@
 import { Bell } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import type { WebExtensionUiStore } from "../remote/web-extension-ui";
 import { Button } from "../ui";

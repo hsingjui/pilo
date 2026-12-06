@@ -35,7 +35,7 @@ import { Tabs } from "../ui/tabs";
 import { styleVar } from "../ui/theme-style";
 import { Tooltip } from "../ui/tooltip";
 import { GitDiffViewer } from "./git-diff-viewer";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 /** Native Git reads used by the desktop-only Git workspace tab. */
 export interface GitWorkspaceClient {

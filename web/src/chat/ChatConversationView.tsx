@@ -7,7 +7,7 @@ import { AlertCircle, ArrowDown, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import { Virtualizer } from "virtua";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import { useSignal } from "../reactive/react";
 import { AssistantMessageRow } from "./AssistantMessageRow";

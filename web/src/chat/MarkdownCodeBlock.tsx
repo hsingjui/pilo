@@ -1,7 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { resolvedDarkMode } from "../remote/theme";
 import { useCopyFeedback } from "../ui";

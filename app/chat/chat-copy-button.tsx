@@ -1,6 +1,6 @@
 import { cleanup, computed, signal } from "nsh";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { writeClipboardText } from "../ui/clipboard";
 import { CopyStatusIcon } from "../ui/copy-status-icon";
 import { ChatMessageAction } from "./chat-message-action";

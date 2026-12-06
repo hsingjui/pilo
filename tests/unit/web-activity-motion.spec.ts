@@ -7,7 +7,7 @@ import type { ToolCallActivity } from "@shared/chat/chat-activity-types";
 import { toolEditDiff, toolPreview } from "@shared/chat/chat-tool-result";
 import { parseChatTodos } from "@shared/chat/chat-todos";
 
-import { t } from "../../app/shell/i18n.ts";
+import { t } from "../../app/state/i18n.ts";
 import { ToolDetailContent } from "../../web/src/chat/ChatConversationView.tsx";
 import { WebAppToasts } from "../../web/src/shell/toasts.tsx";
 import { Collapsible } from "../../web/src/ui/collapsible.tsx";

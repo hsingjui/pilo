@@ -37,8 +37,8 @@ import { createStreamingMarkdownParser } from "@shared/chat/streaming-markdown-p
 import { createStreamingTextThrottle } from "@shared/chat/streaming-text-throttle";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 
-import { AppToaster } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import { AppToaster } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 import { ChatMediaActions, type ChatImagePreview } from "./chat-media-actions";
 import { ChatReadingFont } from "./chat-reading-font";
 

@@ -3,7 +3,7 @@ import type { ThinkingActivity } from "@shared/chat/chat-activity-types";
 import { Sparkles } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Button, Collapsible } from "../ui";
 import { MarkdownText } from "./MarkdownText";

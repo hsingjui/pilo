@@ -9,8 +9,8 @@ import {
 import { DesktopNotifications } from "app/native";
 
 import type { DesktopNotificationsApi } from "../shell/desktop-notifications";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
-import { initializeI18n } from "../shell/i18n";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
+import { initializeI18n } from "../state/i18n";
 import { NotificationsPane } from "../settings/notifications-pane";
 import { AppStore } from "../state/app-store";
 import { HOST_DEFAULT_VALUES, scriptedClient } from "./scripted-app-client";

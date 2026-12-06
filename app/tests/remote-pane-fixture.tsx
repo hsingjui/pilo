@@ -1,8 +1,8 @@
 import { mount, Scroll, View } from "nsh";
 
 import type { RemoteHostState } from "@shared/api/remote-types";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
-import { initializeI18n } from "../shell/i18n";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
+import { initializeI18n } from "../state/i18n";
 import { RemotePane } from "../settings/remote-pane";
 import { scriptedClient } from "./scripted-app-client";
 

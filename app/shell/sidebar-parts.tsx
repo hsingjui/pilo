@@ -21,7 +21,7 @@ import {
 	springTransition,
 	tactileTransition,
 } from "../ui/motion";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 /**
  * The sidebar's type at the WebUI's default UI size, as the chat's

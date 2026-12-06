@@ -7,7 +7,7 @@ import {
 	type ChatMention,
 } from "@shared/chat/chat-mentions";
 import { parseSkillInvocation } from "@shared/chat/skill-invocation";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { Icon, type IconName } from "../ui/icon";
 import { Tooltip } from "../ui/tooltip";

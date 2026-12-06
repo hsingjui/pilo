@@ -2,14 +2,14 @@ import { computed, mount, signal, Text, View } from "nsh";
 
 import type { Project } from "@shared/api/projects-types";
 import type { WorkspaceFile } from "@shared/project-workspace";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { FilePreviewLayer } from "../shell/file-preview-view";
 import {
 	GitWorkspaceLayer,
 	type GitWorkspaceClient,
 } from "../shell/git-workspace-view";
 import { HeaderActions } from "../shell/header-actions";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { canOpenToolFilePath, openToolFilePath } from "../shell/open-file-link";
 import { SessionHeader } from "../shell/session-header";
 import type { GitStatus } from "@shared/api/git-types";

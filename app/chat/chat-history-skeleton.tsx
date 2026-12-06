@@ -1,6 +1,6 @@
 import { View } from "nsh";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Skeleton } from "../ui/skeleton";
 import {
 	ConversationColumn,

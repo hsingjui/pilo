@@ -2,7 +2,7 @@ import { token, Text, View } from "nsh";
 
 import type { ChatTodoItem, ChatTodoStatus } from "@shared/chat/chat-todos";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon, type IconName } from "../ui/icon";
 import { tactileTransition } from "../ui/motion";
 

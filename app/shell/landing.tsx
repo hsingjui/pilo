@@ -21,9 +21,9 @@ import { Icon } from "../ui/icon";
 import { chevronRotateStyle, tactileTransition } from "../ui/motion";
 import { Skeleton } from "../ui/skeleton";
 import { displayFontFamily } from "./appearance";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import { projectConnectionLabel, projectLabel } from "./landing-project-labels";
-import { PiLogo } from "./pi-logo";
+import { PiLogo } from "../ui/pi-logo";
 
 /**
  * The new-session landing: Pi's hero with the project picker, like the WebUI

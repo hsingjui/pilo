@@ -1,7 +1,7 @@
 import type { HostClient } from "@shared/api/host-client";
 import type { SessionIndexEntry } from "@shared/api/sessions-types";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { AppState, SessionSelection } from "../../../app/state/app-state";
 import type { AppStore } from "../../../app/state/app-store";
 import {

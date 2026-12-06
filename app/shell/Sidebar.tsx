@@ -30,10 +30,10 @@ import { MenuSeparator } from "../ui/menu-separator";
 import { collapsibleRevealProps } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
-import { AppToaster, showToast } from "./app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { type ArchiveView, useArchivedSessions } from "./archived-sessions";
 import { connectionLabel } from "./connection-label";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import {
 	MiniSwitch,
 	SidebarAction,
@@ -58,11 +58,11 @@ import {
 	sidebarGroups,
 	sessionRowKey,
 	sidebarSessions,
-} from "./sidebar-projects";
+} from "../state/sidebar-projects";
 import {
 	createSessionAgeClock,
 	SidebarSessionClock,
-} from "./sidebar-session-age";
+} from "../state/sidebar-session-age";
 import { SessionGlide } from "./sidebar-session-glide";
 import { SessionRow } from "./sidebar-session-row";
 import type { SidebarSettingsStore } from "./sidebar-settings";

@@ -12,7 +12,7 @@ import type {
 	ToolCallActivity,
 } from "@shared/chat/chat-activity-types";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { chevronRotateStyle, collapsibleRevealProps } from "../ui/motion";
 import { Spinner } from "../ui/spinner";

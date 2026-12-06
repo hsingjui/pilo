@@ -2,7 +2,7 @@ import type { GitFileStatus } from "@shared/api/git-types";
 import { fileBasename } from "@shared/chat/chat-tool-result";
 import { AlertCircle, FileDiff, Loader2, RefreshCw } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import {
 	type DiffSection,
 	type DiffSelection,

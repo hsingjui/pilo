@@ -2,7 +2,7 @@ import { sortRemoteAddresses } from "@shared/remote-addresses";
 import { pairingReturnUrl, pairingTargetUrl } from "@shared/remote-pairing";
 import { CheckCircle2, ExternalLink, ShieldCheck } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Button, Spinner } from "../ui";
 import {

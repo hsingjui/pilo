@@ -1,9 +1,9 @@
 import { cleanup, signal } from "nsh";
 import { Application } from "nsh/desktop";
 
-import { AppToaster, showToast } from "../shell/app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import type { DesktopWindowShell } from "../shell/desktop-shell";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Switch } from "../ui/switch";
 import { SettingsRetryInline, SettingsRow, SettingsSection } from "./layout";
 

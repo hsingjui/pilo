@@ -1,8 +1,8 @@
 import { type Accessor, computed, type JSX, Text, token, View } from "nsh";
 
 import { userErrorMessage } from "@shared/app-error";
-import { AppToaster, showToast } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import { AppToaster, showToast } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 import { SidebarAction, SidebarSectionHeader } from "../shell/sidebar-parts";
 import { Icon } from "../ui/icon";
 import { Spinner } from "../ui/spinner";

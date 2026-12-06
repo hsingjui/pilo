@@ -1,7 +1,7 @@
 import type { WebFontScalePreset } from "@shared/web-font-scale";
 import { Archive, Check, Monitor, Moon, Sun, Type } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import {
 	colorSchemePreference,

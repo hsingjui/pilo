@@ -24,7 +24,7 @@ import type {
 	ComposerStore,
 	ComposerTarget,
 } from "../composer/composer-store";
-import { t } from "../shell/i18n";
+import { t } from "./i18n";
 
 type LocalQueuedMessage = {
 	id: number;

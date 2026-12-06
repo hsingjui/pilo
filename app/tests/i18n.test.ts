@@ -5,7 +5,7 @@ import enUS from "@shared/i18n/resources/en-US.ts";
 import zhCN from "@shared/i18n/resources/zh-CN.ts";
 import { createTranslator } from "@shared/i18n/translate.ts";
 
-import { appLocale, initializeI18n, setAppLocale, t } from "../shell/i18n";
+import { appLocale, initializeI18n, setAppLocale, t } from "../state/i18n";
 
 type Messages = { readonly [key: string]: string | Messages };
 

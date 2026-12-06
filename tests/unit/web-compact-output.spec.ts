@@ -7,7 +7,7 @@ import type { HostClient } from "@shared/api/host-client";
 import type { AssistantContentItem } from "@shared/chat/chat-activity-state";
 import type { ChatMessage } from "@shared/chat/conversation-types";
 
-import { t } from "../../app/shell/i18n.ts";
+import { t } from "../../app/state/i18n.ts";
 import type {
 	ChatTranscriptState,
 	ChatTranscriptStore,

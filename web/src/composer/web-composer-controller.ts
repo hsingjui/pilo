@@ -29,7 +29,7 @@ import { piModelSupportsImages } from "@shared/pi-model-selection";
 import { promptEnhancementModel } from "@shared/prompt-enhancement";
 import { randomId } from "@shared/random-id";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import type {

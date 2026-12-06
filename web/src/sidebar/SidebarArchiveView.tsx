@@ -2,7 +2,7 @@ import type { Project } from "@shared/api/projects-types";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
 import type { ReactNode } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { projectDisplayName } from "../workspace/project-labels";
 import { SidebarArchiveSkeleton } from "./SidebarSkeleton";
 

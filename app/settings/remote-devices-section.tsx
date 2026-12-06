@@ -2,7 +2,7 @@ import { type Accessor, computed, signal, Text, View } from "nsh";
 
 import type { RemoteDevice } from "@shared/api/remote-types";
 import { formatLocalDateTime } from "@shared/format-date-time";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";

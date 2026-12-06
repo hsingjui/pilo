@@ -5,8 +5,8 @@ import {
 	prepareMentionDraftForEnhancement,
 	restoreMentionDraftFromEnhancement,
 } from "@shared/chat/chat-mentions";
-import { AppToaster, showToast } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import { AppToaster, showToast } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 import type { ComposerAssistance } from "./composer-assistance";
 import type { ComposerStore } from "./composer-store";
 

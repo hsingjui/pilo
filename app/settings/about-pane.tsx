@@ -1,7 +1,7 @@
 import { appInfo, cleanup, Image, openUrl, Text, View } from "nsh";
 
 import appIcon from "../assets/app-icon.png";
-import { AppToaster, showToast } from "../shell/app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import type { DesktopShell } from "../shell/desktop-shell";
 import {
 	createDesktopUpdate,
@@ -9,7 +9,7 @@ import {
 	RELEASES_URL,
 	REPOSITORY_URL,
 } from "../shell/desktop-update";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { UpdateDialog } from "../shell/update-dialog";
 import { Icon } from "../ui/icon";
 import { Spinner } from "../ui/spinner";

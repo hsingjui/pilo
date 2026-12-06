@@ -9,14 +9,14 @@ import type { Project } from "@shared/api/projects-types";
 import type { SessionIndexEntry } from "@shared/api/sessions-types";
 import type { ThemeSettings } from "@shared/theme-settings-types";
 import { AppShell } from "../shell/AppShell";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import {
 	conversationContext,
 	followOpenSession,
 	followRunConfig,
 	openChatTarget,
-} from "../shell/open-chat";
-import { SessionForker } from "../shell/session-fork";
+} from "../state/open-chat";
+import { SessionForker } from "../state/session-fork";
 import { AppStore } from "../state/app-store";
 import { ComposerStore } from "../composer/composer-store";
 import { ChatRunConfigStore } from "../state/chat-run-config";

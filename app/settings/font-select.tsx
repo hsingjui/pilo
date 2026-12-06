@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import type { CommandItem } from "nsh/base";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import type { FontOption } from "@shared/font-settings";
 import { Command } from "../ui/command";
 import { Icon } from "../ui/icon";

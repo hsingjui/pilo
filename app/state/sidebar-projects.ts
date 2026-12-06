@@ -15,7 +15,7 @@ import {
 	isDraftSessionId,
 	isSessionUnread,
 	readStateKey,
-} from "../state/app-state";
+} from "./app-state";
 
 /** A connection and its projects, as the sidebar groups them. */
 export type SidebarGroup = { connection: Connection; projects: Project[] };

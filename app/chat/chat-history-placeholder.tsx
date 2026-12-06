@@ -3,7 +3,7 @@ import { computed, Text, token, View } from "nsh";
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import { historyPlaceholderHeight } from "@shared/chat/history-placeholder-height";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { ConversationColumn } from "./conversation-column";

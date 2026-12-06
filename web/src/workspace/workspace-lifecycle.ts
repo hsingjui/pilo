@@ -1,12 +1,12 @@
 import type { HostClient } from "@shared/api/host-client";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import {
 	endLeftTemporaryChats,
 	followOpenSession,
 	followRunConfig,
-} from "../../../app/shell/open-chat";
-import { followOpenSessionRead } from "../../../app/shell/read-open-session";
+} from "../../../app/state/open-chat";
+import { followOpenSessionRead } from "../../../app/state/read-open-session";
 import type { AppStore } from "../../../app/state/app-store";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";

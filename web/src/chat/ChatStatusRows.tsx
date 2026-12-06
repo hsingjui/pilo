@@ -2,7 +2,7 @@ import type { ChatMessage } from "@shared/chat/conversation-types";
 import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { useRef } from "react";
 
-import { appLocale, t } from "../../../app/shell/i18n";
+import { appLocale, t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Collapsible } from "../ui";
 import { AgentActivityIndicator, CompactWorkHeader } from "./CompactActivity";

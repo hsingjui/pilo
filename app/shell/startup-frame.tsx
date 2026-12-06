@@ -7,7 +7,7 @@ import {
 import { DEFAULT_CHAT_REM } from "../chat/layout";
 import { ChatComposerSkeleton } from "../composer/chat-composer";
 import { ErrorState } from "../ui/state-view";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import { SessionLanding } from "./landing";
 import {
 	sidebarSurface,

@@ -16,7 +16,7 @@ import {
 	parseChatTodos,
 } from "@shared/chat/chat-todos";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { classNames } from "../ui/class-names";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { Foreground } from "../ui/foreground";

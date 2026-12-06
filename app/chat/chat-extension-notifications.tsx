@@ -4,7 +4,7 @@ import type {
 	ExtensionNotification,
 	ExtensionNotificationType,
 } from "@shared/chat/extension-notifications";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
 import { Icon, type IconName } from "../ui/icon";

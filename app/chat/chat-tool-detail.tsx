@@ -13,7 +13,7 @@ import {
 } from "@shared/chat/chat-tool-result";
 import type { ChatTodoItem } from "@shared/chat/chat-todos";
 
-import { appLocale, t } from "../shell/i18n";
+import { appLocale, t } from "../state/i18n";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { scrollbarLook } from "../ui/scrollbar";
 import { ChatMediaActions } from "./chat-media-actions";

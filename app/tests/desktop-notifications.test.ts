@@ -10,7 +10,7 @@ import {
 	type DesktopNotificationsApi,
 	type DesktopNotificationsNative,
 } from "../shell/desktop-notifications";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { connectSessionNotifications } from "../shell/session-notifications";
 import { AppStore } from "../state/app-store";
 import { HOST_DEFAULT_VALUES, scriptedClient } from "./scripted-app-client";

@@ -1,6 +1,6 @@
 import { computed, platform, Text, View } from "nsh";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { createHover } from "../ui/hover";
 import { ChatCopyButton } from "./chat-copy-button";
 import type { ChatMessageBody, UserChatMessage } from "./chat-message-types";

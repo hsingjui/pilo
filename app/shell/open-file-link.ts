@@ -17,9 +17,9 @@ import type { ChatMarkdownFileLink } from "../chat/chat-markdown";
 import type { ChatImagePreview } from "../chat/chat-media-actions";
 import type { HostClient } from "@shared/api/host-client";
 import type { WorkspaceStore } from "../state/workspace-store";
-import type { AppToasts } from "./app-toasts";
+import type { AppToasts } from "../ui/app-toasts";
 import type { DesktopShell } from "./desktop-shell";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 function decodeFileUrlPath(url: string): string {
 	return decodeURIComponent(new URL(url).pathname).replace(

@@ -7,7 +7,7 @@ import {
 	Terminal,
 } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import {
 	DropdownMenu,
 	DropdownMenuContent,

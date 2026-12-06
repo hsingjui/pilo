@@ -28,7 +28,7 @@ import type { SendMessageShortcut } from "@shared/host-preferences-types";
 import { normalizeKeyboardShortcut } from "@shared/keyboard-shortcuts-core";
 import { formatKeyboardShortcutLabels } from "@shared/keyboard-shortcuts-format";
 import type { KeyboardShortcutMap } from "@shared/keyboard-shortcuts-types";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import {
 	ChatMediaActions,
 	chatAttachmentImage,

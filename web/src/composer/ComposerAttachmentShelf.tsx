@@ -1,7 +1,7 @@
 import { fileBasename } from "@shared/chat/chat-tool-result";
 import { FileCode2, X } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { WebComposerImage } from "./web-composer-controller";
 
 export interface ComposerAttachmentShelfProps {

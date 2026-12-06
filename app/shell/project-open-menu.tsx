@@ -12,7 +12,7 @@ import { Menu } from "../ui/menu";
 import { MenuCheck } from "../ui/menu-check";
 import { MenuItem } from "../ui/menu-item";
 import { Tooltip } from "../ui/tooltip";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import {
 	chooseProjectOpener,
 	chosenProjectOpener,

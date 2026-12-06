@@ -9,7 +9,7 @@ import windowsTrayIcon from "../assets/tray.png";
 import { APP_SHORTCUTS } from "../shortcuts";
 import type { DesktopNotificationsApi } from "./desktop-notifications";
 import type { DesktopUpdate, DesktopUpdateOptions } from "./desktop-update";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 export type ProjectNativeApp =
 	| "finder"

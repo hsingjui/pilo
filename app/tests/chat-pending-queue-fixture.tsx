@@ -4,7 +4,7 @@ import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import { ChatPendingQueue } from "../chat/chat-pending-queue";
 import { ChatComposer } from "../composer/chat-composer";
 import { ComposerStore, type ComposerClient } from "../composer/composer-store";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { createAppState, type AppState } from "../state/app-state";
 import { ChatQueueStore } from "../state/chat-queue-store";
 import { Button } from "../ui/button";

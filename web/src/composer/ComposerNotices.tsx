@@ -1,6 +1,6 @@
 import { RotateCcw, TriangleAlert, X } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export interface ComposerNoticesProps {
 	hasEnhancedDraft: boolean;

@@ -10,8 +10,8 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
-import { sessionAgeText } from "../../../app/shell/sidebar-session-age";
+import { t } from "../../../app/state/i18n";
+import { sessionAgeText } from "../../../app/state/sidebar-session-age";
 import {
 	DropdownMenu,
 	DropdownMenuContent,

@@ -2,8 +2,8 @@ import { signal, Text, View } from "nsh";
 
 import type { Connection } from "@shared/api/pi-runtime-types";
 import { userErrorMessage } from "@shared/app-error";
-import { AppToasts, AppToastStack } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import { AppToasts, AppToastStack } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { DialogClose } from "../ui/dialog-close";

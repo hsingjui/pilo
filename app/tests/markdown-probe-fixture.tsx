@@ -10,7 +10,7 @@ import {
 } from "nsh";
 import { TextView, type TextViewRef } from "nsh/base";
 
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { Button } from "../ui/button";
 
 // A 60-block reply cycling through every part the parity list names.

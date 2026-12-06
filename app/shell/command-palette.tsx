@@ -22,8 +22,8 @@ import { CommandDialog } from "../ui/command-dialog";
 import { Icon, type IconName } from "../ui/icon";
 import { tactileTransition, useMountedDialog } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
-import { t } from "./i18n";
-import { sidebarSessions } from "./sidebar-projects";
+import { t } from "../state/i18n";
+import { sidebarSessions } from "../state/sidebar-projects";
 
 export interface CommandPaletteProps {
 	/** When supplied, keeps the dialog mounted so its close fade can complete. */

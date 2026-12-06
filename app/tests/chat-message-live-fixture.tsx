@@ -2,7 +2,7 @@ import { host, mount, signal, Text, View } from "nsh";
 import { ChatFixture, Pilo } from "app/native";
 
 import type { ConversationReducerContext } from "@shared/chat/conversation-types";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { ChatMessageList } from "../chat/chat-message-list";
 import { createNativeHostClient } from "../client/native-transport";
 import { AppStore } from "../state/app-store";

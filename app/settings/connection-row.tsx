@@ -1,7 +1,7 @@
 import { type Accessor, type JSX, Text, token, View } from "nsh";
 
 import type { Connection } from "@shared/api/pi-runtime-types";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { tactileTransition } from "../ui/motion";
 import { Spinner } from "../ui/spinner";

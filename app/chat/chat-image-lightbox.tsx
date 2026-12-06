@@ -18,8 +18,8 @@ import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
 import { lightboxDownloadName } from "@shared/chat/chat-markdown-images";
 import { formatChatImageSize } from "@shared/chat/chat-submission";
 
-import { AppToaster } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import { AppToaster } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { MOTION, tactileTransition, useMountedDialog } from "../ui/motion";

@@ -1,7 +1,7 @@
 import { userErrorMessage } from "@shared/app-error";
 import type { AppStore } from "../state/app-store";
-import { type AppToasts, showToast } from "./app-toasts";
-import { t } from "./i18n";
+import { type AppToasts, showToast } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 
 const pending = new WeakMap<AppStore, Set<string>>();
 

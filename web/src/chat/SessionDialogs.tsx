@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import {
 	Button,
 	Dialog,

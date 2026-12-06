@@ -7,7 +7,7 @@ import type {
 	SessionHistoryResult,
 	SessionIndexEntry,
 } from "@shared/api/sessions-types";
-import { conversationContext, followOpenSession } from "../shell/open-chat";
+import { conversationContext, followOpenSession } from "../state/open-chat";
 import { AppStore } from "../state/app-store";
 import { ChatTranscriptStore } from "../state/chat-transcript-store";
 import { scriptedClient } from "./scripted-app-client";

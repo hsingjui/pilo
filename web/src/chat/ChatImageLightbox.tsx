@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { Dialog, DialogContent, DialogTitle } from "../ui";
 
 function formatImageSize(bytes: number | undefined): string | null {

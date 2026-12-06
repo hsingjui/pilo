@@ -4,8 +4,8 @@ import { displayProjectPath } from "@shared/project-path";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
-import { sidebarSessions } from "../../../app/shell/sidebar-projects";
+import { t } from "../../../app/state/i18n";
+import { sidebarSessions } from "../../../app/state/sidebar-projects";
 import { activeProject } from "../../../app/state/app-state";
 import type { AppStore } from "../../../app/state/app-store";
 import { useSignal } from "../reactive/react";

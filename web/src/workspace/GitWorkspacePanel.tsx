@@ -3,7 +3,7 @@ import type { HostClient } from "@shared/api/host-client";
 import { GitBranch, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { GitDiffViewerPane } from "./GitDiffViewerPane";
 import { GitFileListPane } from "./GitFileListPane";
 import { type DiffSelection, parseDiffLines } from "./git-diff-parser";

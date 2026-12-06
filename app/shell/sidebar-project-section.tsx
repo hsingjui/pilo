@@ -24,7 +24,7 @@ import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 import { displayProjectPath } from "@shared/project-path";
 import { activeProject, isDraftSessionId } from "../state/app-state";
 import type { AppStore } from "../state/app-store";
-import { AppToaster, showToast } from "./app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { Foreground } from "../ui/foreground";
 import { Icon } from "../ui/icon";
 import { Menu } from "../ui/menu";
@@ -38,7 +38,7 @@ import {
 } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
 import { tooltipStyle } from "../ui/tooltip";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import {
 	createSidebarProjectRowAppearance,
 	HOVER_ACTION,
@@ -52,7 +52,7 @@ import {
 	projectSection,
 	sessionRowKey,
 	sidebarSessions,
-} from "./sidebar-projects";
+} from "../state/sidebar-projects";
 import type { SidebarProjectSort } from "./sidebar-project-sort";
 import { SessionGlide, SessionGlideContext } from "./sidebar-session-glide";
 import { SessionRow } from "./sidebar-session-row";

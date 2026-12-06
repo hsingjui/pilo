@@ -1,7 +1,7 @@
 import { Text, View, mount, signal, type ViewRef } from "nsh";
 import { Button } from "nsh/base";
 import { Icon, type IconName } from "../ui/icon";
-import icons from "../shell/lucide-icons.json";
+import icons from "../ui/lucide-icons.json";
 
 const refs: ViewRef[] = [];
 const result = signal("Not measured");

@@ -18,7 +18,7 @@ import { Select } from "../ui/select";
 
 import type { AppState } from "../state/app-state";
 import type { HostClient } from "@shared/api/host-client";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { classNames } from "../ui/class-names";
 import { DialogClose } from "../ui/dialog-close";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
@@ -29,7 +29,7 @@ import { scrollbarLook } from "../ui/scrollbar";
 import { styleVar } from "../ui/theme-style";
 import type { DesktopShell, DesktopWindowShell } from "../shell/desktop-shell";
 import type { DesktopUpdate } from "../shell/desktop-update";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { AboutPane } from "./about-pane";
 import { CacheKeepAlivePane } from "./cache-keep-alive-pane";
 import { CliPane } from "./cli-pane";

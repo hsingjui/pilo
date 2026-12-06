@@ -13,7 +13,7 @@ import type { PreferencesSnapshot } from "@shared/host-preferences-types";
 import type { SessionReadState } from "@shared/session-read-state";
 import type { ThemeSettings } from "@shared/theme-settings-types";
 import type { HostBootstrap as DesktopHostBootstrap } from "@shared/api/host-methods";
-import { openChatTarget } from "../shell/open-chat";
+import { openChatTarget } from "../state/open-chat";
 import {
 	AppStore,
 	type AppStoreBootstrap,

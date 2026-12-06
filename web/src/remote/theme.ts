@@ -20,7 +20,7 @@ import {
 	type WebFontScalePreset,
 } from "@shared/web-font-scale";
 
-import { appLocale, setAppLocale } from "../../../app/shell/i18n";
+import { appLocale, setAppLocale } from "../../../app/state/i18n";
 
 export type ColorSchemePreference = "system" | "light" | "dark";
 

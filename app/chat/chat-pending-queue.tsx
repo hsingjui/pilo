@@ -9,7 +9,7 @@ import {
 } from "nsh";
 
 import type { ComposerStore } from "../composer/composer-store";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import type { ChatQueueStore } from "../state/chat-queue-store";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";

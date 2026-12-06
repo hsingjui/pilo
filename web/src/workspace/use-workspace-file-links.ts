@@ -12,7 +12,7 @@ import { fileBasename } from "@shared/chat/chat-tool-result";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { useCallback } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { TerminalStore } from "../../../app/state/terminal-store";
 import type { WorkspaceStore } from "../../../app/state/workspace-store";
 import type { WebAppToasts } from "../shell/toasts";

@@ -1,5 +1,5 @@
 import { Canvas, split, type CanvasProps } from "nsh";
-import icons from "../shell/lucide-icons.json";
+import icons from "./lucide-icons.json";
 import { classNames } from "./class-names";
 import { Foreground } from "./foreground";
 import { cachedIconPaths } from "./icon";

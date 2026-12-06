@@ -7,7 +7,7 @@ import type { HostPreferenceValues } from "@shared/host-preferences-types";
 import { Plus, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type {
 	TerminalStore,
 	TerminalTab,

@@ -6,10 +6,10 @@ import type {
 	BuiltinThemeFamily,
 	ThemeSettingsUpdate,
 } from "@shared/theme-settings-types";
-import { AppToaster, showToast } from "../shell/app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { themePreviewColors } from "../shell/appearance";
 import type { AppState } from "../state/app-state";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { classNames } from "../ui/class-names";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";

@@ -11,7 +11,7 @@ import {
 import type { TokenUsage } from "@shared/api/token-usage";
 import { formatCompactTokens, formatCost } from "@shared/format-numbers";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { focusRingStyle } from "../ui/focus-ring-style";
 import { HoverCard } from "../ui/hover-card";
 import { Icon } from "../ui/icon";

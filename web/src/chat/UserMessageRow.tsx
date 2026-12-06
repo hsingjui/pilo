@@ -10,7 +10,7 @@ import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { ChevronDown, FileCode2, MessageSquare, Sparkles } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { Collapsible } from "../ui";
 import { UserImageThumbnail } from "./ChatImageLightbox";
 import { ChatCopyButton } from "./ChatTurnMeta";

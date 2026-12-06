@@ -4,7 +4,7 @@ import { Collapsible } from "nsh/base";
 import { lastThinkingLine } from "@shared/chat/chat-activity-state";
 import type { ThinkingActivity } from "@shared/chat/chat-activity-types";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { collapsibleRevealProps } from "../ui/motion";

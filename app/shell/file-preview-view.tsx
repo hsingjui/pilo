@@ -31,7 +31,7 @@ import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { useEnterFade } from "../ui/motion";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 const DEFAULT_CODE_FONT_SIZE = 12;
 

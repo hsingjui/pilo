@@ -1,6 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { FontSizeInput } from "../settings/font-size-input";
 import { Button } from "../ui/button";
 

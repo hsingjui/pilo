@@ -5,7 +5,7 @@ import type { PiCommand } from "@shared/api/pi-runtime-types";
 import type { ComposerClient } from "../composer/composer-store";
 import { ComposerStore } from "../composer/composer-store";
 import { ChatComposer } from "../composer/chat-composer";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { createAppState, type AppState } from "../state/app-state";
 import type { ModelCatalogState } from "../state/model-catalog";
 import { scriptedClient } from "./scripted-app-client";

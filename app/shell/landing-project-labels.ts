@@ -2,7 +2,7 @@ import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 
 import { hostPerspective } from "../hosts/host-perspective";
 import { connectionLabel } from "./connection-label";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 export function projectLabel(project: Project) {
 	return isDefaultWorkspace(project)

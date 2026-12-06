@@ -32,7 +32,7 @@ import {
 	parseChatTodos,
 } from "@shared/chat/chat-todos";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Collapsible } from "../ui/collapsible";
 import {

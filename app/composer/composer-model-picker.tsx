@@ -26,7 +26,7 @@ import type {
 	ProjectScopedModel,
 } from "@shared/project-model-scope";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
 import { Icon } from "../ui/icon";

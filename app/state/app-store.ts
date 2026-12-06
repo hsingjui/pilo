@@ -16,7 +16,7 @@ import type { Project } from "@shared/api/projects-types";
 import type { SessionDeleteResult } from "@shared/api/sessions-types";
 import type { HostClient } from "@shared/api/host-client";
 import type { HostBootstrap } from "@shared/api/host-methods";
-import { t } from "../shell/i18n";
+import { t } from "./i18n";
 import {
 	type AppAction,
 	type AppState,

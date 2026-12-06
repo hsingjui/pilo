@@ -15,7 +15,7 @@ import {
 import { Tooltip } from "nsh/base";
 
 import type { ConversationOutlineEntry } from "@shared/chat/conversation-outline";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { focusRingStyle } from "../ui/focus-ring-style";
 import { styleVar } from "../ui/theme-style";
 import {

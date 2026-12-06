@@ -12,7 +12,7 @@ import {
 	formatCost,
 } from "@shared/format-numbers";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export interface ComposerContextUsageProps {
 	usage: ChatSessionRuntimeState | null;

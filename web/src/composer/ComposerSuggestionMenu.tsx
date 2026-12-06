@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { MutableRefObject } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export interface ComposerSuggestionMenuProps {
 	trigger: "@" | "/";

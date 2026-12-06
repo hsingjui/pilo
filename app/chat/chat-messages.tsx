@@ -37,7 +37,7 @@ import {
 	getOutlineIndexForVisibleRange,
 } from "@shared/chat/conversation-outline";
 import type { ChatMessage } from "@shared/chat/conversation-types";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { MOTION, tactileTransition } from "../ui/motion";

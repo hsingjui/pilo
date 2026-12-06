@@ -14,8 +14,8 @@ import {
 	PI_MODEL_PROBE_SESSION_PREFIX,
 } from "@shared/pi-model-catalog-extension";
 import type { ComposerStore, ComposerTarget } from "../composer/composer-store";
-import type { AppToasts } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import type { AppToasts } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 
 export type ExtensionUiRequest = Extract<
 	PiloClientEvent,

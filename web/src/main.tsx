@@ -17,7 +17,7 @@ import {
 	initializeI18n,
 	isAppLocaleReady,
 	t,
-} from "../../app/shell/i18n";
+} from "../../app/state/i18n";
 import { RemotePairingPage } from "./pairing/RemotePairingPage";
 import { useSignal } from "./reactive/react";
 import {

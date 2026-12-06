@@ -2,7 +2,7 @@ import type { HostClient } from "@shared/api/host-client";
 import { Loader2, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { AppStore } from "../../../app/state/app-store";
 import { Dialog, DialogContent, DialogTitle } from "../ui";
 import { CommandPaletteRow, KeyHint } from "./CommandPaletteRow";

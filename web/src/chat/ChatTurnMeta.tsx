@@ -4,7 +4,7 @@ import { formatCompactTokens, formatCost } from "@shared/format-numbers";
 import { Coins } from "lucide-react";
 import { useMemo } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { CopyButton, Popover, PopoverContent, PopoverTrigger } from "../ui";
 
 export function ChatCopyButton({

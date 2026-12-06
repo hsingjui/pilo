@@ -2,7 +2,7 @@ import type { PiThinkingLevel } from "@shared/api/pi-runtime-types";
 import { piThinkingLevelLabel } from "@shared/pi-model-selection";
 import { Loader2 } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export interface ThinkingLevelGridProps {
 	touchLayout: boolean;

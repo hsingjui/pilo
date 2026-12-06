@@ -1,7 +1,7 @@
 import type { JSX } from "nsh";
 import { token, Text } from "nsh";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { DialogDescription } from "../ui/dialog-description";

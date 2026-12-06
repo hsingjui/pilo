@@ -25,7 +25,7 @@ const shapeAttributes = {
 function readSourceIcons() {
 	return JSON.parse(
 		readFileSync(
-			new URL("../app/shell/lucide-icon-names.json", import.meta.url),
+			new URL("../app/ui/lucide-icon-names.json", import.meta.url),
 			"utf8",
 		),
 	);
@@ -138,7 +138,7 @@ if (
 	pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
 	writeGenerated(
-		new URL("../app/shell/lucide-icons.json", import.meta.url),
+		new URL("../app/ui/lucide-icons.json", import.meta.url),
 		await generateIcons(readSourceIcons()),
 		"pnpm generate:icons",
 	);

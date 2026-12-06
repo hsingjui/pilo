@@ -28,7 +28,7 @@ import { scrollbarLook } from "../ui/scrollbar";
 import { Select } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { connectionLabel } from "./connection-label";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 /** The client calls the dialog needs beyond adding the project. */
 export type AddProjectApi = Pick<

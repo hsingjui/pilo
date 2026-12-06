@@ -16,7 +16,7 @@ import type { HostPreferenceValues } from "@shared/host-preferences-types";
 import type { TerminalStore, TerminalTab } from "../state/terminal-store";
 import { writeClipboardText } from "../ui/clipboard";
 import { useEnterFade } from "../ui/motion";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import {
 	encodeTerminalPaste,
 	SIGINT_BYTES,

@@ -21,7 +21,7 @@ import {
 import process from "process";
 
 import { userErrorMessage } from "@shared/app-error";
-import { appLocale, t } from "./i18n";
+import { appLocale, t } from "../state/i18n";
 
 export const REPOSITORY_URL = "https://github.com/hsingjui/pilo";
 export const RELEASES_URL = `${REPOSITORY_URL}/releases`;

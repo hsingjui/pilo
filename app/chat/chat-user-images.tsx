@@ -14,7 +14,7 @@ import {
 import { Button as BaseButton } from "nsh/base";
 
 import type { ChatConversationImage } from "@shared/chat/conversation-types";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { MOTION, tactileTransition } from "../ui/motion";

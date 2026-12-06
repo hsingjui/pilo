@@ -11,7 +11,7 @@ import {
 } from "nsh";
 
 import type { RemoteAccessAddress } from "@shared/api/remote-types";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { qrMatrix } from "../lib/qr-matrix";
 import { CopyStatusIcon } from "../ui/copy-status-icon";
 import { Icon } from "../ui/icon";

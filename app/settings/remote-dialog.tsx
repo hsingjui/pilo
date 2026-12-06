@@ -8,8 +8,8 @@ import {
 } from "nsh";
 
 import type { RemoteHostState } from "@shared/api/remote-types";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 import { Dialog } from "../ui/dialog";
 import { DialogClose } from "../ui/dialog-close";
 import { DialogHeader } from "../ui/dialog-header";

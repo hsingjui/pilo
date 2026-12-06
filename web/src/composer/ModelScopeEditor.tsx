@@ -5,7 +5,7 @@ import type {
 } from "@shared/project-model-scope";
 import { Check } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export function modelIdentity(provider: string, id: string): string {
 	return `${provider}\0${id}`;

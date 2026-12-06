@@ -1,6 +1,6 @@
 import { BootstrapFixture, Pilo } from "app/native";
 
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { launch } from "../shell/launch";
 import { createNativeDesktopShell } from "../shell/native-desktop-shell";
 import { createNativeHostClient } from "../client/native-transport";

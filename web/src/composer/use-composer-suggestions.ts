@@ -11,7 +11,7 @@ import {
 import { sessionMentionValue } from "@shared/chat/session-mentions";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { ComposerSessionOption } from "./WorkspaceComposer";
 import type { WebComposerController } from "./web-composer-controller";
 

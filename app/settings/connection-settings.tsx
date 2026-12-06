@@ -7,9 +7,9 @@ import type {
 	PiloRuntimeEvent,
 } from "@shared/api/pi-runtime-types";
 import { userErrorMessage } from "@shared/app-error";
-import { type AppToasts, showToast } from "../shell/app-toasts";
+import { type AppToasts, showToast } from "../ui/app-toasts";
 import type { HostClient } from "@shared/api/host-client";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { Select } from "../ui/select";
 import { SettingsIconButton } from "./layout";

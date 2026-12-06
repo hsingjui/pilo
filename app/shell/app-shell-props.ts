@@ -17,8 +17,8 @@ import type { ChatTranscriptStore } from "../state/chat-transcript-store";
 import type { ModelCatalogStore } from "../state/model-catalog";
 import type { TerminalStore } from "../state/terminal-store";
 import type { WorkspaceStore } from "../state/workspace-store";
-import type { SessionForker } from "./session-fork";
-import type { AppToasts } from "./app-toasts";
+import type { SessionForker } from "../state/session-fork";
+import type { AppToasts } from "../ui/app-toasts";
 import type {
 	DesktopShell,
 	DesktopWindowShell,

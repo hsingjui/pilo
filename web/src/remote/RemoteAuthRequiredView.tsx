@@ -1,7 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { Button } from "../ui/button";
 import { Collapsible } from "../ui/collapsible";
 import { PiLogo } from "../ui/pi-logo";

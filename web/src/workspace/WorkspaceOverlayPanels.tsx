@@ -6,7 +6,7 @@ import type { HostPreferenceValues } from "@shared/host-preferences-types";
 import { ArrowLeft, Loader2, X } from "lucide-react";
 import { lazy, Suspense } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type {
 	TerminalStore,
 	TerminalTab,

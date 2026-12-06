@@ -37,7 +37,7 @@ import {
 	parseChatTodos,
 } from "@shared/chat/chat-todos";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { collapsibleRevealProps, useMountedCollapsible } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";

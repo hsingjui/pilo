@@ -2,7 +2,7 @@ import { latestTurnChatTodos } from "@shared/chat/chat-todos";
 import { ChevronUp, CircleCheck, CircleDot, ListTodo, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import { useSignal } from "../reactive/react";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "../ui";

@@ -1,5 +1,5 @@
 import { Canvas, Path2D, computed, type CanvasProps } from "nsh";
-import icons from "../shell/lucide-icons.json";
+import icons from "./lucide-icons.json";
 import { Foreground } from "./foreground";
 
 export type IconName = keyof typeof icons;

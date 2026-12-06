@@ -26,7 +26,7 @@ import {
 	useState,
 } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { ActiveWorkspaceFile } from "../../../app/state/workspace-store";
 import {
 	type MarkdownImagePreview,

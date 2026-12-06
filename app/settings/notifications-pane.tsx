@@ -8,13 +8,13 @@ import {
 } from "nsh";
 
 import { userErrorMessage } from "@shared/app-error";
-import { AppToaster, showToast } from "../shell/app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import {
 	defaultDesktopNotifications,
 	type DesktopNotificationsApi,
 } from "../shell/desktop-notifications";
 import type { AppState } from "../state/app-state";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { Switch } from "../ui/switch";
 import {

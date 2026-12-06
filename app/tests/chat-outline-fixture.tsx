@@ -1,7 +1,7 @@
 import { mount, setTheme, signal, Storage, Text, View } from "nsh";
 
 import type { ChatMessage } from "@shared/chat/conversation-types";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { ChatMessageList } from "../chat/chat-message-list";
 import claude from "../../theme/claude-theme.json";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";

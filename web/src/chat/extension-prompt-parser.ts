@@ -1,4 +1,4 @@
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { PendingExtensionDialog } from "../remote/web-extension-ui";
 
 export interface ParsedOptionRow {

@@ -9,7 +9,7 @@ import process from "process";
 import { desktopRemoteProxy } from "./app/hosts/remote-proxy";
 import { createDesktopCli } from "./app/shell/desktop-cli";
 import { createDesktopNotifications } from "./app/shell/desktop-notifications";
-import { initializeI18n } from "./app/shell/i18n";
+import { initializeI18n } from "./app/state/i18n";
 import { launch } from "./app/shell/launch";
 import { createNativeDesktopShell } from "./app/shell/native-desktop-shell";
 import manifest from "./nsh.json";

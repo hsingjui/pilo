@@ -2,8 +2,8 @@ import { mount, Scroll, View } from "nsh";
 
 import type { Connection } from "@shared/api/pi-runtime-types";
 import type { Project } from "@shared/api/projects-types";
-import { initializeI18n } from "../shell/i18n";
-import { conversationContext } from "../shell/open-chat";
+import { initializeI18n } from "../state/i18n";
+import { conversationContext } from "../state/open-chat";
 import { ConnectionsPane } from "../settings/connections-pane";
 import { AppStore } from "../state/app-store";
 import { ChatTranscriptStore } from "../state/chat-transcript-store";

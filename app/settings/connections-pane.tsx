@@ -26,11 +26,11 @@ import type {
 	HostEntryStatus,
 	HostRegistry,
 } from "../hosts/host-registry";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { connectionLabel } from "../shell/connection-label";
 import type { AppState } from "../state/app-state";
 import type { HostClient } from "@shared/api/host-client";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { DialogFooter } from "../ui/dialog-footer";

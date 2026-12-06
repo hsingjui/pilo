@@ -1,7 +1,7 @@
 import { computed, Text, View } from "nsh";
 import { Collapsible } from "nsh/base";
 
-import { appLocale, t } from "../shell/i18n";
+import { appLocale, t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { chevronRotateStyle, collapsibleRevealProps } from "../ui/motion";
 import { ChatDisclosureRow } from "./chat-disclosure-row";

@@ -10,7 +10,7 @@ import { useState } from "react";
 
 import type { ChatQueueEntry } from "@shared/api/host-methods";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import {
 	formatPendingQueueError,
 	formatPendingQueueHeader,

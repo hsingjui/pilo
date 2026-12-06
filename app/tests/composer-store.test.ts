@@ -6,7 +6,7 @@ import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type { PiCommand } from "@shared/api/pi-runtime-types";
 import { MAX_CHAT_IMAGE_BYTES } from "@shared/chat/chat-submission";
 import { ChatExtensionUi } from "../chat/chat-extension-ui";
-import { AppToasts } from "../shell/app-toasts";
+import { AppToasts } from "../ui/app-toasts";
 import type { DesktopShell } from "../shell/desktop-shell";
 import type { AppState } from "../state/app-state";
 import { createAppState } from "../state/app-state";

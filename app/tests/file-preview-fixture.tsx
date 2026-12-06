@@ -3,9 +3,9 @@ import { computed, mount, signal, Text, View } from "nsh";
 import type { Project } from "@shared/api/projects-types";
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import type { WorkspaceFile } from "@shared/project-workspace";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { FilePreviewLayer } from "../shell/file-preview-view";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import {
 	canOpenToolFilePath,
 	openMarkdownFileLink,

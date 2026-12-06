@@ -6,7 +6,7 @@ import type {
 import { isChatTodoTool } from "@shared/chat/chat-todos";
 import { formatWorkDuration } from "@shared/format-duration";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export function toolLabel(toolName: string): string {
 	const mcpTool = /^mcp__(.+?)__(.+)$/.exec(toolName);

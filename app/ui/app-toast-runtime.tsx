@@ -2,11 +2,11 @@ import { computed, Overlay, safeArea, Text, token, windowSize } from "nsh";
 
 import { resolveToastOverlayLayout } from "@shared/mobile-viewport";
 
-import { Button } from "../ui/button";
-import { Toast } from "../ui/toast";
-import { ToastManager, ToastStack } from "../ui/toast-stack";
+import { Button } from "./button";
+import { Toast } from "./toast";
+import { ToastManager, ToastStack } from "./toast-stack";
 import type { AppToast, AppToastStackProps } from "./app-toasts";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 export { ToastManager };
 

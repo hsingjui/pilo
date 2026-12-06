@@ -20,7 +20,7 @@ import {
 	type ComposerSuggestion,
 	type MentionTab,
 } from "@shared/chat/composer-suggestions";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { ChatReadingFont } from "../chat/chat-reading-font";
 import { chatMetadataText, chatPx } from "../chat/layout";
 import { FileTypeIcon } from "../ui/file-type-icon";

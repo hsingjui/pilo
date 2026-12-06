@@ -4,7 +4,7 @@ import { Button } from "nsh/base";
 import type { Project } from "@shared/api/projects-types";
 import type { SessionIndexEntry } from "@shared/api/sessions-types";
 import type { SessionReadState } from "@shared/session-read-state";
-import { followOpenSessionRead } from "../shell/read-open-session";
+import { followOpenSessionRead } from "../state/read-open-session";
 import { isSessionUnread } from "../state/app-state";
 import { AppStore } from "../state/app-store";
 import { scriptedClient } from "./scripted-app-client";

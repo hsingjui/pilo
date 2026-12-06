@@ -3,7 +3,7 @@ import type { SessionMention } from "@shared/chat/session-mentions";
 import { Lock, TriangleAlert } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type { ModelCatalogStore } from "../../../app/state/model-catalog";
 import { useSignal } from "../reactive/react";

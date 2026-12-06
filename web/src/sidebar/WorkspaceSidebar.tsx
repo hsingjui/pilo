@@ -2,13 +2,13 @@ import { isDefaultWorkspace } from "@shared/api/projects-types";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
 import { type RefObject, useEffect, useMemo, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import {
 	recentSessions as buildRecentSessions,
 	sessionRowKey,
 	sidebarGroups,
 	sidebarSessions,
-} from "../../../app/shell/sidebar-projects";
+} from "../../../app/state/sidebar-projects";
 import type { SessionSelection } from "../../../app/state/app-state";
 import type { AppStore } from "../../../app/state/app-store";
 import { useSignal } from "../reactive/react";

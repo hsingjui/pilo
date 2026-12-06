@@ -20,7 +20,7 @@ import {
 	type DesktopNotificationsApi,
 } from "./desktop-notifications";
 import type { DesktopWindowShell } from "./desktop-shell";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 const SESSION_PREFIX = "pilo-session:";
 const PROMPT_PREFIX = "pilo-prompt:";

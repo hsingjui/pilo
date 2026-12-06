@@ -33,7 +33,7 @@ import {
 	type DesktopWindowShell,
 } from "./desktop-shell";
 import { serveDesktopNavigation } from "./desktop-navigation";
-import { appLocale, t } from "./i18n";
+import { appLocale, t } from "../state/i18n";
 
 function fitMainWindow(main: WindowRef, state: WindowState, display: Display) {
 	const area = display.visibleBounds;

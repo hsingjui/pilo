@@ -2,7 +2,7 @@ import { signal, Text, View } from "nsh";
 import type { RemoteAccessAddress } from "@shared/api/remote-types";
 import { userErrorMessage } from "@shared/app-error";
 import { remoteAddressConfig } from "@shared/remote-addresses";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { Menu } from "../ui/menu";
 import { MenuItem } from "../ui/menu-item";

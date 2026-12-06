@@ -14,8 +14,8 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { t } from "../../../app/shell/i18n";
-import { sidebarSessions } from "../../../app/shell/sidebar-projects";
+import { t } from "../../../app/state/i18n";
+import { sidebarSessions } from "../../../app/state/sidebar-projects";
 import type { AppState } from "../../../app/state/app-state";
 import {
 	Collapsible,

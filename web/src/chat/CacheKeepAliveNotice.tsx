@@ -7,7 +7,7 @@ import {
 import { Timer, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { appLocale, t } from "../../../app/shell/i18n";
+import { appLocale, t } from "../../../app/state/i18n";
 
 export interface CacheKeepAliveNoticeProps {
 	status: CacheKeepAliveStatus | null;

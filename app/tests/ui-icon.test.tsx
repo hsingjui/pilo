@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { Icon, type IconName } from "../ui/icon";
-import icons from "../shell/lucide-icons.json";
+import icons from "../ui/lucide-icons.json";
 
 test("Icon renders every generated entry, exposes optional labels and keeps its size", async () => {
 	const app = await open("./ui-icon-fixture.tsx");

@@ -1,7 +1,7 @@
 import { locale, mount, Text, View } from "nsh";
 import { Button } from "nsh/base";
 
-import { appLocale, initializeI18n, setAppLocale, t } from "../shell/i18n";
+import { appLocale, initializeI18n, setAppLocale, t } from "../state/i18n";
 
 initializeI18n();
 

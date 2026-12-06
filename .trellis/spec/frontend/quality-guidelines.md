@@ -99,7 +99,7 @@ Selection assertions do not replace visual verification in the desktop WebView.
 - Reuse `web/ui` primitives and `web/lib` helpers before writing new ones.
 - Keep transport access behind `PiloClient` (`shared/api/pilo-client.ts`); components stay declarative.
 - Built-in user-facing copy supports `zh-CN` and `en-US` through the i18n layer
-  (`app/shell/i18n.ts`); code identifiers stay English (see "Internationalization").
+  (`app/state/i18n.ts`); code identifiers stay English (see "Internationalization").
 
 ## Internationalization (i18n)
 

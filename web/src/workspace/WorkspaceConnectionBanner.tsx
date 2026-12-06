@@ -1,7 +1,7 @@
 import type { HostTransportConnectionState } from "@shared/api/host-transport";
 import { CircleCheck, Loader2, LogOut, RefreshCw, WifiOff } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { WebRecoveryState } from "./workspace-runtime";
 
 export function WorkspaceConnectionBanner({

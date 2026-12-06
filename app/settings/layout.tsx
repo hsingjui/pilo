@@ -1,7 +1,7 @@
 import type { JSX } from "nsh";
 import { split, Text, token, View, windowSize } from "nsh";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button, type ButtonProps } from "../ui/button";
 import { classNames } from "../ui/class-names";
 import { Foreground } from "../ui/foreground";

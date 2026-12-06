@@ -2,7 +2,7 @@ import type { PiModel } from "@shared/api/pi-runtime-types";
 import { piModelsMatch } from "@shared/pi-model-selection";
 import { Check, Star } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { ModelListSkeleton } from "./ComposerSkeleton";
 import { modelIdentity } from "./ModelScopeEditor";
 

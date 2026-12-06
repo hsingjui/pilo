@@ -6,7 +6,7 @@ import type { AssistantActivitySummary } from "@shared/chat/chat-activity-state"
 import { isChatTodoTool } from "@shared/chat/chat-todos";
 import { formatWorkDuration } from "@shared/format-duration";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import type { IconName } from "../ui/icon";
 
 /** The labels of the work a reply shows, as the WebUI words them. */

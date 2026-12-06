@@ -5,7 +5,7 @@ import type { ProjectNativeApp } from "./desktop-shell";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { Tooltip } from "../ui/tooltip";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 import { ProjectOpenMenu } from "./project-open-menu";
 
 /**

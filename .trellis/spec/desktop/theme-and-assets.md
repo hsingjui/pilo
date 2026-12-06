@@ -47,7 +47,7 @@ nsh 0.6.1 解析 `cssVars` 中的字体 token 时只保留第一项；`system-ui
 
 ## i18n
 
-桌面端和 WebUI 都用 `app/shell/i18n.ts` 连接 nsh 与纯 TS 翻译层 `shared/i18n/translate.ts`。翻译键从 `shared/i18n/resources/en-US.ts` 推导，中文缺失时用英文。共享导入边界见[目录与边界](./directory-structure.md#状态和共享代码)。
+桌面端和 WebUI 都用 `app/state/i18n.ts` 连接 nsh 与纯 TS 翻译层 `shared/i18n/translate.ts`。翻译键从 `shared/i18n/resources/en-US.ts` 推导，中文缺失时用英文。共享导入边界见[目录与边界](./directory-structure.md#状态和共享代码)。
 
 启动用 `initializeI18n(storedLocale?)`，切换用 `setAppLocale`，显示用响应式 `t`/`appLocale`。适配同时调用 nsh/i18n 的 setLocale。语言解析由 `shared/i18n/locale-types.ts` 负责，不支持的语言回退英语。
 

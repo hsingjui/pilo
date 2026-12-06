@@ -16,7 +16,7 @@ import { Popover as BasePopover, Toggle, ToggleGroup } from "nsh/base";
 
 import type { ComposerSendMode } from "@shared/chat/send-mode";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { chatPx } from "../chat/layout";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";

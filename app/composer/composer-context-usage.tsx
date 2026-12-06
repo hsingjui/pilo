@@ -24,7 +24,7 @@ import {
 	formatCost,
 } from "@shared/format-numbers";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { chatPx } from "../chat/layout";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";

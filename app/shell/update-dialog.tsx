@@ -23,13 +23,13 @@ import { MOTION, useMountedDialog } from "../ui/motion";
 import { scrollbarLook } from "../ui/scrollbar";
 import { Spinner } from "../ui/spinner";
 import { styleVar } from "../ui/theme-style";
-import { AppToasts, AppToastStack } from "./app-toasts";
+import { AppToasts, AppToastStack } from "../ui/app-toasts";
 import {
 	createReleaseNotes,
 	type DesktopUpdate,
 	formatUpdateMegabytes,
 } from "./desktop-update";
-import { appLocale, t } from "./i18n";
+import { appLocale, t } from "../state/i18n";
 
 const DIALOG_MAX_WIDTH = 560;
 const DIALOG_MAX_HEIGHT = 600;

@@ -15,7 +15,7 @@ import {
 } from "@shared/chat/chat-submission";
 import { piModelSupportsImages } from "@shared/pi-model-selection";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import type { DesktopShell } from "../shell/desktop-shell";
 import type { ComposerDraft, ComposerTarget } from "./composer-drafts";
 

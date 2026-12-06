@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { ErrorState } from "../ui/state-view";
 import { ConversationColumn } from "./conversation-column";
 

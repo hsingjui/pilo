@@ -26,18 +26,21 @@ import { Menu, menuPopupClass, menuPopupStyle } from "../ui/menu";
 import { MenuItem } from "../ui/menu-item";
 import { createHover } from "../ui/hover";
 import { MOTION, tactileTransition } from "../ui/motion";
-import { AppToaster, showToast } from "./app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { setSessionArchivedWithToast } from "./archive-session";
 import { deleteSessionWithToast } from "./delete-session";
-import { t } from "./i18n";
-import { sessionRowKey } from "./sidebar-projects";
+import { t } from "../state/i18n";
+import { sessionRowKey } from "../state/sidebar-projects";
 import {
 	HOVER_ACTION,
 	sidebarFocusRing,
 	sidebarRowHeight,
 	sidebarText,
 } from "./sidebar-parts";
-import { sessionAgeText, SidebarSessionClock } from "./sidebar-session-age";
+import {
+	sessionAgeText,
+	SidebarSessionClock,
+} from "../state/sidebar-session-age";
 import { SessionGlideContext } from "./sidebar-session-glide";
 
 /**

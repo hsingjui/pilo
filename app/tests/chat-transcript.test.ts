@@ -7,7 +7,7 @@ import type {
 	ConversationReducerContext,
 	ConversationState,
 } from "@shared/chat/conversation-types";
-import { initializeI18n, setAppLocale } from "../shell/i18n";
+import { initializeI18n, setAppLocale } from "../state/i18n";
 import type { ChatTranscriptSnapshot } from "@shared/api/host-methods";
 import {
 	applyChatEvents,

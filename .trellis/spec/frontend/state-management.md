@@ -9,7 +9,7 @@
 | Kind                   | Where                                                            | Mechanism                                                               |
 | ---------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | App-global prefs/theme | `web/lib/preferences-provider.tsx`, `web/lib/theme-provider.tsx` | React Context + `useState`, exposed via `usePreferences()` / theme hook |
-| App-global locale      | `app/shell/i18n.ts`                                                 | Reactive `t()` backed by `shared/i18n/translate.ts`                     |
+| App-global locale      | `app/state/i18n.ts`                                                 | Reactive `t()` backed by `shared/i18n/translate.ts`                     |
 | App shell state        | `src/App.tsx`                                                    | `useState` + orchestration hooks in `web/components/app/`               |
 | Feature state          | feature components                                               | `useState` / `useReducer`                                               |
 | Hot runtime state      | `web/components/chat/chat-conversation-store.ts`                 | external store + `useSyncExternalStore`                                 |

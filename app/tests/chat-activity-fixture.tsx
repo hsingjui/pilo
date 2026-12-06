@@ -9,7 +9,7 @@ import {
 	reduceConversationActions,
 	replayConversationEvents,
 } from "@shared/chat/conversation-replay";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { ChatMessageList } from "../chat/chat-message-list";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
 import { context, startedAt } from "./chat-conversation-fixture";

@@ -4,7 +4,7 @@ import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Collapsible } from "../ui";
 import { ActivityGroupBlock, ActivityItemsList } from "./ActivityGroupBlock";

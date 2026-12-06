@@ -4,7 +4,7 @@ import {
 	sessionMentionValue,
 	type SessionMention,
 } from "@shared/chat/session-mentions";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 import { ChatMediaActions } from "../chat/chat-media-actions";
 import type { UserChatMessage } from "../chat/chat-message-types";
 import { ChatUserMessage } from "../chat/chat-user-message";

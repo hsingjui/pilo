@@ -9,8 +9,8 @@ import {
 } from "@shared/keyboard-shortcuts-types";
 import type { ThemeSettings } from "@shared/theme-settings-types";
 import { AppShell } from "../shell/AppShell";
-import { conversationContext, followOpenSession } from "../shell/open-chat";
-import { initializeI18n } from "../shell/i18n";
+import { conversationContext, followOpenSession } from "../state/open-chat";
+import { initializeI18n } from "../state/i18n";
 import { AppStore } from "../state/app-store";
 import { ComposerStore } from "../composer/composer-store";
 import { ChatTranscriptStore } from "../state/chat-transcript-store";

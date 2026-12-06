@@ -7,7 +7,7 @@ import type { HostPreferenceValues } from "@shared/host-preferences-types";
 
 import { scrollbarLook } from "../ui/scrollbar";
 import { EmptyState } from "../ui/state-view";
-import { t } from "./i18n";
+import { t } from "../state/i18n";
 
 const DEFAULT_CODE_FONT_SIZE = 12;
 const MAX_DIFF_PREVIEW_CHARS = 256 * 1024;

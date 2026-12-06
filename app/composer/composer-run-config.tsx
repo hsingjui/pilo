@@ -19,8 +19,8 @@ import type {
 	ProjectScopedModel,
 } from "@shared/project-model-scope";
 
-import { t } from "../shell/i18n";
-import { PiLogo } from "../shell/pi-logo";
+import { t } from "../state/i18n";
+import { PiLogo } from "../ui/pi-logo";
 import { chatPx } from "../chat/layout";
 import type { ChatRunConfigState } from "../state/chat-run-config";
 import { Button } from "../ui/button";

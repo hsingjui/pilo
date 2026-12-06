@@ -1,7 +1,7 @@
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import { useMemo, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export interface OutlineTurn {
 	index: number;

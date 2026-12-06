@@ -19,8 +19,8 @@ import {
 	sortRemoteAddresses,
 } from "@shared/remote-addresses";
 import { randomId } from "@shared/random-id";
-import { AppToaster, showToast } from "../shell/app-toasts";
-import { t } from "../shell/i18n";
+import { AppToaster, showToast } from "../ui/app-toasts";
+import { t } from "../state/i18n";
 import { writeClipboardText } from "../ui/clipboard";
 import { CopyStatusIcon } from "../ui/copy-status-icon";
 import { Icon } from "../ui/icon";

@@ -8,7 +8,7 @@ import {
 	type DesktopPairingLink,
 	type RemoteHostProxy,
 } from "@shared/remote-hosts";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { DialogDescription } from "../ui/dialog-description";

@@ -10,7 +10,7 @@ import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { AlertCircle, GitFork, Loader2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import {
 	ChatCopyButton,
 	ReplyTimeLabel,

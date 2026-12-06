@@ -12,17 +12,17 @@ import {
 	draftBindingForPath,
 	isExternalTurnOpen,
 	isTemporarySessionId,
-} from "../state/app-state";
-import type { AppStore } from "../state/app-store";
+} from "./app-state";
+import type { AppStore } from "./app-store";
 import type {
 	ChatRunConfigOptions,
 	ChatRunConfigStore,
-} from "../state/chat-run-config";
+} from "./chat-run-config";
 import type {
 	ChatTranscriptStore,
 	ChatTranscriptTarget,
-} from "../state/chat-transcript-store";
-import type { ModelCatalogStore } from "../state/model-catalog";
+} from "./chat-transcript-store";
+import type { ModelCatalogStore } from "./model-catalog";
 import { isForkRuntime } from "./session-fork";
 
 /** Ids and times for the messages this app builds, as the WebUI makes them. */

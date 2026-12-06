@@ -8,7 +8,7 @@ import {
 	splitAssistantContentForDisplay,
 } from "@shared/chat/chat-activity-state";
 
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { createHover } from "../ui/hover";
 import { Icon } from "../ui/icon";
 import { Spinner } from "../ui/spinner";

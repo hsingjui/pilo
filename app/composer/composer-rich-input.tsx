@@ -32,7 +32,7 @@ import {
 	type ChatImageAttachment,
 } from "@shared/chat/chat-submission";
 import type { SessionMention } from "@shared/chat/session-mentions";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import {
 	ChatMediaActions,
 	chatAttachmentImage,

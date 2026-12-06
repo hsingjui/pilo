@@ -8,7 +8,7 @@ import {
 	type CanvasRenderingContext2D,
 } from "nsh";
 import { Button } from "nsh/base";
-import icons from "../shell/lucide-icons.json";
+import icons from "../ui/lucide-icons.json";
 
 type Icon = { size: number; paths: { d: string; fill?: boolean }[] };
 

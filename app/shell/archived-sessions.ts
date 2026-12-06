@@ -1,8 +1,8 @@
 import { type Accessor, computed, effect, untracked } from "nsh";
 
 import type { AppStore } from "../state/app-store";
-import { t } from "./i18n";
-import { sidebarSessions } from "./sidebar-projects";
+import { t } from "../state/i18n";
+import { sidebarSessions } from "../state/sidebar-projects";
 
 export type ArchiveView = { projectId?: string };
 

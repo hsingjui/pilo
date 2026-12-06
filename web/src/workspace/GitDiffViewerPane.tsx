@@ -6,7 +6,7 @@ import {
 	WrapText,
 } from "lucide-react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { DiffSelection, ParsedDiffLine } from "./git-diff-parser";
 
 export interface GitDiffViewerPaneProps {

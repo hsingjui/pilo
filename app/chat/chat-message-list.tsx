@@ -9,7 +9,7 @@ import {
 } from "nsh";
 
 import type { ChatMessage } from "@shared/chat/conversation-types";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
 import { ChatAgentActivityIndicator } from "./chat-agent-activity";
 import { defaultChatWorkPreferences } from "./chat-assistant-message";

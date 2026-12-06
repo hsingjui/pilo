@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 
 import type { PairingStorage, RemotePairingInfo } from "@shared/remote-pairing";
-import { initializeI18n } from "../../app/shell/i18n.ts";
+import { initializeI18n } from "../../app/state/i18n.ts";
 import { RemotePairingPage } from "../../web/src/pairing/RemotePairingPage.tsx";
 import { RemotePairingError } from "../../web/src/remote/browser.ts";
 

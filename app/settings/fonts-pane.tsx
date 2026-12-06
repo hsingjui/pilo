@@ -26,11 +26,11 @@ import {
 	type SystemFontFamily,
 } from "@shared/font-settings";
 import type { PreferencePatch } from "@shared/host-preferences-types";
-import { AppToaster, showToast } from "../shell/app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { MAX_UI_FONT_SIZE, MIN_UI_FONT_SIZE } from "../shell/appearance";
 import type { DesktopShell } from "../shell/desktop-shell";
 import type { AppState } from "../state/app-state";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
 import { Icon } from "../ui/icon";

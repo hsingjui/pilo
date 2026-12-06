@@ -1,7 +1,7 @@
 import type { Connection } from "@shared/api/pi-runtime-types";
 import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 
 export function projectDisplayName(project: Project): string {
 	return isDefaultWorkspace(project)

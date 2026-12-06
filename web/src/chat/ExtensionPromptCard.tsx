@@ -1,7 +1,7 @@
 import { Check, Clock, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { isTouchViewport } from "../remote/viewport";
 import type {

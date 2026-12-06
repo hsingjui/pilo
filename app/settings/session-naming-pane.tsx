@@ -4,9 +4,9 @@ import type { Connection } from "@shared/api/pi-runtime-types";
 import type { ConnectionNamingModel } from "@shared/api/sessions-types";
 import { userErrorMessage } from "@shared/app-error";
 import type { AppState } from "../state/app-state";
-import { AppToaster, showToast } from "../shell/app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { connectionLabel } from "../shell/connection-label";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import {
 	ConnectionModelLists,
 	ConnectionModelSelect,

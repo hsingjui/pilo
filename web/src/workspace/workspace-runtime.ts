@@ -4,13 +4,13 @@ import { userErrorMessage } from "@shared/app-error";
 import { isAutoTitleFailedNotifyEvent } from "@shared/chat/extension-notifications";
 
 import { createComposerAssistance } from "../../../app/composer/composer-assistance";
-import { initializeI18n, t } from "../../../app/shell/i18n";
+import { initializeI18n, t } from "../../../app/state/i18n";
 import {
 	conversationContext,
 	indexedChatSessionId,
 	openChatTarget,
-} from "../../../app/shell/open-chat";
-import { SessionForker } from "../../../app/shell/session-fork";
+} from "../../../app/state/open-chat";
+import { SessionForker } from "../../../app/state/session-fork";
 import { isExternalTurnOpen } from "../../../app/state/app-state";
 import { AppStore } from "../../../app/state/app-store";
 import { ChatRunConfigStore } from "../../../app/state/chat-run-config";

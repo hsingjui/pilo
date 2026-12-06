@@ -8,7 +8,7 @@ import type {
 	DesktopCliState,
 	DesktopCliStatus,
 } from "../shell/desktop-shell";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Icon, type IconName } from "../ui/icon";
 import { Spinner } from "../ui/spinner";
 import {

@@ -7,9 +7,9 @@ import type {
 import { userErrorMessage } from "@shared/app-error";
 import type { NextPromptSettings } from "@shared/next-prompt-types";
 import type { PromptEnhancementSettings } from "@shared/prompt-enhancement-types";
-import { AppToaster, showToast } from "../shell/app-toasts";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { connectionLabel } from "../shell/connection-label";
-import { t } from "../shell/i18n";
+import { t } from "../state/i18n";
 import { Switch } from "../ui/switch";
 import {
 	ConnectionModelLists,

@@ -3,8 +3,8 @@ import type { SessionMention } from "@shared/chat/session-mentions";
 import { userErrorMessage } from "@shared/app-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { appLocale, isAppLocaleReady, t } from "../../../app/shell/i18n";
-import { openChatTarget } from "../../../app/shell/open-chat";
+import { appLocale, isAppLocaleReady, t } from "../../../app/state/i18n";
+import { openChatTarget } from "../../../app/state/open-chat";
 import {
 	isExternalTurnOpen,
 	isTemporarySessionId,

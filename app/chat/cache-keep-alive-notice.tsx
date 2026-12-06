@@ -15,7 +15,7 @@ import {
 	cacheKeepAliveUsage,
 	type CacheKeepAliveStatus,
 } from "@shared/cache-keep-alive";
-import { appLocale, t } from "../shell/i18n";
+import { appLocale, t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { MOTION } from "../ui/motion";

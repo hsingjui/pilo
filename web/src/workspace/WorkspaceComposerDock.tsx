@@ -5,7 +5,7 @@ import type { CacheKeepAliveStatus } from "@shared/cache-keep-alive";
 import { userErrorMessage } from "@shared/app-error";
 import type { SessionMention } from "@shared/chat/session-mentions";
 
-import { t } from "../../../app/shell/i18n";
+import { t } from "../../../app/state/i18n";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import type { ModelCatalogStore } from "../../../app/state/model-catalog";

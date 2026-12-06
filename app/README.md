@@ -438,15 +438,15 @@ are complete themes; use `pnpm generate:themes --check` to detect stale output.
 ## Icons
 
 Run `pnpm generate:icons` to refresh the Canvas data from the icon names listed
-in `app/shell/lucide-icon-names.json`. Add `--check` to detect stale output.
-The generated `app/shell/lucide-icons.json` uses the original export names,
+in `app/ui/lucide-icon-names.json`. Add `--check` to detect stale output.
+The generated `app/ui/lucide-icons.json` uses the original export names,
 including aliases, without bundling React or Lucide.
 
 Each icon has its original square viewbox `size` and ordered `paths`.
 Scale the Canvas context from that viewbox, construct `new Path2D(d)` for each
 path, fill entries marked `fill: true`, and stroke every path. Lucide defaults
 to a 2-unit stroke and round caps/joins. The source data is covered by
-`app/shell/Lucide-LICENSE`.
+`app/ui/Lucide-LICENSE`.
 
 ## Custom themes
 

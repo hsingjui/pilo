@@ -6,7 +6,7 @@ import type {
 	DesktopCliSkillStatus,
 	DesktopCliStatus,
 } from "../shell/desktop-shell";
-import { initializeI18n } from "../shell/i18n";
+import { initializeI18n } from "../state/i18n";
 
 const base: DesktopCliStatus = {
 	command: "pilo",

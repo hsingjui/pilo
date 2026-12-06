@@ -1,8 +1,8 @@
 import { mount, signal, Storage, Text, View } from "nsh";
 
 import { replayConversationEvents } from "@shared/chat/conversation-replay";
-import { AppToaster, AppToasts, AppToastStack } from "../shell/app-toasts";
-import { initializeI18n } from "../shell/i18n";
+import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
+import { initializeI18n } from "../state/i18n";
 import { ChatMarkdown, type ChatMarkdownFileLink } from "../chat/chat-markdown";
 import { ChatMessageList } from "../chat/chat-message-list";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";

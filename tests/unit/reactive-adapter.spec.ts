@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 
-import { initializeI18n, setAppLocale, t } from "../../app/shell/i18n.ts";
+import { initializeI18n, setAppLocale, t } from "../../app/state/i18n.ts";
 import {
 	__setLifecycleForTesting,
 	batch,
@@ -261,7 +261,7 @@ test("platform, locale, and Storage provide browser-compatible reactive defaults
 	assert.equal(await Storage.getItem("pilo.test.key"), null);
 });
 
-test("app/shell/i18n works over @pilo-reactive and useSignal re-renders React components", async () => {
+test("app/state/i18n works over @pilo-reactive and useSignal re-renders React components", async () => {
 	const dom = new JSDOM(
 		"<!doctype html><html><body><div id='root'></div></body></html>",
 	);
