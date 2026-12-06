@@ -30,7 +30,7 @@ import {
 import { HostChatQueueStore } from "../remote/host-chat-queue";
 import { createWebHostClient } from "../remote/transport";
 import { WebExtensionUiStore } from "../remote/web-extension-ui";
-import { WebAppToasts } from "../shell/toasts";
+import { WebAppToasts } from "../shell/toast-store";
 import { selectDefaultWebProject } from "./default-project";
 import { attachWebWorkspaceLifecycle } from "./workspace-lifecycle";
 

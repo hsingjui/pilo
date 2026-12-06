@@ -25,8 +25,18 @@ import {
 	resolveCurrentPageUrl,
 } from "./remote/browser";
 import { initWebThemeController } from "./remote/theme";
-import { initWebViewportController } from "./remote/viewport";
-import { WorkspaceSkeleton } from "./workspace/WorkspaceSkeleton";
+import {
+	initWebViewportController,
+	isDesktopViewport,
+} from "./remote/viewport";
+import {
+	WorkspaceLoadError,
+	WorkspaceSkeleton,
+} from "./workspace/WorkspaceSkeleton";
+import {
+	discardPrewarmedWorkspaceRuntime,
+	prewarmWorkspaceRuntime,
+} from "./workspace/workspace-runtime-loader";
 
 let workspaceModulePromise:
 	| Promise<{
@@ -76,19 +86,33 @@ function loadRemoteAuthRequiredView() {
 	return authViewModulePromise;
 }
 
-const RemoteWorkspace = lazy(loadRemoteWorkspace);
-const RemotePairingPage = lazy(loadRemotePairingPage);
-const RemoteAuthRequiredView = lazy(loadRemoteAuthRequiredView);
+const RemoteWorkspace = lazy(() =>
+	loadRemoteWorkspace().catch(() => {
+		discardPrewarmedWorkspaceRuntime();
+		return { default: WorkspaceLoadError };
+	}),
+);
+const RemotePairingPage = lazy(() =>
+	loadRemotePairingPage().catch(() => ({ default: WorkspaceLoadError })),
+);
+const RemoteAuthRequiredView = lazy(() =>
+	loadRemoteAuthRequiredView().catch(() => ({ default: WorkspaceLoadError })),
+);
 
 initializeI18n();
 
 // Start loading the matching route chunk immediately at module evaluation time
 // in parallel with the locale catalog instead of waiting for React mount.
-const initialUrl = resolveCurrentPageUrl();
-if (isRemotePairingUrl(initialUrl)) {
+const initiallyPairing = isRemotePairingUrl(resolveCurrentPageUrl());
+const initialToken = initiallyPairing ? null : readRemoteDeviceTokenSync();
+if (initiallyPairing) {
 	void loadRemotePairingPage().catch(() => {});
-} else if (readRemoteDeviceTokenSync()) {
+} else if (initialToken) {
+	prewarmWorkspaceRuntime(initialToken);
 	void loadRemoteWorkspace().catch(() => {});
+	if (isDesktopViewport()) {
+		void import("./sidebar/WorkspaceSidebar").catch(() => {});
+	}
 } else {
 	void loadRemoteAuthRequiredView().catch(() => {});
 }
@@ -102,9 +126,7 @@ function fallbackHeroTitle(): string {
 function App() {
 	const [currentUrl, setCurrentUrl] = useState(resolveCurrentPageUrl);
 	const isPairing = isRemotePairingUrl(currentUrl);
-	const [token, setToken] = useState<string | null>(() =>
-		isPairing ? null : readRemoteDeviceTokenSync(),
-	);
+	const [token, setToken] = useState(initialToken);
 	const [authExpired, setAuthExpired] = useState(false);
 	const localeReady = useSignal(isAppLocaleReady);
 
@@ -128,7 +150,10 @@ function App() {
 	}, []);
 
 	useEffect(() => {
-		if (isPairing) return;
+		if (isPairing) {
+			discardPrewarmedWorkspaceRuntime();
+			return;
+		}
 		const loaded = readRemoteDeviceTokenSync();
 		if (loaded) {
 			setToken((prev) => (prev === loaded ? prev : loaded));
@@ -137,12 +162,14 @@ function App() {
 	}, [isPairing, currentUrl]);
 
 	const handleAuthExpired = useCallback(() => {
+		discardPrewarmedWorkspaceRuntime();
 		setAuthExpired(true);
 		setToken(null);
 		void clearRemoteDeviceToken();
 	}, []);
 
 	const handleSignOut = useCallback(() => {
+		discardPrewarmedWorkspaceRuntime();
 		setAuthExpired(false);
 		setToken(null);
 		void clearRemoteDeviceToken();

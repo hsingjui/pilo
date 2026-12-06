@@ -745,12 +745,22 @@ remote_devices(id, name, pair_ip, token_hash, created_at_ms, last_seen_at_ms, ex
 - **Online WebUI**: the React WebUI registers no Service Worker; every load
   fetches `index.html` from the Host. A new deployment can remove the hashed
   chunks referenced by an already open page.
-- **Web startup**: `web/src/main.tsx` keeps pairing (`pairing/`) and the
-  signed-out view in the initial bundle. Only the non-pairing route with a
-  device token imports `workspace/RemoteWorkspace`; keep that import dynamic so
-  chat, the composer, and their stores stay off the pairing path. Check a cold
-  `/pair` and signed-out `/` do not request the workspace chunk and that
-  pairing into `/` loads it.
+- **Web startup**: `web/src/main.tsx` dynamically imports the matching route.
+  Only a non-pairing initial load with a device token may prewarm the workspace
+  runtime. The workspace claims that connection once and disposes it on
+  unmount or token change. Never prewarm another runtime from URL-change
+  effects: a same-token hash or history change must not open a second Host
+  WebSocket. Check that cold `/pair` and signed-out `/` request no workspace
+  chunks and pairing into `/` connects.
+- **Chunk failures**: `Suspense` handles pending imports, not rejected ones. A
+  failed workspace, runtime, pairing, or signed-out route import offers a page
+  reload. A failed optional sidebar, lightbox, or extension prompt import offers
+  reload in that feature without unmounting the workspace. Inspect the full
+  static import declarations in `tests/unit/webui-build.spec.mjs`; Vite may put
+  its dynamic preload table before the first static import.
+- **Sidebar loading**: mount `SidebarDrawerShell` outside `Suspense` so a mobile
+  edge swipe moves the drawer before the `WorkspaceSidebar` content arrives.
+  Keep only the content lazy, with a placeholder inside the drawer.
 
 ---
 

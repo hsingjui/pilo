@@ -1,6 +1,6 @@
 import { type RefObject, useEffect } from "react";
 
-import type { WorkspaceSidebarDrawerHandle } from "../sidebar/WorkspaceSidebar";
+import type { WorkspaceSidebarDrawerHandle } from "../sidebar/SidebarDrawerShell";
 import {
 	beginDrawerGesture,
 	type DrawerGestureSession,

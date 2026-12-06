@@ -1,4 +1,4 @@
-import enUS from "./en-US.ts";
+import type enUS from "./en-US.ts";
 
 type TranslationShape<T> = {
 	[K in keyof T]: T[K] extends string
@@ -10,7 +10,6 @@ type TranslationShape<T> = {
 
 const zhCN = {
 	common: {
-		...enUS.common,
 		previousPage: "上一页",
 		nextPage: "下一页",
 		cancel: "取消",
@@ -64,7 +63,6 @@ const zhCN = {
 		second: "秒",
 	},
 	app: {
-		...enUS.app,
 		addProjectFirst: "请先添加项目",
 		addProjectOnDesktop: "请在电脑端 Pilo 中添加项目",
 		interfaceError: "界面遇到了问题",
@@ -76,6 +74,7 @@ const zhCN = {
 		newChat: "新会话",
 		temporaryChat: "临时会话",
 		temporaryChatLeaving: "已离开临时会话",
+		temporaryChatClearingIn_one: "{{count}} 秒后清除",
 		temporaryChatClearingIn_other: "{{count}} 秒后清除",
 		returnToTemporaryChat: "返回会话",
 		selectProject: "选择项目",
@@ -115,7 +114,6 @@ const zhCN = {
 		quit: "退出 Pilo",
 	},
 	settings: {
-		...enUS.settings,
 		preferencesLoadFailed: "加载偏好设置失败",
 		preferencesSaveFailed: "保存偏好设置失败",
 		themeLoadFailed: "主题加载失败，请重试。",
@@ -477,7 +475,6 @@ const zhCN = {
 		pressNewShortcut: "按快捷键，Esc 取消",
 	},
 	connection: {
-		...enUS.connection,
 		shownInHome: "首页显示",
 		test: "测试连接",
 		configure: "连接设置",
@@ -572,7 +569,6 @@ const zhCN = {
 		removing: "正在移除…",
 	},
 	project: {
-		...enUS.project,
 		addTitle: "添加项目",
 		targetConnection: "所属连接",
 		localDirectory: "{{connection}} · 输入本地目录，或浏览选择。",
@@ -599,7 +595,6 @@ const zhCN = {
 		sortFailed: "保存项目排序失败",
 	},
 	chat: {
-		...enUS.chat,
 		todayPrompt: "今天要做点什么？",
 		openProjectWithEditor: "在 {{editor}} 中打开",
 		openFileWithEditor: "在 {{editor}} 中打开 {{name}}",
@@ -736,6 +731,7 @@ const zhCN = {
 		messageNavigation: "消息导航",
 		scrollLatest: "滚动到最新消息",
 		pendingMessages: "待处理消息",
+		pendingMessageCount_one: "{{count}} 条待处理消息",
 		pendingMessageCount_other: "{{count}} 条待处理消息",
 		retrieveEdit: "取回编辑",
 		removeQueuedMessage: "移出队列",
@@ -926,7 +922,6 @@ const zhCN = {
 		renameSessionFailed: "重命名会话失败",
 		deleteSession: "删除会话",
 		find: {
-			...enUS.chat.find,
 			placeholder: "在当前会话中查找",
 			previous: "上一个匹配",
 			next: "下一个匹配",
@@ -936,7 +931,6 @@ const zhCN = {
 		},
 	},
 	navigation: {
-		...enUS.navigation,
 		searchSessions: "搜索会话",
 		collapseSidebar: "收起侧边栏",
 		expandSidebar: "展开侧边栏",
@@ -969,7 +963,6 @@ const zhCN = {
 		confirmRename: "确认{{label}}",
 	},
 	commandPalette: {
-		...enUS.commandPalette,
 		title: "命令面板",
 		placeholder: "搜索项目、会话或消息…",
 		noResults: "没有找到相关内容",
@@ -1039,7 +1032,6 @@ const zhCN = {
 		viewAll: "查看全部",
 	},
 	file: {
-		...enUS.file,
 		resizePanels: "调整文件列表与 Diff 的宽度",
 		diffLayout: "Diff 布局",
 		unifiedDiff: "单栏对比",
@@ -1101,7 +1093,6 @@ const zhCN = {
 		tooLarge: "文件超过 {{size}} MB，暂不在查看器中打开。",
 	},
 	terminal: {
-		...enUS.terminal,
 		openFailed: "无法打开终端",
 		outputTruncated: "较早的终端输出已丢弃",
 		processExited: "进程已退出",
@@ -1120,7 +1111,6 @@ const zhCN = {
 		exited: "已退出",
 	},
 	errors: {
-		...enUS.errors,
 		requestFailed: "请求失败",
 		piNotFound: "未检测到可用的 Pi。请确认当前环境已安装 Pi，然后重试。",
 		portInUse: "端口已被占用，请更换端口后重试。",
@@ -1153,7 +1143,6 @@ const zhCN = {
 			"无法定位该回复之后的 Pi 分支点，请刷新会话后重试。",
 	},
 	notifications: {
-		...enUS.notifications,
 		testTitle: "Pilo 测试通知",
 		testBody: "通知正常，需要你回答、任务完成或出错时会提醒。",
 		inputRequired: "Agent 需要你回答",
@@ -1167,7 +1156,6 @@ const zhCN = {
 		errorDetail: "错误详情：{{message}}",
 	},
 	shortcuts: {
-		...enUS.shortcuts,
 		newChat: "新建会话",
 		toggleSidebar: "显隐侧栏",
 		openSettings: "打开设置",
@@ -1188,7 +1176,6 @@ const zhCN = {
 		reset: "恢复{{label}}默认快捷键",
 	},
 	hosts: {
-		...enUS.hosts,
 		title: "主机",
 		thisMachine: "本机",
 		localOf: "{{name}} 的本机",
@@ -1241,7 +1228,6 @@ const zhCN = {
 		incompatibleHost: "{{name}} 的 Pilo 版本不兼容，请升级两台机器上的 Pilo。",
 	},
 	about: {
-		...enUS.about,
 		description: "在桌面上使用 Pi。",
 		updateConfigUnavailable: "更新签名配置不可用，请检查发布配置。",
 		updateServiceUnavailable: "无法检查更新，请检查网络后重试。",

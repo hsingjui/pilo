@@ -1,7 +1,15 @@
 import { parseChatSessionKey } from "@shared/api/chat-session-key";
 import type { SessionMention } from "@shared/chat/session-mentions";
 import { userErrorMessage } from "@shared/app-error";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	lazy,
+	Suspense,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 
 import { appLocale, isAppLocaleReady, t } from "../../../app/state/i18n";
 import { openChatTarget } from "../../../app/state/open-chat";
@@ -21,9 +29,14 @@ import {
 import { isDesktopViewport } from "../remote/viewport";
 import { ToastStack } from "../shell/toasts";
 import {
-	WorkspaceSidebar,
+	SidebarDrawerShell,
 	type WorkspaceSidebarDrawerHandle,
-} from "../sidebar/WorkspaceSidebar";
+} from "../sidebar/SidebarDrawerShell";
+import {
+	SidebarProjectListSkeleton,
+	WorkspaceSidebarSkeleton,
+} from "../sidebar/SidebarSkeleton";
+import { LoadErrorNotice } from "../ui/load-error-notice";
 import {
 	SessionHeaderMenu,
 	type SessionHeaderMenuProps,
@@ -37,7 +50,7 @@ import {
 	type RenameSessionTarget,
 	WorkspaceSessionDialogs,
 } from "./WorkspaceSessionDialogs";
-import { WorkspaceSkeleton } from "./WorkspaceSkeleton";
+import { WorkspaceLoadError, WorkspaceSkeleton } from "./WorkspaceSkeleton";
 import { selectDefaultWebProject } from "./default-project";
 import {
 	WORKSPACE_MAIN_SAFE_AREA_STYLE,
@@ -46,11 +59,19 @@ import {
 import { projectDisplayName } from "./project-labels";
 import { useDrawerEdgeSwipe } from "./use-drawer-edge-swipe";
 import { useWorkspaceFileLinks } from "./use-workspace-file-links";
-import {
-	createWorkspaceRuntime,
-	type WebRecoveryState,
-	type WorkspaceRuntime,
-} from "./workspace-runtime";
+import type { WebRecoveryState, WorkspaceRuntime } from "./workspace-runtime";
+import { claimWorkspaceRuntime } from "./workspace-runtime-loader";
+
+function SidebarLoadError({ onClose }: { onClose: () => void }) {
+	return <LoadErrorNotice className="p-4" onClose={onClose} />;
+}
+
+const WorkspaceSidebar = lazy(() =>
+	import("../sidebar/WorkspaceSidebar").then(
+		(mod) => ({ default: mod.WorkspaceSidebar }),
+		() => ({ default: SidebarLoadError }),
+	),
+);
 
 export {
 	SessionHeaderMenu,
@@ -69,16 +90,43 @@ export function RemoteWorkspace({
 	onAuthExpired,
 	onSignOut,
 }: RemoteWorkspaceProps) {
-	const [runtime, setRuntime] = useState<WorkspaceRuntime | null>(null);
+	const [result, setResult] = useState<{
+		token: string;
+		runtime: WorkspaceRuntime | null;
+	} | null>(null);
 
 	useEffect(() => {
-		const next = createWorkspaceRuntime(token, onAuthExpired);
-		setRuntime(next);
+		let cancelled = false;
+		let created: WorkspaceRuntime | null = null;
+		setResult(null);
+		// Let StrictMode's probe clean up before claiming the one prewarmed connection.
+		queueMicrotask(() => {
+			if (cancelled) return;
+			void claimWorkspaceRuntime(token, () => {
+				if (!cancelled) onAuthExpired();
+			}).then(
+				(next) => {
+					if (cancelled) {
+						next.dispose();
+						return;
+					}
+					created = next;
+					setResult({ token, runtime: next });
+				},
+				() => {
+					if (!cancelled) setResult({ token, runtime: null });
+				},
+			);
+		});
 		return () => {
-			next.dispose();
+			cancelled = true;
+			created?.dispose();
 		};
 	}, [token, onAuthExpired]);
 
+	const current = result?.token === token ? result : null;
+	if (current?.runtime === null) return <WorkspaceLoadError />;
+	const runtime = current?.runtime;
 	if (!runtime) {
 		const ready = isAppLocaleReady();
 		return (
@@ -226,6 +274,11 @@ function RemoteWorkspaceView({
 		appState.status.type !== "starting",
 	);
 
+	const sidebarOpen = isDesktop ? desktopSidebarOpen : drawerOpen;
+	const handleCloseSidebar = () => {
+		if (isDesktop) setDesktopSidebarOpen(false);
+		else setDrawerOpen(false);
+	};
 	const handleOpenDrawer = useCallback(() => setDrawerOpen(true), []);
 	useDrawerEdgeSwipe({
 		root: workspaceRoot,
@@ -347,9 +400,27 @@ function RemoteWorkspaceView({
 		return () => window.clearTimeout(timer);
 	}, [appState.projects, appState.sessionIndexes, activeProjectId, store]);
 
-	// Warm the lazy Markdown engine in idle time once the workspace is ready so
-	// opening a session or receiving the first reply renders without delay.
+	// Warm the mobile sidebar content without mounting the drawer or blocking first paint.
 	useEffect(() => {
+		if (isDesktop || appState.status.type !== "ready") return;
+		const preload = () => {
+			void import("../sidebar/WorkspaceSidebar").catch(() => {});
+		};
+		if (typeof window.requestIdleCallback === "function") {
+			const handle = window.requestIdleCallback(preload, { timeout: 2_000 });
+			return () => window.cancelIdleCallback(handle);
+		}
+		const timer = window.setTimeout(preload, 600);
+		return () => window.clearTimeout(timer);
+	}, [isDesktop, appState.status.type]);
+
+	// Warm the lazy Markdown engine immediately when opening a saved session, or
+	// in idle time once the workspace is ready so the first reply renders cleanly.
+	useEffect(() => {
+		if (activeChatTarget?.sessionPath) {
+			void preloadMarkdownRenderer().catch(() => {});
+			return;
+		}
 		if (appState.status.type !== "ready") return;
 		if (typeof window.requestIdleCallback === "function") {
 			const handle = window.requestIdleCallback(
@@ -364,7 +435,7 @@ function RemoteWorkspaceView({
 			void preloadMarkdownRenderer().catch(() => {});
 		}, 300);
 		return () => window.clearTimeout(timer);
-	}, [appState.status.type]);
+	}, [appState.status.type, activeChatTarget?.sessionPath]);
 
 	useSignal(queue.revision);
 	const queueEntries = activeSessionKey ? queue.entries(activeSessionKey) : [];
@@ -566,50 +637,71 @@ function RemoteWorkspaceView({
 			ref={setWorkspaceRoot}
 			className="pilo-mobile-swipe-surface flex h-full min-h-0 w-full overflow-hidden bg-background text-foreground"
 		>
-			<WorkspaceSidebar
-				store={store}
+			<SidebarDrawerShell
 				isDesktop={isDesktop}
-				open={isDesktop ? desktopSidebarOpen : drawerOpen}
+				open={sidebarOpen}
+				onClose={handleCloseSidebar}
 				drawerDragRef={drawerDragRef}
-				onClose={() => {
-					if (isDesktop) setDesktopSidebarOpen(false);
-					else setDrawerOpen(false);
-				}}
-				onOpenSearch={() => setSearchOpen(true)}
-				onRenameSession={setRenaming}
-				onDeleteError={(message) =>
-					toasts.show({
-						variant: "error",
-						title: t("app.deleteSessionFailed"),
-						description: message,
-					})
-				}
-				onArchiveNotice={(archived, error) => {
-					if (error) {
-						toasts.show({
-							variant: "error",
-							title: archived
-								? t("app.archiveSessionFailed")
-								: t("app.unarchiveSessionFailed"),
-							description: error,
-						});
-					} else if (archived) {
-						toasts.show({ variant: "info", title: t("app.sessionArchived") });
-					}
-				}}
-				onDefaultWorkspaceShown={(connectionId, shown) => {
-					void client
-						.savePreferences({
-							defaultWorkspaceVisibility: { [connectionId]: shown },
-						})
-						.catch((error: unknown) => {
-							console.warn(
-								"Failed to save default workspace visibility",
-								error,
-							);
-						});
-				}}
-			/>
+			>
+				{(sidebarVisible) => (
+					<Suspense
+						fallback={
+							isDesktop ? (
+								<WorkspaceSidebarSkeleton />
+							) : (
+								<div className="p-4">
+									<SidebarProjectListSkeleton isDesktop={false} />
+								</div>
+							)
+						}
+					>
+						<WorkspaceSidebar
+							store={store}
+							isDesktop={isDesktop}
+							open={sidebarOpen}
+							sidebarVisible={sidebarVisible}
+							onClose={handleCloseSidebar}
+							onOpenSearch={() => setSearchOpen(true)}
+							onRenameSession={setRenaming}
+							onDeleteError={(message) =>
+								toasts.show({
+									variant: "error",
+									title: t("app.deleteSessionFailed"),
+									description: message,
+								})
+							}
+							onArchiveNotice={(archived, error) => {
+								if (error) {
+									toasts.show({
+										variant: "error",
+										title: archived
+											? t("app.archiveSessionFailed")
+											: t("app.unarchiveSessionFailed"),
+										description: error,
+									});
+								} else if (archived) {
+									toasts.show({
+										variant: "info",
+										title: t("app.sessionArchived"),
+									});
+								}
+							}}
+							onDefaultWorkspaceShown={(connectionId, shown) => {
+								void client
+									.savePreferences({
+										defaultWorkspaceVisibility: { [connectionId]: shown },
+									})
+									.catch((error: unknown) => {
+										console.warn(
+											"Failed to save default workspace visibility",
+											error,
+										);
+									});
+							}}
+						/>
+					</Suspense>
+				)}
+			</SidebarDrawerShell>
 
 			<main
 				className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background"

@@ -5,6 +5,7 @@ import { WorkspaceComposerSkeleton } from "../composer/ComposerSkeleton";
 import { useSignal } from "../reactive/react";
 import { isDesktopViewport } from "../remote/viewport";
 import { WorkspaceSidebarSkeleton } from "../sidebar/SidebarSkeleton";
+import { LoadErrorNotice } from "../ui/load-error-notice";
 import { Skeleton } from "../ui/skeleton";
 import {
 	WORKSPACE_HEADER_BASE_CLASS,
@@ -12,6 +13,10 @@ import {
 	WORKSPACE_MAIN_SAFE_AREA_STYLE,
 	workspaceHeaderControlSlotClass,
 } from "./layout-classes";
+
+export function WorkspaceLoadError() {
+	return <LoadErrorNotice className="h-full justify-center" />;
+}
 
 function WorkspaceHeaderSkeleton({ isDesktop }: { isDesktop: boolean }) {
 	const slotClass = workspaceHeaderControlSlotClass(isDesktop);

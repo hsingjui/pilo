@@ -1,10 +1,20 @@
 import { Bell } from "lucide-react";
+import { lazy, Suspense } from "react";
 
 import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import type { WebExtensionUiStore } from "../remote/web-extension-ui";
 import { Button } from "../ui";
-import { ExtensionPromptCard } from "./ExtensionPromptCard";
+import { LoadErrorNotice } from "../ui/load-error-notice";
+
+const ExtensionPromptCard = lazy(() =>
+	import("./ExtensionPromptCard").then(
+		(mod) => ({ default: mod.ExtensionPromptCard }),
+		() => ({
+			default: () => <LoadErrorNotice className="mb-1.5 px-3 py-1.5" />,
+		}),
+	),
+);
 
 export interface ExtensionUiDialogProps {
 	extensionUi: WebExtensionUiStore;
@@ -63,11 +73,13 @@ export function ExtensionUiDialog({
 			) : null}
 
 			{activeDialog ? (
-				<ExtensionPromptCard
-					dialog={activeDialog}
-					extensionUi={extensionUi}
-					disabled={disabled}
-				/>
+				<Suspense fallback={null}>
+					<ExtensionPromptCard
+						dialog={activeDialog}
+						extensionUi={extensionUi}
+						disabled={disabled}
+					/>
+				</Suspense>
 			) : null}
 		</>
 	);

@@ -1,13 +1,6 @@
 import { isDefaultWorkspace } from "@shared/api/projects-types";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
-import {
-	lazy,
-	type RefObject,
-	Suspense,
-	useEffect,
-	useMemo,
-	useState,
-} from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { t } from "../../../app/state/i18n";
 import {
@@ -29,10 +22,6 @@ import {
 	sidebarRowRadiusClass,
 } from "../workspace/layout-classes";
 import { projectDisplayName } from "../workspace/project-labels";
-import {
-	SidebarDrawerShell,
-	type WorkspaceSidebarDrawerHandle,
-} from "./SidebarDrawerShell";
 import { SidebarFooterControls } from "./SidebarFooterControls";
 import {
 	type ArchiveScope,
@@ -52,14 +41,12 @@ const SidebarArchiveView = lazy(() =>
 	})),
 );
 
-export type { WorkspaceSidebarDrawerHandle };
-
-export interface WorkspaceSidebarProps {
+interface WorkspaceSidebarProps {
 	store: AppStore;
 	isDesktop: boolean;
 	open: boolean;
+	sidebarVisible: boolean;
 	onClose: () => void;
-	drawerDragRef?: RefObject<WorkspaceSidebarDrawerHandle | null>;
 	onOpenSearch: () => void;
 	onRenameSession: (target: {
 		projectId: string;
@@ -81,7 +68,7 @@ function isSidebarSessionSelected(
 		: !selection.sessionPath && selection.sessionId === session.id;
 }
 
-function SidebarContent({
+export function WorkspaceSidebar({
 	store,
 	isDesktop,
 	open,
@@ -92,9 +79,7 @@ function SidebarContent({
 	onDeleteError,
 	onArchiveNotice,
 	onDefaultWorkspaceShown,
-}: Omit<WorkspaceSidebarProps, "drawerDragRef"> & {
-	sidebarVisible: boolean;
-}) {
+}: WorkspaceSidebarProps) {
 	const state = useSignal(store.state);
 
 	const [mode, setMode] = useState<SidebarViewMode>("projects");
@@ -465,32 +450,5 @@ function SidebarContent({
 				}
 			/>
 		</aside>
-	);
-}
-
-export function WorkspaceSidebar({
-	isDesktop,
-	open,
-	onClose,
-	drawerDragRef,
-	...rest
-}: WorkspaceSidebarProps) {
-	return (
-		<SidebarDrawerShell
-			isDesktop={isDesktop}
-			open={open}
-			onClose={onClose}
-			drawerDragRef={drawerDragRef}
-		>
-			{(sidebarVisible) => (
-				<SidebarContent
-					{...rest}
-					isDesktop={isDesktop}
-					open={open}
-					sidebarVisible={sidebarVisible}
-					onClose={onClose}
-				/>
-			)}
-		</SidebarDrawerShell>
 	);
 }

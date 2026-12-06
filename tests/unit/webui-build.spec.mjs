@@ -6,9 +6,25 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
+import ts from "typescript";
 import { verifyReactWebUi } from "../../scripts/verify-react-webui.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+
+function staticModuleSpecifiers(code) {
+	// Vite can put a long dynamic preload table before the static imports.
+	const source = ts.createSourceFile("chunk.js", code, ts.ScriptTarget.Latest);
+	return source.statements.flatMap((statement) => {
+		if (
+			!ts.isImportDeclaration(statement) &&
+			!ts.isExportDeclaration(statement)
+		) {
+			return [];
+		}
+		const specifier = statement.moduleSpecifier;
+		return specifier && ts.isStringLiteral(specifier) ? [specifier.text] : [];
+	});
+}
 
 function webBuildSandbox(t) {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pilo-webui-build-"));
@@ -106,6 +122,92 @@ test("the release build produces the React WebUI bundle", (t) => {
 		timeout: 120_000,
 	});
 	verifyReactWebUi(dist);
+
+	const assetsDir = path.join(dist, "assets");
+	const jsFiles = fs
+		.readdirSync(assetsDir)
+		.filter((name) => name.endsWith(".js"));
+	for (const name of jsFiles) {
+		if (/^cpp-[^.]+\.js$/.test(name)) continue;
+		const size = fs.statSync(path.join(assetsDir, name)).size;
+		assert.ok(
+			size < 500_000,
+			`Expected non-grammar chunk ${name} to stay under 500 kB, got ${size} bytes`,
+		);
+	}
+
+	const html = fs.readFileSync(path.join(dist, "index.html"), "utf8");
+	const entryPath = html.match(
+		/<script\b(?=[^>]*\btype="module")(?=[^>]*\bsrc="(\/assets\/[^"]+\.js)")[^>]*>/,
+	)?.[1];
+	assert.ok(entryPath, "Expected entry module script in index.html");
+	const entryCode = fs.readFileSync(
+		path.join(dist, entryPath.slice(1)),
+		"utf8",
+	);
+	const entryImports = staticModuleSpecifiers(entryCode);
+	for (const heavyPrefix of [
+		"streamdown-",
+		"markdown-html-",
+		"katex-",
+		"xterm-",
+		"RemoteWorkspace-",
+		"workspace-runtime-",
+		"WorkspaceSidebar-",
+	]) {
+		assert.ok(
+			!entryImports.some((specifier) =>
+				specifier.startsWith(`./${heavyPrefix}`),
+			),
+			`Entry chunk ${entryPath} must not statically import ${heavyPrefix}*`,
+		);
+	}
+
+	const zhChunkName = jsFiles.find((name) => /^zh-CN-[^.]+\.js$/.test(name));
+	assert.ok(zhChunkName, "Expected lazy zh-CN locale chunk");
+	const zhCode = fs.readFileSync(path.join(assetsDir, zhChunkName), "utf8");
+	assert.ok(
+		!staticModuleSpecifiers(zhCode).some((specifier) =>
+			specifier.startsWith("./en-US-"),
+		),
+		"zh-CN locale chunk must stay decoupled from en-US at runtime",
+	);
+
+	const runtimeChunkName = jsFiles.find((name) =>
+		/^workspace-runtime-[^.]+\.js$/.test(name),
+	);
+	assert.ok(runtimeChunkName, "Expected standalone workspace-runtime chunk");
+	const runtimeImports = staticModuleSpecifiers(
+		fs.readFileSync(path.join(assetsDir, runtimeChunkName), "utf8"),
+	);
+	for (const uiPrefix of ["react-", "radix-", "RemoteWorkspace-"]) {
+		assert.ok(
+			!runtimeImports.some((specifier) =>
+				specifier.startsWith(`./${uiPrefix}`),
+			),
+			`workspace-runtime chunk must not statically import UI chunk ${uiPrefix}*`,
+		);
+	}
+
+	const workspaceChunkName = jsFiles.find((name) =>
+		/^RemoteWorkspace-[^.]+\.js$/.test(name),
+	);
+	assert.ok(workspaceChunkName, "Expected RemoteWorkspace chunk");
+	const workspaceImports = staticModuleSpecifiers(
+		fs.readFileSync(path.join(assetsDir, workspaceChunkName), "utf8"),
+	);
+	assert.ok(
+		!workspaceImports.some((specifier) =>
+			specifier.startsWith("./WorkspaceSidebar-"),
+		),
+		"RemoteWorkspace must keep WorkspaceSidebar lazy for mobile first load",
+	);
+
+	assert.match(
+		html,
+		/workspace-runtime-[^"']+\.js[\s\S]*RemoteWorkspace-[^"']+\.js[\s\S]*WorkspaceSidebar-[^"']+\.js[\s\S]*pilo\.web\.locale\.v1/,
+		"Expected conditional Round-1 modulepreload script in index.html",
+	);
 });
 
 test("release preflight validates the desktop lockfile", (t) => {
