@@ -331,7 +331,7 @@ export function SidebarPanel(props: SidebarPanelProps) {
 										style={{
 											fontFamily: displayFontFamily(),
 											fontSize: 20 * brandScale(),
-											color: token("sidebar-selection-foreground"),
+											color: token("foreground"),
 										}}
 									>
 										Pilo
@@ -692,7 +692,7 @@ function MacBrandToolbar(props: {
 					style={{
 						fontFamily: displayFontFamily(),
 						fontSize: 22 * props.brandScale(),
-						color: token("sidebar-selection-foreground"),
+						color: token("foreground"),
 					}}
 				>
 					Pilo
@@ -719,11 +719,7 @@ function MacBrandToolbar(props: {
 						class="font-sans font-medium"
 						style={{
 							...sidebarText("xs"),
-							color: token(
-								hover.hovered()
-									? "sidebar-hover-foreground"
-									: "sidebar-selection-foreground",
-							),
+							color: token("foreground"),
 						}}
 					>
 						{() => t("sidebar.newSession")}
@@ -783,11 +779,7 @@ function NewChatActionBar(props: {
 						class="min-w-0 flex-1 truncate font-sans font-medium"
 						style={{
 							...sidebarText("sm"),
-							color: token(
-								newHover.hovered()
-									? "sidebar-hover-foreground"
-									: "sidebar-selection-foreground",
-							),
+							color: token("foreground"),
 						}}
 					>
 						{() => t("sidebar.newSession")}

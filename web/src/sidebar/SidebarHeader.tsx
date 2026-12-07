@@ -49,7 +49,7 @@ export function SidebarHeader({
 					<PiLogo colorized trim className="size-5" />
 					<span
 						translate="no"
-						className="notranslate min-w-0 shrink truncate font-display text-xl leading-none font-bold tracking-tight text-sidebar-selection-foreground"
+						className="notranslate min-w-0 shrink truncate font-display text-xl leading-none font-bold tracking-tight text-foreground"
 					>
 						Pilo
 					</span>
@@ -111,7 +111,7 @@ export function SidebarHeader({
 								className="size-4 shrink-0 text-sidebar-foreground-muted"
 								strokeWidth={1.75}
 							/>
-							<span className="truncate text-sm leading-tight font-medium text-sidebar-selection-foreground">
+							<span className="truncate text-sm leading-tight font-medium text-foreground">
 								{t("sidebar.newSession")}
 							</span>
 						</button>
