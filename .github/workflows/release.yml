@@ -90,13 +90,41 @@ jobs:
           node-version: "22"
           cache: pnpm
 
+      - name: Resolve WebUI cache key
+        id: webui-inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Include tool versions and the paths, modes, and contents of the build inputs.
+          hash=$(
+            {
+              node --version
+              pnpm --version
+              git ls-tree -r HEAD -- \
+                .gitattributes .github/workflows/release.yml .npmrc App.tsx \
+                package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json \
+                app assets shared theme web scripts
+            } | sha256sum | cut -d ' ' -f 1
+          )
+          echo "cache-key=pilo-react-webui-v1-$RUNNER_OS-$RUNNER_ARCH-$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Cache WebUI artifacts
+        id: webui-cache
+        uses: actions/cache@v5
+        with:
+          path: dist/
+          key: ${{ steps.webui-inputs.outputs.cache-key }}
+
       - name: Install dependencies
+        if: steps.webui-cache.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Build React WebUI
-        run: |
-          pnpm build:web
-          node scripts/verify-react-webui.mjs
+        if: steps.webui-cache.outputs.cache-hit != 'true'
+        run: pnpm build:web
+
+      - name: Verify React WebUI
+        run: node scripts/verify-react-webui.mjs
 
       - name: Upload WebUI
         uses: actions/upload-artifact@v7
@@ -164,11 +192,14 @@ jobs:
       - name: Cache Cargo dependencies for the generated nsh workspace
         uses: Swatinem/rust-cache@v2
         with:
-          # nsh writes this workspace during packaging, but builds into the root target/.
-          workspaces: .nsh/rust -> ../../target
-          key: nsh-${{ env.NSH_VERSION }}-${{ hashFiles('crates/pilo-desktop/Cargo.lock', '.github/nsh-cargo.toml') }}
+          # nsh writes its workspace during packaging and builds into the root target/.
+          # Read the checked-in desktop lockfile in rust-cache's exact key, not its fallback prefix.
+          workspaces: |
+            .nsh/rust -> ../../target
+            crates/pilo-desktop -> target
+          key: nsh-${{ matrix.runner }}-${{ env.NSH_VERSION }}-${{ hashFiles('.github/nsh-cargo.toml') }}
           cache-bin: false
-          save-if: ${{ github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
 
       - name: Setup nsh
         uses: ./.github/actions/setup-nsh
