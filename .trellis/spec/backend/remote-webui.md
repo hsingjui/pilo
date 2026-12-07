@@ -97,6 +97,38 @@ enum EventBatch {
   and check both connected and freshly loaded clients, even if Pi is still
   active. Do not substitute the bootstrap or transcript cursor for the queue cut.
 
+### Host-owned WebUI queue (`chat.queue.enqueue`)
+
+- **Contract:** Render only Host entries from queue patches, snapshots, or
+  `chat.queue.get`. Show in-flight enqueue feedback in the composer, not as a
+  second queue row. A patch can arrive before its RPC receipt, including with
+  older Hosts that do not echo request metadata in rows.
+- **Identity:** Retry enqueue with the same `clientRequestId` so the Host can
+  reuse its entry. Edit, remove, and resend by Host entry ID; never deduplicate
+  by message text. A receipt can trigger a refresh but does not add a row.
+- **Checks when authorized:** Delay the receipt while delivering the patch: one
+  editable row, with or without request metadata. Two equal messages sent with
+  distinct request IDs remain separate. A consumed row must not return when
+  the receipt arrives.
+
+### Interrupt and send from the Host queue (`chat.interrupt`)
+
+- **Scope:** A WebUI user chooses one queued message to send after stopping Pi.
+- **Signature:** `chat.interrupt({ sessionKey, entryId? })` returns optional
+  `selected: ChatQueueSubmission`, `restored: ChatQueueSubmission[]`, and `error`.
+- **Contract:** Under the session queue lock, interrupt Pi and take out the
+  selection by entry ID. It must either still be local or be confirmed in Pi's
+  cleared entries. `selected` is never included in `restored`.
+- **Validation:** Reject `entryId` with legacy `queueOwner`, or a missing or
+  foreign entry before interrupting. If Pi already consumed the entry, do not
+  send a duplicate. Restore any returned drafts even when the result has an error.
+- **Cases and checks when authorized:** With A and B queued, select A: A is sent
+  once and B becomes a draft without being replayed. If A has already run, it
+  is not sent again. Without `entryId`, ordinary Stop restores all cleared entries.
+- **Wrong vs. correct:** Do not call `chat.queue.remove` before interrupting:
+  removal replays other entries and can start the wrong turn. Send only the
+  `selected` submission confirmed by `chat.interrupt`.
+
 ### Chat transcript snapshots (`runtime/transcript.rs`)
 
 ```rust

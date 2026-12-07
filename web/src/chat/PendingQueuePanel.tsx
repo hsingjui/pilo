@@ -1,9 +1,9 @@
 import {
 	AlertTriangle,
-	Clock,
+	ChevronDown,
 	Pencil,
 	RotateCw,
-	Trash2,
+	X,
 	Zap,
 } from "lucide-react";
 import { useState } from "react";
@@ -11,68 +11,50 @@ import { useState } from "react";
 import type { ChatQueueEntry } from "@shared/api/host-methods";
 
 import { t } from "../../../app/state/i18n";
-import {
-	formatPendingQueueError,
-	formatPendingQueueHeader,
-} from "../remote/host-chat-queue";
+import { formatPendingQueueError } from "../remote/host-chat-queue";
 
 export interface PendingQueuePanelProps {
 	entries: readonly ChatQueueEntry[];
+	disabled?: boolean;
 	onResend: (entryId: string) => void;
 	onUpdate: (entry: ChatQueueEntry, text: string) => void;
 	onRecallToComposer?: (entry: ChatQueueEntry) => void;
 	onInterruptAndSend?: (entry: ChatQueueEntry) => void;
 	onRemove: (entryId: string) => void;
-	onClear: () => void;
 }
 
-function statusBadge(entry: ChatQueueEntry): {
+function entryIssue(entry: ChatQueueEntry): {
 	label: string;
 	tone: string;
-	isWarning: boolean;
-} {
+} | null {
 	switch (entry.state.type) {
 		case "unconfirmed":
 			return {
 				label: t("chat.promptUnconfirmed"),
-				tone: "bg-status-warning/12 text-status-warning border-status-warning/25",
-				isWarning: true,
+				tone: "text-status-warning",
 			};
 		case "failed":
 			return {
 				label: formatPendingQueueError(entry.state.error, t),
-				tone: "bg-destructive/12 text-destructive border-destructive/25",
-				isWarning: true,
-			};
-		case "sent_to_pi":
-			return {
-				label: t("common.processing"),
-				tone: "bg-primary/10 text-primary border-primary/25",
-				isWarning: false,
+				tone: "text-destructive",
 			};
 		default:
-			return {
-				label:
-					entry.kind === "steer"
-						? t("chat.sendModeSteer")
-						: t("chat.sendModeFollowUp"),
-				tone: "bg-background text-muted-foreground border-border/80",
-				isWarning: false,
-			};
+			return null;
 	}
 }
 
 export function PendingQueuePanel({
 	entries,
+	disabled = false,
 	onResend,
 	onUpdate,
 	onRecallToComposer,
 	onInterruptAndSend,
 	onRemove,
-	onClear,
 }: PendingQueuePanelProps) {
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editText, setEditText] = useState("");
+	const [expandedId, setExpandedId] = useState<string | null>(null);
 
 	if (entries.length === 0) return null;
 
@@ -95,54 +77,55 @@ export function PendingQueuePanel({
 	};
 
 	return (
-		<div className="pilo-panel-enter mb-1.5">
+		<div
+			data-testid="chat-pending-queue"
+			className="pilo-panel-enter mb-1.5 w-full min-w-0"
+		>
 			<div className="overflow-hidden rounded-xl border border-border/60 bg-muted text-xs">
-				<div className="flex items-center justify-between gap-2 px-3 py-1.5 text-2xs text-muted-foreground">
-					<span className="inline-flex items-center gap-1.5 font-medium">
-						<Clock className="size-3.5 shrink-0" />
-						<span>{formatPendingQueueHeader(entries.length, t)}</span>
+				<div className="flex items-center justify-between gap-2 border-b border-border/40 px-3 py-1.5">
+					<span className="font-sans text-xs font-medium text-foreground/80">
+						{t("chat.pendingMessages")}
 					</span>
-					<button
-						type="button"
-						onClick={onClear}
-						className="inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:bg-hover hover:text-destructive"
+					<span
+						data-testid="chat-pending-queue-count"
+						className="min-w-9 shrink-0 text-center font-sans text-xs tabular-nums text-muted-foreground sm:min-w-7"
 					>
-						{t("common.remove")}
-					</button>
+						{entries.length}
+					</span>
 				</div>
 
-				<div className="scrollbar-pro max-h-[min(25dvh,220px)] divide-y divide-border/40 overflow-y-auto border-t border-border/40">
-					{entries.map((entry) => {
-						const badge = statusBadge(entry);
+				<div className="scrollbar-pro max-h-[min(240px,25dvh)] divide-y divide-border/30 overflow-y-auto">
+					{entries.map((entry, index) => {
+						const issue = entryIssue(entry);
 						const isEditing = editingId === entry.id;
+						const isExpanded = expandedId === entry.id;
 						const canResend =
 							entry.state.type === "unconfirmed" ||
 							entry.state.type === "failed";
+						const actionDisabled = disabled || entry.owner.length === 0;
 						const imageCount = entry.submission.images?.length ?? 0;
 						const displayText =
 							entry.submission.text.trim() ||
 							(imageCount > 0
 								? t("chat.queuedImages", { count: imageCount })
 								: "");
+						const kindLabel = t(
+							entry.kind === "steer" ? "chat.adjust" : "chat.queuedFollowUp",
+						);
 
 						return (
 							<div
 								key={entry.id}
-								className="flex items-start justify-between gap-2 px-3 py-2"
+								data-testid={`chat-pending-item-${index}`}
+								className="flex min-w-0 items-center gap-2 px-3 py-2"
 							>
+								<span className="shrink-0 font-sans text-2xs text-muted-foreground">
+									{kindLabel}
+								</span>
+
 								<div className="min-w-0 flex-1">
-									<div className="mb-1 flex min-w-0 items-center gap-1.5">
-										<span
-											className={`inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-2xs font-medium ${badge.tone}`}
-										>
-											{badge.isWarning ? (
-												<AlertTriangle className="size-2.5 shrink-0" />
-											) : null}
-											<span className="truncate">{badge.label}</span>
-										</span>
-									</div>
 									{isEditing ? (
-										<div className="mt-1 flex gap-1.5">
+										<div className="flex gap-1.5">
 											<input
 												type="text"
 												data-mobile-search-input=""
@@ -152,69 +135,106 @@ export function PendingQueuePanel({
 													if (e.key === "Enter") commitEdit(entry);
 													if (e.key === "Escape") setEditingId(null);
 												}}
-												className="h-9 min-w-0 flex-1 rounded-md border border-input-border bg-input-field px-2.5 text-sm text-foreground focus:border-ring focus:outline-none sm:h-8 sm:text-xs"
+												className="h-9 min-w-0 flex-1 rounded-md border border-input-border bg-input-field px-2.5 text-sm text-foreground focus:border-ring focus:outline-none sm:h-7 sm:text-xs"
 											/>
 											<button
 												type="button"
 												onClick={() => commitEdit(entry)}
-												className="min-h-9 cursor-pointer rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground sm:min-h-8"
+												className="min-h-9 cursor-pointer touch-manipulation rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground sm:min-h-7"
 											>
 												{t("common.save")}
 											</button>
 										</div>
 									) : (
-										<p
-											title={displayText}
-											className="whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/90"
-										>
-											{displayText}
-										</p>
+										<>
+											<button
+												type="button"
+												aria-expanded={isExpanded}
+												title={displayText}
+												onClick={() =>
+													setExpandedId(isExpanded ? null : entry.id)
+												}
+												className="-my-1 flex min-h-11 w-full cursor-pointer touch-manipulation items-center gap-1 rounded text-left font-sans text-xs text-foreground/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 sm:my-0 sm:min-h-0"
+											>
+												<span
+													className={
+														isExpanded
+															? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]"
+															: "min-w-0 flex-1 truncate"
+													}
+												>
+													{displayText}
+												</span>
+												<ChevronDown
+													aria-hidden="true"
+													className={
+														isExpanded
+															? "size-3 shrink-0 rotate-180"
+															: "size-3 shrink-0"
+													}
+												/>
+											</button>
+											{issue ? (
+												<p
+													title={issue.label}
+													className={`mt-0.5 flex min-w-0 items-center gap-1 text-2xs ${issue.tone}`}
+												>
+													<AlertTriangle className="size-3 shrink-0" />
+													<span className="truncate">{issue.label}</span>
+												</p>
+											) : null}
+										</>
 									)}
 								</div>
 
-								<div className="flex shrink-0 items-center gap-0.5">
+								<div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
 									{canResend ? (
 										<button
 											type="button"
+											disabled={actionDisabled}
 											onClick={() => onResend(entry.id)}
-											className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md bg-primary px-2.5 text-2xs font-medium text-primary-foreground hover:bg-button-hover sm:min-h-7"
+											className="inline-flex h-8 cursor-pointer touch-manipulation items-center gap-1 rounded-md bg-primary px-2 text-2xs font-medium text-primary-foreground transition-colors hover:bg-button-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-45 sm:h-7"
 										>
-											<RotateCw className="size-3" />
+											<RotateCw className="size-3 shrink-0" />
 											<span>{t("common.retry")}</span>
 										</button>
 									) : null}
-									{!isEditing &&
-									entry.state.type === "pending" &&
-									onInterruptAndSend ? (
+									{!isEditing ? (
 										<button
 											type="button"
-											onClick={() => onInterruptAndSend(entry)}
-											aria-label={t("chat.sendModeNowAction")}
-											title={t("chat.sendModeNowAction")}
-											className="inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:size-7"
-										>
-											<Zap className="size-3.5" />
-										</button>
-									) : null}
-									{!isEditing && entry.state.type === "pending" ? (
-										<button
-											type="button"
+											data-testid={`chat-pending-edit-${index}`}
+											disabled={actionDisabled}
 											onClick={() => startEdit(entry)}
-											aria-label={t("navigation.rename")}
-											title={t("navigation.rename")}
-											className="inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground sm:size-7"
+											aria-label={t("chat.retrieveEdit")}
+											title={t("chat.retrieveEdit")}
+											className="-my-1 inline-flex size-9 cursor-pointer touch-manipulation items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-45 sm:my-0 sm:size-7"
 										>
 											<Pencil className="size-3.5" />
 										</button>
 									) : null}
+									{!isEditing && !canResend && onInterruptAndSend ? (
+										<button
+											type="button"
+											data-testid={`chat-pending-send-now-${index}`}
+											disabled={actionDisabled}
+											onClick={() => onInterruptAndSend(entry)}
+											aria-label={t("chat.interruptSend")}
+											title={t("chat.interruptSend")}
+											className="-my-1 inline-flex size-9 cursor-pointer touch-manipulation items-center justify-center rounded-md text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-45 sm:my-0 sm:size-7"
+										>
+											<Zap className="size-3.5" />
+										</button>
+									) : null}
 									<button
 										type="button"
+										data-testid={`chat-pending-remove-${index}`}
+										disabled={actionDisabled}
 										onClick={() => onRemove(entry.id)}
-										aria-label={t("common.remove")}
-										title={t("common.remove")}
-										className="inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:size-7"
+										aria-label={t("chat.removeQueuedMessage")}
+										title={t("chat.removeQueuedMessage")}
+										className="-my-1 inline-flex size-9 cursor-pointer touch-manipulation items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-45 sm:my-0 sm:size-7"
 									>
-										<Trash2 className="size-3.5" />
+										<X className="size-3.5" />
 									</button>
 								</div>
 							</div>

@@ -429,6 +429,10 @@ spacing, type sizes, or control heights.
   WebUI's narrow-screen rules in `web/index.css`, including its compact attachment
   gutter and enlarged touch hit areas. Theme changes must not add wrapping or
   hide metadata through container queries.
+- A local WebUI enqueue emits the same session-scoped `lastSubmission` as a
+  direct send, once before any retries. This restores following when the queue
+  panel changes the viewport. Remote queue updates alone must not resume a
+  user who is reading history.
 - The delivery-mode picker stays icon-based and visible while idle or running.
   Send and stop share one primary button: show stop only while running with no
   draft text or attachments; otherwise show send. Do not add a separate stop

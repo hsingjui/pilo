@@ -713,6 +713,7 @@ pub const CHAT_INTERRUPT: Method = Method {
     params: &[
         Param { name: "sessionKey", ty: "String", optional: false },
         Param { name: "queueOwner", ty: "Option<String>", optional: true },
+        Param { name: "entryId", ty: "Option<String>", optional: true },
     ],
 };
 

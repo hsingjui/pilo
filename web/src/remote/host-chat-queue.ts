@@ -64,7 +64,6 @@ export interface HostQueueDraftRestorer {
 type SessionQueueState = {
 	version: number;
 	entries: ChatQueueEntry[];
-	optimistic: ChatQueueEntry[];
 	inFlight: number;
 };
 
@@ -125,7 +124,7 @@ export class HostChatQueueStore {
 	private ensureSession(sessionKey: string): SessionQueueState {
 		let state = this.sessions.get(sessionKey);
 		if (!state) {
-			state = { version: 0, entries: [], optimistic: [], inFlight: 0 };
+			state = { version: 0, entries: [], inFlight: 0 };
 			this.sessions.set(sessionKey, state);
 		}
 		return state;
@@ -236,14 +235,7 @@ export class HostChatQueueStore {
 
 	entries(sessionKey: string): ChatQueueEntry[] {
 		this.tick();
-		const state = this.sessions.get(sessionKey);
-		if (!state) return [];
-		if (state.optimistic.length === 0) return state.entries;
-		const knownIds = new Set(state.entries.map((entry) => entry.id));
-		const pendingOptimistic = state.optimistic.filter(
-			(entry) => !knownIds.has(entry.id),
-		);
-		return [...state.entries, ...pendingOptimistic];
+		return this.sessions.get(sessionKey)?.entries ?? [];
 	}
 
 	busy(sessionKey: string): boolean {
@@ -267,16 +259,7 @@ export class HostChatQueueStore {
 		if (canDispatch && !canDispatch()) return "cancelled";
 
 		const state = this.ensureSession(target.sessionKey);
-		const optimisticEntry: ChatQueueEntry = {
-			id: `optimistic:${clientRequestId}`,
-			kind,
-			submission: toWireSubmission(submission),
-			owner: "local",
-			state: { type: "pending" },
-			createdAtMs: Date.now(),
-		};
 		state.inFlight += 1;
-		state.optimistic = [...state.optimistic, optimisticEntry];
 		this.bump();
 		try {
 			const receipt = await this.client.enqueueChatQueue(
@@ -286,20 +269,10 @@ export class HostChatQueueStore {
 				clientRequestId,
 			);
 			retainChatFiles(submission.text);
-			state.optimistic = state.optimistic.filter(
-				(entry) => entry.id !== optimisticEntry.id,
-			);
 			if (receipt.version > state.version) {
 				void this.refreshSession(target.sessionKey);
 			}
-			this.bump();
 			return "queued";
-		} catch (error) {
-			state.optimistic = state.optimistic.filter(
-				(entry) => entry.id !== optimisticEntry.id,
-			);
-			this.bump();
-			throw error;
 		} finally {
 			state.inFlight = Math.max(0, state.inFlight - 1);
 			this.bump();
@@ -351,7 +324,7 @@ export class HostChatQueueStore {
 		target: HostQueueTarget,
 		restorer: HostQueueDraftRestorer,
 		interrupt?: () => Promise<ChatInterruptResult>,
-	): Promise<void> {
+	): Promise<ChatQueueSubmission | undefined> {
 		const result = interrupt ? await interrupt() : undefined;
 		const restored = result?.restored;
 		if (restored && restored.length > 0) {
@@ -369,6 +342,8 @@ export class HostChatQueueStore {
 			);
 		}
 		void this.refreshSession(target.sessionKey);
+		if (result?.error) throw new Error(result.error);
+		return result?.selected;
 	}
 
 	dispose(): void {

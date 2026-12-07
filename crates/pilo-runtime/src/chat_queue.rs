@@ -220,6 +220,14 @@ pub(crate) fn get(runtime: &Runtime, session_key: &str) -> Value {
 /// Stops the turn and clears the Host's entries from Pi, returning their
 /// submissions so the composer can restore them.
 async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, String> {
+    interrupt_queue(runtime, session_key, None).await
+}
+
+async fn interrupt_queue(
+    runtime: &Runtime,
+    session_key: String,
+    entry_id: Option<&str>,
+) -> Result<Value, String> {
     let queues = runtime.chat_sessions.queues();
     let instance = queues.instance(&session_key)?;
     let gate = queues.gate(&session_key);
@@ -227,7 +235,19 @@ async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, 
     // Stop finds Pi by key; a closed instance must not stop its successor.
     queues.ensure_open(&instance)?;
     // Pi reports the cleared queue before Stop returns; keep the entries to match it.
-    let held = instance.read(|queue| queue.in_pi().cloned().collect::<Vec<_>>());
+    let (held, local_selection) = instance.read(|queue| -> Result<_, String> {
+        let mut local_selection = false;
+        if let Some(id) = entry_id {
+            let entry = queue
+                .entry(id)
+                .ok_or_else(|| "queue entry not found".to_owned())?;
+            if entry.owner.is_empty() {
+                return Err(FOREIGN_ENTRY.to_owned());
+            }
+            local_selection = !entry.in_pi();
+        }
+        Ok((queue.in_pi().cloned().collect::<Vec<_>>(), local_selection))
+    })?;
     let alive = || queues.ensure_open(&instance).is_ok();
     let mut result = runtime
         .chat_sessions
@@ -247,11 +267,28 @@ async fn interrupt_now(runtime: &Runtime, session_key: String) -> Result<Value, 
             .collect()
     };
     let (steering, follow_up) = (texts("steering"), texts("followUp"));
-    let cleared = queues.try_update_instance(&instance, |queue| {
-        let cleared = queue.take_cleared(held, &steering, &follow_up);
-        (!cleared.is_empty(), cleared)
+    let interrupt_confirmed = result["error"].is_null();
+    let (cleared, selected) = queues.try_update_instance(&instance, |queue| {
+        let mut cleared = queue.take_cleared(held, &steering, &follow_up);
+        let selected = entry_id.filter(|_| interrupt_confirmed).and_then(|id| {
+            if let Some(index) = cleared.iter().position(|entry| entry.id == id) {
+                Some(cleared.remove(index))
+            } else if local_selection {
+                queue.remove(id)
+            } else {
+                // Pi may have consumed the selection before the interrupt.
+                None
+            }
+        });
+        let changed = !cleared.is_empty() || selected.is_some();
+        (changed, (cleared, selected))
     })?;
     result["restored"] = Value::Array(cleared.into_iter().map(|entry| entry.submission).collect());
+    if let Some(entry) = selected {
+        result["selected"] = entry.submission;
+    } else if interrupt_confirmed && entry_id.is_some() {
+        result["error"] = json!("selected queue entry is no longer available");
+    }
     Ok(result)
 }
 
@@ -422,9 +459,19 @@ pub(crate) async fn clear(runtime: &Runtime, session_key: String) -> Result<Valu
 
 /// Stops the turn and clears the Host's entries from Pi, returning their
 /// submissions so the composer can restore them.
-pub(crate) async fn interrupt(runtime: &Runtime, session_key: String) -> Result<Value, String> {
+pub(crate) async fn interrupt(
+    runtime: &Runtime,
+    session_key: String,
+    entry_id: Option<String>,
+) -> Result<Value, String> {
     let runtime = runtime.clone();
-    detached(async move { interrupt_now(&runtime, session_key).await }).await
+    detached(async move {
+        match entry_id {
+            Some(id) => interrupt_queue(&runtime, session_key, Some(&id)).await,
+            None => interrupt_now(&runtime, session_key).await,
+        }
+    })
+    .await
 }
 
 /// Sends one queued entry to Pi and records what Pi did with it.

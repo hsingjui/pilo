@@ -645,8 +645,8 @@ export class HostClient implements PiloClient {
 		);
 	}
 
-	interruptChat(sessionKey: string, queueOwner?: string) {
-		return this.call("chat.interrupt", { sessionKey, queueOwner });
+	interruptChat(sessionKey: string, queueOwner?: string, entryId?: string) {
+		return this.call("chat.interrupt", { sessionKey, queueOwner, entryId });
 	}
 
 	chatState(sessionKey: string) {

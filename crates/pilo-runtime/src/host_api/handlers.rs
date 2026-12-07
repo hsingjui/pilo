@@ -453,11 +453,12 @@ register! {
     "chat.stop": Chat Json |rt, _who| (session_key: String, reason: Option<String>) {
         json(runtime_api::chat_session_stop(rt, session_key, reason).await.map_err(HostApiError::invalid)?)
     }
-    "chat.interrupt": Chat Json |rt, _who| (session_key: String, queue_owner: Option<String>) {
+    "chat.interrupt": Chat Json |rt, _who| (session_key: String, queue_owner: Option<String>, entry_id: Option<String>) {
         // Clients that still keep their own queue pass its owner; the Host queue owns the rest.
         let result = match queue_owner {
+            Some(_) if entry_id.is_some() => Err("entryId requires the Host queue".to_owned()),
             Some(owner) => rt.chat_sessions.interrupt(session_key, Some(owner), None).await,
-            None => chat_queue::interrupt(rt, session_key).await,
+            None => chat_queue::interrupt(rt, session_key, entry_id).await,
         };
         json(result.map_err(HostApiError::invalid)?)
     }

@@ -610,12 +610,15 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			this.persistCurrentDraft();
 		} else {
 			const prev = this.drafts.get(target.sessionKey);
+			const value = [text, prev?.value].filter(Boolean).join("\n\n");
+			const mentions = prev?.mentions ?? [];
 			this.drafts.set(target.sessionKey, {
-				value: [text, prev?.value].filter(Boolean).join("\n\n"),
+				value,
 				images: [...restoredImages, ...(prev?.images ?? [])],
-				mentions: prev?.mentions ?? [],
+				mentions,
 				suggestion: prev?.suggestion ?? null,
 			});
+			writePersistedDraft(target.sessionKey, value, mentions);
 		}
 	}
 
@@ -637,35 +640,41 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		const target = this.targetSignal();
 		if (!target || this.current().sending || this.lifetime.signal.aborted)
 			return;
-		await this.queue.remove(target.sessionKey, entry.id);
-		const submission = createChatSubmission(
-			entry.submission.text,
-			Array.isArray(entry.submission.images)
-				? (entry.submission.images as ChatImageAttachment[])
-				: [],
-			entry.submission.message,
-		);
-		await this.sendDirectAfterInterrupt(target, submission);
-	}
-
-	private async sendDirectAfterInterrupt(
-		target: HostQueueTarget,
-		submission: ChatSubmission,
-	): Promise<void> {
-		const draft: DraftSnapshot = {
-			value: submission.text,
-			images: (submission.images ?? []).map((img) => ({
-				id: img.id || randomId(),
-				name: img.name || "image.png",
-				mimeType: img.mimeType,
-				data: img.data,
-			})),
-			mentions: [],
-		};
 		this.current.update((s) => ({ ...s, sending: true, status: null }));
 		try {
-			await this.client.interruptChat(target.sessionKey).catch(() => undefined);
+			const selected = await this.interruptAndRestoreDraft(target, entry.id);
+			if (!selected) {
+				this.toasts.show({ variant: "error", title: t("chat.retrieveFailed") });
+				return;
+			}
+			const submission = createChatSubmission(
+				selected.text,
+				Array.isArray(selected.images)
+					? (selected.images as ChatImageAttachment[])
+					: [],
+				selected.message,
+			);
+			if (this.lifetime.signal.aborted) {
+				this.restoreQueuedDraft(target, [submission]);
+				return;
+			}
+			const draft: DraftSnapshot = {
+				value: submission.text,
+				images: (submission.images ?? []).map((img) => ({
+					id: img.id || randomId(),
+					name: img.name || "image.png",
+					mimeType: img.mimeType,
+					data: img.data,
+				})),
+				mentions: [],
+			};
 			await this.sendDirectPrompt(target, submission, draft);
+		} catch (error) {
+			this.toasts.show({
+				variant: "error",
+				title: t("chat.retrieveFailed"),
+				description: error instanceof Error ? error.message : String(error),
+			});
 		} finally {
 			this.sendNowOverride.set(false);
 			this.current.update((s) => ({ ...s, sending: false }));
@@ -760,11 +769,9 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		target: HostQueueTarget,
 		submission: ChatSubmission,
 		draft: DraftSnapshot,
+		interrupt = false,
 	): Promise<void> {
 		const wireImages = submission.images ?? [];
-		const runtime = this.chatSessions().find(
-			(s) => s.sessionKey === target.sessionKey,
-		);
 		let localMessageId: string | null = null;
 		const dropLocal = () => {
 			if (!localMessageId) return;
@@ -774,6 +781,12 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		};
 
 		try {
+			if (interrupt) {
+				await this.interruptAndRestoreDraft(target);
+			}
+			const runtime = this.chatSessions().find(
+				(s) => s.sessionKey === target.sessionKey,
+			);
 			const clientRequestId = randomId();
 			const outgoingMessage = chatSubmissionMessage(submission);
 			this.lastSubmissionSignal.set({ sessionKey: target.sessionKey });
@@ -926,15 +939,8 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		writePersistedDraft(target.sessionKey, "", []);
 
 		try {
-			if (sendNow) {
-				await this.client
-					.interruptChat(target.sessionKey)
-					.catch(() => undefined);
-				await this.sendDirectPrompt(target, submission, draft);
-				return;
-			}
-
-			if (wasRunning) {
+			if (wasRunning && !sendNow) {
+				this.lastSubmissionSignal.set({ sessionKey: target.sessionKey });
 				const clientRequestId = randomId();
 				await this.submitWithRetry({
 					sessionKey: target.sessionKey,
@@ -954,10 +960,16 @@ export class WebComposerController implements HostQueueDraftRestorer {
 				return;
 			}
 
-			await this.sendDirectPrompt(target, submission, draft);
+			await this.sendDirectPrompt(target, submission, draft, sendNow);
 		} finally {
 			this.current.update((s) => ({ ...s, sending: false }));
 		}
+	}
+
+	private interruptAndRestoreDraft(target: HostQueueTarget, entryId?: string) {
+		return this.queue.clearForStop(target, this, () =>
+			this.client.interruptChat(target.sessionKey, undefined, entryId),
+		);
 	}
 
 	async stop(): Promise<void> {
@@ -965,9 +977,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		if (!target) return;
 		this.sendNowOverride.set(false);
 		try {
-			await this.queue.clearForStop(target, this, () =>
-				this.client.interruptChat(target.sessionKey),
-			);
+			await this.interruptAndRestoreDraft(target);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			this.toasts.show({

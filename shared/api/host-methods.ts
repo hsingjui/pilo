@@ -3,6 +3,8 @@ export type ChatInterruptResult = {
 	error?: string | null;
 	/** Host-queued submissions Stop took back, when no `queueOwner` was given. */
 	restored?: ChatQueueSubmission[];
+	/** Submission taken out for immediate send, excluded from `restored`. */
+	selected?: ChatQueueSubmission;
 };
 
 export type ChatQueueKind = "steer" | "follow_up";
@@ -697,7 +699,7 @@ export type HostApiMethods = {
 		result: void;
 	};
 	"chat.interrupt": {
-		params: { sessionKey: string; queueOwner?: string };
+		params: { sessionKey: string; queueOwner?: string; entryId?: string };
 		result: ChatInterruptResult;
 	};
 	"chat.state": {

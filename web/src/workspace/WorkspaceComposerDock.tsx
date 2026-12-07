@@ -160,6 +160,9 @@ export function WorkspaceComposerDock({
 					{activeSessionKey ? (
 						<PendingQueuePanel
 							entries={queueEntries}
+							disabled={
+								connState !== "connected" || activeReadOnly || activeCompacting
+							}
 							onResend={(entryId) =>
 								void queue.resend(activeSessionKey, entryId)
 							}
@@ -180,7 +183,6 @@ export function WorkspaceComposerDock({
 							onRemove={(entryId) =>
 								void queue.remove(activeSessionKey, entryId)
 							}
-							onClear={() => void queue.clear(activeSessionKey)}
 						/>
 					) : null}
 
