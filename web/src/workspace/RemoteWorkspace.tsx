@@ -16,6 +16,7 @@ import { openChatTarget } from "../../../app/state/open-chat";
 import {
 	isExternalTurnOpen,
 	isTemporarySessionId,
+	matchesSavedSession,
 } from "../../../app/state/app-state";
 import { ChatConversationView } from "../chat/ChatConversationView";
 import { ImageLightbox } from "../chat/ChatImageLightbox";
@@ -349,8 +350,12 @@ function RemoteWorkspaceView({
 		if (!activeSelection?.sessionPath) return null;
 		const index = appState.sessionIndexes[activeSelection.projectId];
 		return (
-			index?.sessions.find(
-				(s) => s.sessionPath === activeSelection.sessionPath,
+			index?.sessions.find((session) =>
+				matchesSavedSession(
+					activeSelection,
+					session.projectId,
+					session.sessionPath,
+				),
 			) ?? null
 		);
 	}, [activeSelection, appState.sessionIndexes]);
@@ -896,7 +901,6 @@ function RemoteWorkspaceView({
 				toasts={toasts}
 				isDesktop={isDesktop}
 				isBusy={isBusy}
-				activeProjectId={activeProjectId}
 				activeSelection={activeSelection}
 				searchOpen={searchOpen}
 				renaming={renaming}

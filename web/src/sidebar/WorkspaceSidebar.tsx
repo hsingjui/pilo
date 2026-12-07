@@ -1,3 +1,4 @@
+import { chatSessionKey } from "@shared/api/chat-session-key";
 import { isDefaultWorkspace } from "@shared/api/projects-types";
 import type { SidebarSession } from "@shared/sidebar/sidebar-types";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
@@ -9,7 +10,13 @@ import {
 	sidebarGroups,
 	sidebarSessions,
 } from "../../../app/state/sidebar-projects";
-import type { SessionSelection } from "../../../app/state/app-state";
+import {
+	activeProject,
+	type AppState,
+	isDraftSessionId,
+	matchesSavedSession,
+	type SessionSelection,
+} from "../../../app/state/app-state";
 import type { AppStore } from "../../../app/state/app-store";
 import { useSignal } from "../reactive/react";
 import {
@@ -64,8 +71,30 @@ function isSidebarSessionSelected(
 ): boolean {
 	if (!selection || selection.projectId !== session.projectId) return false;
 	return session.sessionPath
-		? selection.sessionPath === session.sessionPath
-		: !selection.sessionPath && selection.sessionId === session.id;
+		? matchesSavedSession(selection, session.projectId, session.sessionPath)
+		: selection.sessionId === session.id;
+}
+
+/**
+ * Mirrors desktop `ProjectSection` selection: a project row is only selected
+ * when viewing an unstarted draft for that project (once a session or draft has
+ * its own sidebar row, only that row is selected).
+ */
+function resolveSelectedProjectId(state: AppState): string | null {
+	const open = state.navigation.session;
+	if (open === null) {
+		return state.navigation.projectId ?? activeProject(state)?.id ?? null;
+	}
+	if (open.sessionPath || open.sessionId === undefined) return null;
+	const key = chatSessionKey(open.projectId, open.sessionId);
+	if (
+		state.pendingDrafts.has(key) ||
+		state.sentDrafts?.has(key) ||
+		(isDraftSessionId(open.sessionId) && state.sendIssues?.has(key))
+	) {
+		return null;
+	}
+	return open.projectId;
 }
 
 export function WorkspaceSidebar({
@@ -117,6 +146,7 @@ export function WorkspaceSidebar({
 
 	const activeSelection = state.navigation.session;
 	const activeProjectId = state.navigation.projectId;
+	const selectedProjectId = resolveSelectedProjectId(state);
 	const projects = state.projects;
 	const defaultWorkspaceShown =
 		state.preferences?.values.defaultWorkspaceVisibility;
@@ -280,14 +310,18 @@ export function WorkspaceSidebar({
 		const menuTriggerClass = isDesktop
 			? `inline-flex ${actionSlotClass} shrink-0 cursor-pointer items-center justify-center ${rowRadiusClass} text-sidebar-foreground-muted transition-[background-color,color,opacity] duration-[var(--dur-1)] hover:bg-sidebar-hover hover:text-sidebar-foreground active:bg-sidebar-hover data-[state=open]:bg-sidebar-hover data-[state=open]:text-sidebar-foreground`
 			: `inline-flex ${actionSlotClass} shrink-0 cursor-pointer items-center justify-center ${rowRadiusClass} text-sidebar-foreground-muted transition-[background-color,color] duration-[var(--dur-1)] hover:bg-sidebar-hover active:bg-sidebar-hover hover:text-sidebar-foreground data-[state=open]:bg-sidebar-hover data-[state=open]:text-sidebar-foreground`;
-		const rowFrameClass = (isSelected: boolean) =>
+		const rowFrameClass = (isSelected: boolean, isMenuOpen = false) =>
 			isDesktop
 				? isSelected
 					? "border pilo-sidebar-selected"
-					: "border border-transparent"
+					: isMenuOpen
+						? "border border-transparent bg-sidebar-hover"
+						: "border border-transparent hover:bg-sidebar-hover"
 				: isSelected
 					? "pilo-mobile-selected"
-					: "";
+					: isMenuOpen
+						? "bg-sidebar-hover"
+						: "hover:bg-sidebar-hover active:bg-sidebar-hover";
 		return {
 			rowRadiusClass,
 			rowHeightClass,
@@ -417,7 +451,7 @@ export function WorkspaceSidebar({
 					<SidebarProjectTree
 						state={state}
 						envGroups={envGroups}
-						activeProjectId={activeProjectId}
+						selectedProjectId={selectedProjectId}
 						defaultExpandedProjectId={defaultExpandedProjectId}
 						defaultWorkspaceShown={defaultWorkspaceShown}
 						sectionOverrides={sectionOverrides}

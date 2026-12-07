@@ -20,10 +20,6 @@
 		border-radius: var(--pilo-mobile-sidebar-radius);
 	}
 
-	.pilo-mobile-sidebar-header {
-		min-height: max(44px, var(--pilo-mobile-sidebar-header-height));
-	}
-
 	.pilo-sidebar-selected {
 		border-color: var(--pilo-sidebar-selected-border);
 		background-color: var(--pilo-sidebar-selected-background);

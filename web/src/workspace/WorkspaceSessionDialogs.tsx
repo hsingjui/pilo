@@ -3,7 +3,11 @@ import type { SessionIndexEntry } from "@shared/api/sessions-types";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { t } from "../../../app/state/i18n";
-import type { AppState, SessionSelection } from "../../../app/state/app-state";
+import {
+	type AppState,
+	matchesSavedSession,
+	type SessionSelection,
+} from "../../../app/state/app-state";
 import type { AppStore } from "../../../app/state/app-store";
 import type { WebAppToasts } from "../shell/toasts";
 
@@ -41,7 +45,6 @@ export interface WorkspaceSessionDialogsProps {
 	toasts: WebAppToasts;
 	isDesktop: boolean;
 	isBusy: boolean;
-	activeProjectId: string | null;
 	activeSelection: SessionSelection | null;
 	searchOpen: boolean;
 	renaming: RenameSessionTarget | null;
@@ -58,7 +61,6 @@ export function WorkspaceSessionDialogs({
 	toasts,
 	isDesktop,
 	isBusy,
-	activeProjectId,
 	activeSelection,
 	searchOpen,
 	renaming,
@@ -124,14 +126,20 @@ export function WorkspaceSessionDialogs({
 					open={deleting !== null}
 					running={
 						deleting !== null &&
-						((deleting.projectId === activeProjectId &&
-							deleting.session.sessionPath === activeSelection?.sessionPath &&
-							isBusy) ||
-							Object.values(appState.chatSessions).some(
+						((isBusy &&
+							matchesSavedSession(
+								activeSelection,
+								deleting.projectId,
+								deleting.session.sessionPath,
+							)) ||
+							appState.chatSessions.some(
 								(chat) =>
-									chat.projectId === deleting.projectId &&
-									chat.sessionPath === deleting.session.sessionPath &&
-									Boolean(appState.runningSince[chat.sessionKey]),
+									Boolean(appState.runningSince[chat.sessionKey]) &&
+									matchesSavedSession(
+										chat,
+										deleting.projectId,
+										deleting.session.sessionPath,
+									),
 							))
 					}
 					sessionTitle={

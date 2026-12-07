@@ -203,6 +203,20 @@ export function activeProject(state: AppState): Project | null {
 	);
 }
 
+/** Matches a saved file even when Pi and the index spell its path differently. */
+export function matchesSavedSession(
+	target: { projectId: string; sessionPath?: string | null } | null,
+	projectId: string,
+	sessionPath: string,
+): boolean {
+	return (
+		target?.projectId === projectId &&
+		!!target.sessionPath &&
+		runtimeSessionPathKey(target.sessionPath) ===
+			runtimeSessionPathKey(sessionPath)
+	);
+}
+
 export function readStateKey(projectId: string, sessionPath: string) {
 	return `${projectId}\n${runtimeSessionPathKey(sessionPath)}`;
 }
@@ -305,8 +319,7 @@ function closeSelectedSession(
 	projectId: string,
 	sessionPath: string,
 ) {
-	const open = state.navigation.session;
-	if (open?.projectId !== projectId || open.sessionPath !== sessionPath)
+	if (!matchesSavedSession(state.navigation.session, projectId, sessionPath))
 		return state;
 	return { ...state, navigation: { ...state.navigation, session: null } };
 }
@@ -810,10 +823,11 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
 				: next;
 		}
 		case "session_deleted": {
+			const pathKey = runtimeSessionPathKey(action.sessionPath);
 			const next = withSessionIndex(state, action.projectId, (current) => ({
 				status: current?.status ?? "loaded",
 				sessions: (current?.sessions ?? []).filter(
-					(entry) => entry.sessionPath !== action.sessionPath,
+					(entry) => runtimeSessionPathKey(entry.sessionPath) !== pathKey,
 				),
 			}));
 			const key = readStateKey(action.projectId, action.sessionPath);

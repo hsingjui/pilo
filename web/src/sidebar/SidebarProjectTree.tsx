@@ -45,7 +45,7 @@ function sidebarConnectionLabel(connection: Connection): string {
 export interface SidebarProjectTreeProps {
 	state: AppState;
 	envGroups: readonly SidebarEnvGroup[];
-	activeProjectId: string | null;
+	selectedProjectId: string | null;
 	defaultExpandedProjectId: string | null;
 	defaultWorkspaceShown?: Readonly<Record<string, boolean>>;
 	sectionOverrides: Readonly<Record<string, boolean>>;
@@ -67,7 +67,7 @@ export interface SidebarProjectTreeProps {
 export function SidebarProjectTree({
 	state,
 	envGroups,
-	activeProjectId,
+	selectedProjectId,
 	defaultExpandedProjectId,
 	defaultWorkspaceShown,
 	sectionOverrides,
@@ -102,13 +102,13 @@ export function SidebarProjectTree({
 				return (
 					<div key={group.connection.id}>
 						<div
-							className={`flex ${rowHeightClass} items-center ${rowRadiusClass} ${rowFrameClass(false)}`}
+							className={`flex ${rowHeightClass} items-center transition-[background-color,border-color] duration-[var(--dur-1)] ${rowRadiusClass} ${rowFrameClass(false)}`}
 						>
 							<button
 								type="button"
 								aria-expanded={envExpanded}
 								onClick={() => onToggleSection(envKey, true)}
-								className={`flex ${rowHeightClass} min-w-0 flex-1 cursor-pointer items-center gap-2 ${rowRadiusClass} px-2 text-left transition-colors hover:bg-sidebar-hover active:bg-sidebar-hover`}
+								className={`flex ${rowHeightClass} min-w-0 flex-1 cursor-pointer items-center gap-2 ${rowRadiusClass} px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-foreground-muted`}
 							>
 								<EnvIcon className="size-4 shrink-0 text-sidebar-foreground-muted" />
 								<span className="min-w-0 flex-1 truncate text-xs leading-snug font-medium text-sidebar-foreground-muted">
@@ -179,11 +179,20 @@ export function SidebarProjectTree({
 										sessions.length,
 										projectLimits[project.id] ?? PROJECT_SESSION_BATCH_SIZE,
 									);
-									const isActiveProject = project.id === activeProjectId;
+									const isSelectedProject = project.id === selectedProjectId;
+									const projectRowHeightClass = isDesktop
+										? "min-h-(--pilo-sidebar-project-height)"
+										: rowHeightClass;
+									const projectActionClass = isDesktop
+										? "pointer-events-none inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-foreground-muted opacity-0 transition-[opacity,background-color,color] duration-[var(--dur-1)] group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-sidebar-foreground/15 hover:text-sidebar-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+										: rowActionClass;
+									const projectMetaFadeClass = isDesktop
+										? "transition-opacity duration-[var(--dur-1)] group-hover:opacity-0 group-focus-within:opacity-0"
+										: "";
 									return (
 										<div key={project.id}>
 											<div
-												className={`flex ${rowHeightClass} items-center ${rowRadiusClass} ${rowFrameClass(isActiveProject)}`}
+												className={`group relative flex ${projectRowHeightClass} items-center transition-[background-color,border-color] duration-[var(--dur-1)] ${rowRadiusClass} ${rowFrameClass(isSelectedProject)}`}
 											>
 												<button
 													type="button"
@@ -194,31 +203,39 @@ export function SidebarProjectTree({
 															onLoadSessions(project.id);
 														}
 													}}
-													className={`flex ${rowHeightClass} min-w-0 flex-1 cursor-pointer items-center gap-2 ${rowRadiusClass} px-2 text-left transition-colors hover:bg-sidebar-hover active:bg-sidebar-hover`}
+													className={`flex ${projectRowHeightClass} min-w-0 flex-1 cursor-pointer items-center gap-1.5 ${rowRadiusClass} px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-foreground-muted`}
 												>
-													<Folder className="size-4 shrink-0 text-sidebar-foreground-muted" />
+													<Folder className="size-3.5 shrink-0 text-sidebar-foreground-muted opacity-80" />
 													<span
 														translate={
 															isDefaultWorkspace(project) ? undefined : "no"
 														}
 														className={`${
 															isDefaultWorkspace(project) ? "" : "notranslate "
-														}min-w-0 flex-1 truncate text-sm leading-tight ${
-															isActiveProject
-																? "font-semibold text-sidebar-foreground"
-																: "font-medium text-sidebar-foreground"
+														}min-w-0 flex-1 truncate leading-tight font-semibold ${
+															isDesktop ? "text-xs" : "text-sm"
+														} ${
+															isSelectedProject
+																? "text-(--pilo-project-selected-foreground)"
+																: "text-sidebar-foreground dark:text-sidebar-foreground/75 group-hover:text-sidebar-hover-foreground"
 														}`}
 													>
 														{projectDisplayName(project)}
 													</span>
 													{loading ? (
-														<Loader2 className="size-3.5 shrink-0 animate-spin text-sidebar-foreground-muted" />
+														<Loader2
+															className={`size-3.5 shrink-0 animate-spin text-sidebar-foreground-muted ${projectMetaFadeClass}`}
+														/>
 													) : sessionCount > 0 ? (
-														<span className="shrink-0 text-xs leading-snug tabular-nums text-sidebar-foreground-muted">
+														<span
+															className={`shrink-0 text-xs leading-snug tabular-nums text-sidebar-foreground-muted ${projectMetaFadeClass}`}
+														>
 															{sessionCount}
 														</span>
 													) : null}
-													<span className="flex h-5 w-4 shrink-0 items-center justify-center">
+													<span
+														className={`flex h-5 w-4 shrink-0 items-center justify-center ${projectMetaFadeClass}`}
+													>
 														<ChevronRight
 															className={`pilo-chevron-motion size-3.5 text-sidebar-foreground-muted ${
 																projExpanded ? "rotate-90" : ""
@@ -226,26 +243,38 @@ export function SidebarProjectTree({
 														/>
 													</span>
 												</button>
-												<button
-													type="button"
-													onClick={() =>
-														onShowArchive({ projectId: project.id })
-													}
-													aria-label={t("sidebar.archivedSessions")}
-													title={t("sidebar.archivedSessions")}
-													className={rowActionClass}
+												<div
+													className={`flex shrink-0 items-center ${
+														isDesktop
+															? "absolute top-1/2 right-1 z-10 -translate-y-1/2 gap-0.5"
+															: ""
+													}`}
 												>
-													<Archive className="size-4" />
-												</button>
-												<button
-													type="button"
-													onClick={() => onNewSession(project.id)}
-													aria-label={t("sidebar.newSession")}
-													title={t("sidebar.newSession")}
-													className={rowActionClass}
-												>
-													<SquarePen className="size-4" />
-												</button>
+													<button
+														type="button"
+														onClick={() =>
+															onShowArchive({ projectId: project.id })
+														}
+														aria-label={t("sidebar.archivedSessions")}
+														title={t("sidebar.archivedSessions")}
+														className={projectActionClass}
+													>
+														<Archive
+															className={isDesktop ? "size-3.5" : "size-4"}
+														/>
+													</button>
+													<button
+														type="button"
+														onClick={() => onNewSession(project.id)}
+														aria-label={t("sidebar.newSession")}
+														title={t("sidebar.newSession")}
+														className={projectActionClass}
+													>
+														<SquarePen
+															className={isDesktop ? "size-3.5" : "size-4"}
+														/>
+													</button>
+												</div>
 											</div>
 
 											<Collapsible open={projExpanded}>
