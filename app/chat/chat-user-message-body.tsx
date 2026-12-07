@@ -6,6 +6,11 @@ import {
 	readChatMentionParts,
 	type ChatMention,
 } from "@shared/chat/chat-mentions";
+import {
+	normalizeChatImageReferenceName,
+	readChatImageReferences,
+} from "@shared/chat/chat-submission";
+import type { ChatConversationImage } from "@shared/chat/conversation-types";
 import { parseSkillInvocation } from "@shared/chat/skill-invocation";
 import { t } from "../state/i18n";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
@@ -15,26 +20,60 @@ import { ChatMediaActions } from "./chat-media-actions";
 import { ChatMentionInline } from "./chat-mention-inline";
 import { ChatReadingFont, readingTextStyle } from "./chat-reading-font";
 import type { UserChatMessage } from "./chat-message-types";
+import { ChatUserImage } from "./chat-user-images";
 import { chatPx } from "./layout";
 
 const BADGE_CLASS =
 	"max-w-full min-w-0 flex-row items-center rounded-md border border-foreground/10 bg-background/40 focus-visible:outline-hidden";
 
-/**
- * 用户消息气泡正文：
- * - Skill 调用保留紧凑徽标展示，不回显 Pi 展开的 Skill 正文；
- * - `@文件` 与 `@会话` 按原始位置以内联方式展示（图标 + 名称 + 悬停完整路径 + 可点击态）。
- */
-export function ChatUserMessageBody(props: { message: () => UserChatMessage }) {
-	const skill = computed(() => parseSkillInvocation(props.message().text));
-	const text = computed(() => {
-		const invocation = skill();
-		return invocation
-			? invocation.additionalInstructions
-			: props.message().text;
-	});
+type InlineImage = {
+	image: ChatConversationImage;
+	index: number;
+	name: string;
+};
+
+export function readUserMessagePresentation(message: UserChatMessage) {
+	const skill = parseSkillInvocation(message.text);
+	const text = skill ? skill.additionalInstructions : message.text;
+	const images = message.images ?? [];
+	const inline = new Set<number>();
+	const lines = images.length
+		? text.split("\n").map((line) => {
+				const parts: (string | InlineImage)[] = [];
+				let cursor = 0;
+				for (const { index, name, start, end } of readChatImageReferences(
+					line,
+				)) {
+					const image = images[index - 1];
+					if (!image || inline.has(index)) continue;
+					if (
+						image.source === "local" &&
+						normalizeChatImageReferenceName(image.name ?? "") !== name
+					)
+						continue;
+					if (start > cursor) parts.push(line.slice(cursor, start));
+					parts.push({ image, index, name });
+					cursor = end;
+					inline.add(index);
+				}
+				if (cursor < line.length) parts.push(line.slice(cursor));
+				return parts;
+			})
+		: [];
+	return {
+		skill,
+		text,
+		lines: inline.size ? lines : undefined,
+		standalone: images.filter((_, index) => !inline.has(index + 1)),
+	};
+}
+
+/** Render sent references at their original positions and collapse expanded skill text. */
+export function ChatUserMessageBody(props: {
+	presentation: () => ReturnType<typeof readUserMessagePresentation>;
+}) {
 	return () => {
-		const invocation = skill();
+		const { skill: invocation, text, lines } = props.presentation();
 		return (
 			<View class="min-w-0 max-w-full gap-1.5">
 				{invocation ? (
@@ -45,26 +84,41 @@ export function ChatUserMessageBody(props: { message: () => UserChatMessage }) {
 						tooltip={invocation.location ?? undefined}
 					/>
 				) : null}
-				<MentionText text={text} />
+				<MentionText text={() => text} imageLines={() => lines} />
 			</View>
 		);
 	};
 }
 
-function MentionText(props: { text: () => string }) {
+function MentionText(props: {
+	text: () => string;
+	imageLines: () => (string | InlineImage)[][] | undefined;
+}) {
 	const media = ChatMediaActions();
 	const readingFont = ChatReadingFont();
 	const parsed = computed(() => {
 		const raw = props.text();
 		if (!raw) return null;
-		// 无 `@` 时不订阅全量 sessionMentions，直接走单 Text 节点渲染。
-		if (!raw.includes("@")) return { plain: raw as string, lines: null };
-		const sessions = media.sessionMentions?.() ?? new Map();
-		const lines = raw
-			.split("\n")
-			.map((line) => readChatMentionParts(line, sessions));
-		if (!lines.some((parts) => parts.some((part) => Boolean(part.mention)))) {
-			return { plain: raw as string, lines: null };
+		const imageLines = props.imageLines();
+		const hasMentions = raw.includes("@");
+		if (!imageLines && !hasMentions) return { plain: raw, lines: null };
+		const sessions =
+			(hasMentions ? media.sessionMentions?.() : undefined) ?? new Map();
+		const lines = (imageLines ?? raw.split("\n").map((line) => [line])).map(
+			(line) =>
+				line.flatMap<string | ChatMention | InlineImage>((part) =>
+					typeof part === "string"
+						? readChatMentionParts(part, sessions).map(
+								({ value, mention }) => mention ?? value,
+							)
+						: [part],
+				),
+		);
+		if (
+			!imageLines &&
+			!lines.some((parts) => parts.some((part) => typeof part !== "string"))
+		) {
+			return { plain: raw, lines: null };
 		}
 		return { plain: null, lines };
 	});
@@ -83,33 +137,30 @@ function MentionText(props: { text: () => string }) {
 		return (
 			<View class="min-w-0 max-w-full">
 				{content.lines.map((parts) => {
-					const hasMention = parts.some((part) => Boolean(part.mention));
-					if (!hasMention) {
-						const lineText = parts.map((part) => part.value).join("");
-						return (
-							<Text
-								class="font-sans leading-[1.6] text-foreground"
-								style={textStyle}
-							>
-								{lineText || " "}
-							</Text>
-						);
-					}
 					return (
 						<Text
 							class="font-sans leading-[1.6] text-foreground"
 							style={textStyle}
 						>
-							{parts.map((part) => {
-								if (!part.mention) return part.value;
-								return (
-									<InlineMessageMention
-										mention={part.mention}
-										fontSize={font.fontSize}
-										fontFamily={font.fontFamily}
-									/>
-								);
-							})}
+							{parts.length === 0
+								? " "
+								: parts.map((part) => {
+										if (typeof part === "string") return part;
+										if ("image" in part)
+											return (
+												<ChatUserImage
+													image={() => part.image}
+													inline={{ index: part.index, name: part.name, font }}
+												/>
+											);
+										return (
+											<InlineMessageMention
+												mention={part}
+												fontSize={font.fontSize}
+												fontFamily={font.fontFamily}
+											/>
+										);
+									})}
 						</Text>
 					);
 				})}

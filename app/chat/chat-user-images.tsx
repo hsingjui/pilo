@@ -21,6 +21,8 @@ import { MOTION, tactileTransition } from "../ui/motion";
 import { Skeleton } from "../ui/skeleton";
 import { Tooltip } from "../ui/tooltip";
 import { ChatMediaActions } from "./chat-media-actions";
+import { ChatMentionInline } from "./chat-mention-inline";
+import type { ChatReadingFont } from "./chat-reading-font";
 
 type ImageState =
 	| { type: "loading" }
@@ -40,7 +42,10 @@ export function ChatUserImages(props: {
 	);
 }
 
-function ChatUserImage(props: { image: () => ChatConversationImage }) {
+export function ChatUserImage(props: {
+	image: () => ChatConversationImage;
+	inline?: { index: number; name: string; font: ChatReadingFont };
+}) {
 	const media = ChatMediaActions();
 	const state = signal<ImageState>({ type: "loading" });
 	const attempt = signal(0);
@@ -48,7 +53,8 @@ function ChatUserImage(props: { image: () => ChatConversationImage }) {
 		const image = props.image();
 		return `${image.source ?? "history"}\0${image.id}\0${image.mimeType}`;
 	});
-	const label = () => props.image().name || t("chat.image");
+	const label = () =>
+		props.inline?.name || props.image().name || t("chat.image");
 	effect(() => {
 		identity();
 		attempt();
@@ -80,6 +86,30 @@ function ChatUserImage(props: { image: () => ChatConversationImage }) {
 			attempt.set(attempt() + 1);
 		}
 	};
+	const inline = props.inline;
+	if (inline) {
+		return () => {
+			const current = state();
+			return (
+				<ChatMentionInline
+					testID="chat-user-mention:image"
+					kind="image"
+					path={props.image().id}
+					label={t("chat.imageInlineLabel", { index: inline.index })}
+					imageName={inline.name}
+					imageUrl={current.type === "ready" ? current.url : undefined}
+					fontSize={inline.font.fontSize}
+					fontFamily={inline.font.fontFamily}
+					accessibilityLabel={
+						current.type === "error"
+							? t("chat.loadImageFailedRetry")
+							: t("chat.viewImage", { name: inline.name })
+					}
+					onPress={current.type === "loading" ? undefined : press}
+				/>
+			);
+		};
+	}
 	const pointerBlur = blurOnPointerPress();
 	return (
 		<BaseButton

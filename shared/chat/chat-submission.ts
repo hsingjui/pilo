@@ -91,9 +91,30 @@ export function chatImageReferences(
 	return new Map(
 		images.map(({ id, name }, index) => [
 			id,
-			format({ index: index + 1, name: name.replace(/[\r\n]+/g, " ") }),
+			format({
+				index: index + 1,
+				name: normalizeChatImageReferenceName(name).replace(/[\\[\]]/g, "\\$&"),
+			}),
 		]),
 	);
+}
+
+export function normalizeChatImageReferenceName(name: string): string {
+	return name.replace(/[\r\n]+/g, " ");
+}
+
+export function* readChatImageReferences(line: string) {
+	// Recognize both app languages and legacy unescaped, balanced brackets.
+	for (const match of line.matchAll(
+		/\[(?:Image (\d+): |图 (\d+)：)((?:\\[\\[\]]|\\(?![\\[\]])|[^\\[\]]|\[[^\]]*\])+)\]/g,
+	)) {
+		yield {
+			index: Number(match[1] ?? match[2]),
+			name: match[3]!.replace(/\\([\\[\]])/g, "$1"),
+			start: match.index,
+			end: match.index + match[0].length,
+		};
+	}
 }
 
 export function chatSubmissionHasContent(submission: ChatSubmission) {

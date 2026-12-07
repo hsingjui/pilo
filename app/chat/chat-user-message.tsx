@@ -7,7 +7,10 @@ import type { ChatMessageBody, UserChatMessage } from "./chat-message-types";
 import { ConversationColumn } from "./conversation-column";
 import { chatMetadataText, chatPx } from "./layout";
 import { ChatUserImages } from "./chat-user-images";
-import { ChatUserMessageBody } from "./chat-user-message-body";
+import {
+	ChatUserMessageBody,
+	readUserMessagePresentation,
+} from "./chat-user-message-body";
 
 /** A prompt the user sent: a bubble at the end of the column. */
 export function ChatUserMessage(props: {
@@ -19,6 +22,9 @@ export function ChatUserMessage(props: {
 	const reveal = () => hover.hovered();
 	const hasText = () => Boolean(message().text.trim());
 	const images = () => message().images ?? [];
+	const presentation = computed(() => readUserMessagePresentation(message()));
+	const standaloneImages = () =>
+		props.body ? images() : presentation().standalone;
 	const hasImages = computed(() => images().length > 0);
 	const showBubble = computed(
 		() => Boolean(props.body) || hasText() || !hasImages(),
@@ -40,7 +46,11 @@ export function ChatUserMessage(props: {
 						</Text>
 					) : null
 				}
-				{() => (hasImages() ? <ChatUserImages images={images} /> : null)}
+				{() =>
+					standaloneImages().length ? (
+						<ChatUserImages images={standaloneImages} />
+					) : null
+				}
 				{() =>
 					showBubble() ? (
 						<View
@@ -50,7 +60,7 @@ export function ChatUserMessage(props: {
 							{props.body ? (
 								props.body(message)
 							) : (
-								<ChatUserMessageBody message={message} />
+								<ChatUserMessageBody presentation={presentation} />
 							)}
 						</View>
 					) : null
