@@ -144,9 +144,12 @@ export function followOpenSession(store: AppStore, chat: ChatTranscriptStore) {
 			const freshDraft =
 				!next.sessionPath && !held && !state.sentDrafts?.has(next.sessionKey);
 			const knownRunning = held?.snapshot?.state === "running";
-			const indexedEntry = next.sessionPath
+			const pathKey = next.sessionPath
+				? runtimeSessionPathKey(next.sessionPath)
+				: null;
+			const indexedEntry = pathKey
 				? state.sessionIndexes[next.projectId]?.sessions.find(
-						(entry) => entry.sessionPath === next.sessionPath,
+						(entry) => runtimeSessionPathKey(entry.sessionPath) === pathKey,
 					)
 				: undefined;
 			const expectedFingerprint =
@@ -185,8 +188,9 @@ export function followOpenSession(store: AppStore, chat: ChatTranscriptStore) {
 			const state = store.state();
 			const open = openChatTarget(state);
 			if (!open?.sessionPath) return null;
+			const openPathKey = runtimeSessionPathKey(open.sessionPath);
 			const entry = state.sessionIndexes[open.projectId]?.sessions.find(
-				(session) => session.sessionPath === open.sessionPath,
+				(session) => runtimeSessionPathKey(session.sessionPath) === openPathKey,
 			);
 			return entry
 				? {

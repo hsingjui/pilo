@@ -224,6 +224,7 @@ pub(super) fn initialize_schema(db: &SqliteConnection) -> Result<(), String> {
     db.execute_batch("CREATE INDEX IF NOT EXISTS idx_sessions_path ON sessions(session_path);")
         .map_err(|error| format!("failed to ensure Pilo SQLite session index: {error}"))?;
     ensure_session_columns(db)?;
+    migrate_mixed_windows_agent_paths(db)?;
     ensure_next_prompt_columns(db)?;
     ensure_connection_columns(db)?;
     ensure_project_columns(db)?;
@@ -260,6 +261,205 @@ fn the_instance_migration_keeps_older_queue_rows() {
     initialize_schema(&db).unwrap();
     let rows = super::session_queue::list_session_queues(&db).unwrap();
     assert_eq!((rows[0].2, rows[0].3.entry_id.as_str()), (0, "legacy"));
+}
+
+#[cfg(test)]
+#[test]
+fn mixed_windows_agent_paths_migrate_and_merge_colliding_state() {
+    let db = SqliteConnection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    initialize_schema(&db).unwrap();
+
+    let mixed_a = r"C:\Users\dev\.pi/agent\sessions\--D--Code-pilo--\a.jsonl";
+    let native_a = r"C:\Users\dev\.pi\agent\sessions\--D--Code-pilo--\a.jsonl";
+    let mixed_b = r"C:\Users\dev\.pi/agent\sessions\--D--Code-pilo--\b.jsonl";
+    let native_b = r"C:\Users\dev\.pi\agent\sessions\--D--Code-pilo--\b.jsonl";
+    let posix = "/root/.pi/agent/sessions/--root-code-pilo--/p.jsonl";
+    let mixed_queue_key = super::session_queue::saved_session_key("win", mixed_a);
+    let native_queue_key = super::session_queue::saved_session_key("win", native_a);
+    let mixed_tombstone_key = super::session_queue::saved_session_key("win", mixed_b);
+    let native_tombstone_key = super::session_queue::saved_session_key("win", native_b);
+
+    db.execute_batch(
+        "INSERT INTO connections(id,name,kind_json,updated_at_ms)
+           VALUES('local','Local','{\"type\":\"local\"}',0),
+                 ('wsl','WSL','{\"type\":\"wsl\",\"distro\":\"Debian\"}',0);
+         INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+           VALUES('win','local','pilo','D:\\Code\\pilo','{}',0,0),
+                 ('wsl','wsl','pilo','/root/code/pilo','{}',0,0);",
+    )
+    .unwrap();
+
+    // Seed mixed Windows rows plus colliding native rows written by Pi RPC/run-config.
+    db.execute(
+        "INSERT INTO sessions(session_path,connection_id,project_id,pi_session_id,cwd,created_at,updated_at,message_count,file_size,file_mtime_ns,last_offset,indexed_at_ms)
+         VALUES(?1,'local','win','id-a','D:\\Code\\pilo','','',0,10,100,10,1),
+               (?2,'local','win','id-b','D:\\Code\\pilo','','',0,10,100,10,1),
+               (?3,'local','win','id-b-native','D:\\Code\\pilo','','',0,20,200,20,2),
+               (?4,'wsl','wsl','id-p','/root/code/pilo','','',0,10,100,10,1)",
+        params![mixed_a, mixed_b, native_b, posix],
+    )
+    .unwrap();
+
+    // session_ui_state: mixed_a holds archived_at_ms + title_override; native_a holds run_config_json.
+    db.execute(
+        "INSERT INTO session_ui_state(project_id,session_path,pinned,title_override,updated_at_ms,archived_at_ms,run_config_json)
+         VALUES('win',?1,0,'Custom title',200,150,NULL),
+               ('win',?2,0,NULL,100,NULL,'{\"thinking\":\"high\"}'),
+               ('win',?3,1,NULL,50,NULL,NULL),
+               ('wsl',?4,1,'Posix',50,NULL,NULL)",
+        params![mixed_a, native_a, mixed_b, posix],
+    )
+    .unwrap();
+
+    // session_read_state: colliding mixed_a/native_a must merge monotonically.
+    db.execute(
+        "INSERT INTO session_read_state(project_id,session_path,completed_revision,read_revision)
+         VALUES('win',?1,951,951),
+               ('win',?2,945,0),
+               ('win',?3,10,5),
+               ('wsl',?4,20,20)",
+        params![mixed_a, native_a, mixed_b, posix],
+    )
+    .unwrap();
+
+    db.execute(
+        "INSERT INTO session_draft_bindings(project_id,draft_id,session_path,pi_session_id)
+         VALUES('win','draft-a',?1,'id-a')",
+        params![mixed_a],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_next_prompts(project_id,session_id,session_path,request_id,revision)
+         VALUES('win','id-a',?1,'req-a',1)",
+        params![mixed_a],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_queue(project_id,session_key,entry_id,position,kind,submission_json,owner,state,created_at_ms,instance_id)
+         VALUES('win',?1,'e1',0,'follow_up','{}','device','queued',1,1),
+               ('win',?1,'e2',1,'follow_up','{}','device','queued',2,1),
+               ('win',?2,'e2',0,'follow_up','{}','device','queued',3,1)",
+        params![mixed_queue_key, native_queue_key],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_queue_tombstones(project_id,session_key)
+         VALUES('win',?1),('win',?2),('win',?3)",
+        params![mixed_queue_key, mixed_tombstone_key, native_tombstone_key],
+    )
+    .unwrap();
+
+    // Run schema init twice to verify idempotency.
+    initialize_schema(&db).unwrap();
+    initialize_schema(&db).unwrap();
+
+    let session_paths: Vec<(String, String)> = db
+        .prepare("SELECT project_id, session_path FROM sessions ORDER BY 1, 2")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        session_paths,
+        vec![
+            ("win".to_owned(), native_a.to_owned()),
+            ("win".to_owned(), native_b.to_owned()),
+            ("wsl".to_owned(), posix.to_owned()),
+        ]
+    );
+
+    let ui_a: (i64, Option<String>, i64, Option<i64>, Option<String>) = db
+        .query_row(
+            "SELECT pinned, title_override, updated_at_ms, archived_at_ms, run_config_json
+             FROM session_ui_state WHERE project_id='win' AND session_path=?1",
+            params![native_a],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        ui_a,
+        (
+            0,
+            Some("Custom title".to_owned()),
+            200,
+            Some(150),
+            Some(r#"{"thinking":"high"}"#.to_owned()),
+        )
+    );
+    let ui_count: i64 = db
+        .query_row("SELECT COUNT(*) FROM session_ui_state", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(ui_count, 3);
+
+    let read_a: (i64, i64) = db
+        .query_row(
+            "SELECT completed_revision, read_revision FROM session_read_state
+             WHERE project_id='win' AND session_path=?1",
+            params![native_a],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(read_a, (951, 951));
+    let read_count: i64 = db
+        .query_row("SELECT COUNT(*) FROM session_read_state", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(read_count, 3);
+
+    let binding_path: String = db
+        .query_row(
+            "SELECT session_path FROM session_draft_bindings WHERE project_id='win' AND draft_id='draft-a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(binding_path, native_a);
+
+    let next_prompt_path: String = db
+        .query_row(
+            "SELECT session_path FROM session_next_prompts WHERE project_id='win' AND session_id='id-a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(next_prompt_path, native_a);
+
+    let queue_keys: Vec<(String, String)> = db
+        .prepare("SELECT session_key, entry_id FROM session_queue ORDER BY entry_id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        queue_keys,
+        vec![
+            (native_queue_key.clone(), "e1".to_owned()),
+            (native_queue_key.clone(), "e2".to_owned()),
+        ]
+    );
+
+    let tombstones: Vec<String> = db
+        .prepare("SELECT session_key FROM session_queue_tombstones ORDER BY session_key")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(tombstones, vec![native_queue_key, native_tombstone_key]);
 }
 
 // Paths are local to a connection, not globally unique. Keep indexed UI preferences
@@ -508,6 +708,363 @@ fn ensure_session_columns(db: &SqliteConnection) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+const LEGACY_MIXED_WINDOWS_AGENT_DIR: &str = r"\.pi/agent\";
+const NATIVE_WINDOWS_AGENT_DIR: &str = r"\.pi\agent\";
+const LEGACY_MIXED_WINDOWS_AGENT_DIR_JSON: &str = r"\\.pi/agent\\";
+
+fn normalize_mixed_windows_agent_path(path: &str) -> String {
+    path.replace(LEGACY_MIXED_WINDOWS_AGENT_DIR, NATIVE_WINDOWS_AGENT_DIR)
+}
+
+/// Earlier Windows builds joined `.pi/agent` as a single component, producing
+/// mixed-slash paths (`\.pi/agent\`) in `session.scan` while Pi RPC events used
+/// native backslashes (`\.pi\agent\`). Once `agent_dir()` switched to native
+/// joins, scanning existing projects collided on `sessions(project_id, pi_session_id)`
+/// and split UI/read state across both path spellings. Migrate stored paths in
+/// place and merge any colliding state rows without losing preferences or read
+/// progress. POSIX paths (`/.pi/agent/`) never contain `\.pi/agent\` and are
+/// untouched.
+fn migrate_mixed_windows_agent_paths(db: &SqliteConnection) -> Result<(), String> {
+    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+
+    // 1. sessions (PK: (project_id, session_path), UNIQUE: (project_id, pi_session_id))
+    let mixed_sessions: Vec<(String, String)> = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT project_id, session_path FROM sessions
+                 WHERE instr(session_path, ?1) > 0",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![LEGACY_MIXED_WINDOWS_AGENT_DIR], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    for (project_id, old_path) in mixed_sessions {
+        let new_path = normalize_mixed_windows_agent_path(&old_path);
+        if new_path == old_path {
+            continue;
+        }
+        let target_exists: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE project_id=?1 AND session_path=?2)",
+                params![project_id, new_path],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|exists| exists != 0)
+            .map_err(|error| error.to_string())?;
+        if target_exists {
+            transaction
+                .execute(
+                    "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
+                    params![project_id, old_path],
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE sessions SET session_path=?3 WHERE project_id=?1 AND session_path=?2",
+                    params![project_id, old_path, new_path],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    // 2. session_ui_state (PK: (project_id, session_path))
+    struct UiStateValues {
+        pinned: i64,
+        title_override: Option<String>,
+        updated_at_ms: i64,
+        archived_at_ms: Option<i64>,
+        run_config_json: Option<String>,
+    }
+    let mixed_ui_states: Vec<(String, String, UiStateValues)> = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT project_id, session_path, pinned, title_override, updated_at_ms, archived_at_ms, run_config_json
+                 FROM session_ui_state
+                 WHERE instr(session_path, ?1) > 0",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![LEGACY_MIXED_WINDOWS_AGENT_DIR], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    UiStateValues {
+                        pinned: row.get(2)?,
+                        title_override: row.get(3)?,
+                        updated_at_ms: row.get(4)?,
+                        archived_at_ms: row.get(5)?,
+                        run_config_json: row.get(6)?,
+                    },
+                ))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    for (project_id, old_path, old_state) in mixed_ui_states {
+        let new_path = normalize_mixed_windows_agent_path(&old_path);
+        if new_path == old_path {
+            continue;
+        }
+        let existing: Option<UiStateValues> = {
+            use rusqlite::OptionalExtension;
+            transaction
+                .query_row(
+                    "SELECT pinned, title_override, updated_at_ms, archived_at_ms, run_config_json
+                     FROM session_ui_state
+                     WHERE project_id=?1 AND session_path=?2",
+                    params![project_id, new_path],
+                    |row| {
+                        Ok(UiStateValues {
+                            pinned: row.get(0)?,
+                            title_override: row.get(1)?,
+                            updated_at_ms: row.get(2)?,
+                            archived_at_ms: row.get(3)?,
+                            run_config_json: row.get(4)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|error| error.to_string())?
+        };
+        if let Some(new_state) = existing {
+            let merged_title = match (new_state.title_override, old_state.title_override) {
+                (Some(native), Some(mixed)) => {
+                    if old_state.updated_at_ms > new_state.updated_at_ms {
+                        Some(mixed)
+                    } else {
+                        Some(native)
+                    }
+                }
+                (native, mixed) => native.or(mixed),
+            };
+            let merged_archived_ms = match (new_state.archived_at_ms, old_state.archived_at_ms) {
+                (Some(native), Some(mixed)) => Some(native.max(mixed)),
+                (native, mixed) => native.or(mixed),
+            };
+            let merged_pinned = if merged_archived_ms.is_some() {
+                0
+            } else if new_state.pinned != 0 || old_state.pinned != 0 {
+                1
+            } else {
+                0
+            };
+            let merged_run_config = match (new_state.run_config_json, old_state.run_config_json) {
+                (Some(native), Some(mixed)) => {
+                    if old_state.updated_at_ms > new_state.updated_at_ms {
+                        Some(mixed)
+                    } else {
+                        Some(native)
+                    }
+                }
+                (native, mixed) => native.or(mixed),
+            };
+            let merged_updated_ms = new_state.updated_at_ms.max(old_state.updated_at_ms);
+            transaction
+                .execute(
+                    "UPDATE session_ui_state
+                     SET pinned=?3, title_override=?4, updated_at_ms=?5, archived_at_ms=?6, run_config_json=?7
+                     WHERE project_id=?1 AND session_path=?2",
+                    params![
+                        project_id,
+                        new_path,
+                        merged_pinned,
+                        merged_title,
+                        merged_updated_ms,
+                        merged_archived_ms,
+                        merged_run_config,
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            transaction
+                .execute(
+                    "DELETE FROM session_ui_state WHERE project_id=?1 AND session_path=?2",
+                    params![project_id, old_path],
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE session_ui_state SET session_path=?3 WHERE project_id=?1 AND session_path=?2",
+                    params![project_id, old_path, new_path],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    // 3. session_read_state (PK: (project_id, session_path))
+    let mixed_read_states: Vec<(String, String, i64, i64)> = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT project_id, session_path, completed_revision, read_revision
+                 FROM session_read_state
+                 WHERE instr(session_path, ?1) > 0",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![LEGACY_MIXED_WINDOWS_AGENT_DIR], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    for (project_id, old_path, completed_revision, read_revision) in mixed_read_states {
+        let new_path = normalize_mixed_windows_agent_path(&old_path);
+        if new_path == old_path {
+            continue;
+        }
+        transaction
+            .execute(
+                "INSERT INTO session_read_state(project_id, session_path, completed_revision, read_revision)
+                 VALUES(?1, ?2, ?3, ?4)
+                 ON CONFLICT(project_id, session_path) DO UPDATE SET
+                   completed_revision = MAX(completed_revision, excluded.completed_revision),
+                   read_revision = MIN(
+                     MAX(completed_revision, excluded.completed_revision),
+                     MAX(read_revision, excluded.read_revision)
+                   )",
+                params![project_id, new_path, completed_revision, read_revision],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute(
+                "DELETE FROM session_read_state WHERE project_id=?1 AND session_path=?2",
+                params![project_id, old_path],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+
+    // 4. session_draft_bindings and session_next_prompts (session_path is not in a unique key)
+    transaction
+        .execute(
+            "UPDATE session_draft_bindings
+             SET session_path = replace(session_path, ?1, ?2)
+             WHERE instr(session_path, ?1) > 0",
+            params![LEGACY_MIXED_WINDOWS_AGENT_DIR, NATIVE_WINDOWS_AGENT_DIR],
+        )
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "UPDATE session_next_prompts
+             SET session_path = replace(session_path, ?1, ?2)
+             WHERE instr(session_path, ?1) > 0",
+            params![LEGACY_MIXED_WINDOWS_AGENT_DIR, NATIVE_WINDOWS_AGENT_DIR],
+        )
+        .map_err(|error| error.to_string())?;
+
+    // 5. session_queue (PK: (project_id, session_key, entry_id))
+    let mixed_queues: Vec<(String, String, String)> = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT project_id, session_key, entry_id FROM session_queue
+                 WHERE instr(session_key, ?1) > 0",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![LEGACY_MIXED_WINDOWS_AGENT_DIR_JSON], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    for (project_id, old_key, entry_id) in mixed_queues {
+        let Ok([key_project, key_path]) = serde_json::from_str::<[String; 2]>(&old_key) else {
+            continue;
+        };
+        let normalized_path = normalize_mixed_windows_agent_path(&key_path);
+        if normalized_path == key_path {
+            continue;
+        }
+        let new_key = super::session_queue::saved_session_key(&key_project, &normalized_path);
+        let target_exists: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_queue WHERE project_id=?1 AND session_key=?2 AND entry_id=?3)",
+                params![project_id, new_key, entry_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|exists| exists != 0)
+            .map_err(|error| error.to_string())?;
+        if target_exists {
+            transaction
+                .execute(
+                    "DELETE FROM session_queue WHERE project_id=?1 AND session_key=?2 AND entry_id=?3",
+                    params![project_id, old_key, entry_id],
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE session_queue SET session_key=?4 WHERE project_id=?1 AND session_key=?2 AND entry_id=?3",
+                    params![project_id, old_key, entry_id, new_key],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    // 6. session_queue_tombstones (UNIQUE: (project_id, session_key))
+    let mixed_tombstones: Vec<(i64, String, String)> = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT id, project_id, session_key FROM session_queue_tombstones
+                 WHERE instr(session_key, ?1) > 0",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![LEGACY_MIXED_WINDOWS_AGENT_DIR_JSON], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    for (id, project_id, old_key) in mixed_tombstones {
+        let Ok([key_project, key_path]) = serde_json::from_str::<[String; 2]>(&old_key) else {
+            continue;
+        };
+        let normalized_path = normalize_mixed_windows_agent_path(&key_path);
+        if normalized_path == key_path {
+            continue;
+        }
+        let new_key = super::session_queue::saved_session_key(&key_project, &normalized_path);
+        let target_exists: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_queue_tombstones WHERE project_id=?1 AND session_key=?2)",
+                params![project_id, new_key],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|exists| exists != 0)
+            .map_err(|error| error.to_string())?;
+        if target_exists {
+            transaction
+                .execute(
+                    "DELETE FROM session_queue_tombstones WHERE id=?1",
+                    params![id],
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE session_queue_tombstones SET session_key=?2 WHERE id=?1",
+                    params![id, new_key],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    transaction
+        .commit()
+        .map_err(|error| format!("failed to migrate mixed Windows session paths: {error}"))
 }
 
 fn ensure_next_prompt_columns(db: &SqliteConnection) -> Result<(), String> {

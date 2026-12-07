@@ -7,11 +7,17 @@ import type {
 	SessionHistoryResult,
 	TranscriptSnapshot,
 } from "../../shared/api/pilo-client.ts";
+import { createScope, signal } from "../../web/src/reactive/index.ts";
+import type { AppState } from "../../app/state/app-state.ts";
+import type { AppStore } from "../../app/state/app-store.ts";
 import {
 	ChatTranscriptStore,
 	type ChatTranscriptClient,
 } from "../../app/state/chat-transcript-store.ts";
-import { conversationContext } from "../../app/state/open-chat.ts";
+import {
+	conversationContext,
+	followOpenSession,
+} from "../../app/state/open-chat.ts";
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -447,4 +453,71 @@ test("ChatTranscriptStore shows a queued follow-up user message and live reply i
 		"queued follow-up",
 		"second reply",
 	]);
+});
+
+function makeWindowsAppState(fileSize: number): AppState {
+	return {
+		navigation: {
+			projectId: "p1",
+			session: {
+				projectId: "p1",
+				sessionPath: "C:\\Users\\demo\\.pi\\agent\\sessions\\s1.jsonl",
+			},
+		},
+		chatSessions: [],
+		sessionIndexes: {
+			p1: {
+				status: "loaded",
+				sessions: [
+					{
+						piSessionId: "s1",
+						sessionPath: "c:/Users/demo/.pi/agent/sessions/s1.jsonl",
+						fileSize,
+						fileMtimeNs: String(fileSize),
+					},
+				],
+			},
+		},
+		externalActivity: {},
+		pendingDrafts: new Map(),
+		sentDrafts: new Map(),
+		sessionBindings: new Map(),
+	} as unknown as AppState;
+}
+
+test("followOpenSession matches Windows session path spellings when triggering historyChanged", () => {
+	const state = signal<AppState>(makeWindowsAppState(100));
+	const historyChangedCalls: number[] = [];
+	const openedFingerprints: unknown[] = [];
+	const fakeStore = {
+		state,
+		connected: true,
+	} as unknown as AppStore;
+	const fakeChat = {
+		open: (
+			_target: unknown,
+			_connected: boolean,
+			options?: { expectedFingerprint?: unknown },
+		) => {
+			openedFingerprints.push(options?.expectedFingerprint ?? null);
+			return Promise.resolve();
+		},
+		close: () => undefined,
+		adoptSessionPath: () => undefined,
+		setExternalTurnOpen: () => undefined,
+		historyChanged: () => {
+			historyChangedCalls.push(1);
+		},
+	} as unknown as ChatTranscriptStore;
+
+	let stop: (() => void) | undefined;
+	createScope((dispose) => {
+		stop = dispose;
+		followOpenSession(fakeStore, fakeChat);
+	});
+	assert.deepEqual(openedFingerprints, [{ fileSize: 100, fileMtimeNs: "100" }]);
+
+	state.set(makeWindowsAppState(200));
+	assert.equal(historyChangedCalls.length, 1);
+	stop?.();
 });

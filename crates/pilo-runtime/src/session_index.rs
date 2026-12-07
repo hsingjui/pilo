@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Weak},
 };
 
@@ -204,81 +204,114 @@ pub(crate) async fn reconcile(
     .await?;
     let project = project.clone();
     database
-        .write(move |db| {
-            let cached_by_path = cached
-                .iter()
-                .map(|session| (session.session_path.as_str(), session))
-                .collect::<std::collections::HashMap<_, _>>();
-            let mut result = SessionReconcileResult::default();
-            let mut seen = Vec::with_capacity(files.len());
-            let mut deferred_paths = Vec::new();
-            let transaction = write_transaction(db)?;
-
-            for file in files {
-                let previous = cached_by_path.get(file.path.as_str()).copied();
-                if file.unchanged {
-                    if previous.is_some() {
-                        seen.push(file.path);
-                        result.unchanged += 1;
-                    }
-                    continue;
-                }
-                if file.deferred {
-                    seen.push(file.path.clone());
-                    deferred_paths.push(file.path);
-                    continue;
-                }
-                if file.header.get("type").and_then(Value::as_str) != Some("session")
-                    || file
-                        .header
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .is_none_or(str::is_empty)
-                {
-                    // A parse failure is not a deletion; retain the last usable index entry.
-                    if previous.is_some() {
-                        seen.push(file.path);
-                    }
-                    continue;
-                }
-                if !session_cwd_matches(
-                    file.header.get("cwd").and_then(Value::as_str),
-                    &session_project.path,
-                    cfg!(windows)
-                        && matches!(session_project.connection.kind, ConnectionKind::Local),
-                ) {
-                    continue;
-                }
-
-                seen.push(file.path.clone());
-                let name_scan = file.name_scan();
-                let entry = build_index_entry(&project, file, previous)?;
-                storage::upsert_session(&transaction, &entry)?;
-                storage::set_session_name_scan(
-                    &transaction,
-                    &project.id,
-                    &entry.session_path,
-                    name_scan,
-                )?;
-                if previous.is_some() {
-                    result.updated += 1;
-                } else {
-                    result.added += 1;
-                }
-            }
-
-            let (removed, removed_names) =
-                storage::remove_missing_sessions(&transaction, &project.id, &seen)?;
-            result.removed = removed;
-            transaction.commit().map_err(|error| error.to_string())?;
-            result.sessions = storage::list_sessions(db, &project.id)?;
-            Ok(SessionReconcileWork {
-                result,
-                deferred_paths,
-                removed_names,
-            })
-        })
+        .write(move |db| apply_reconcile(db, &project, &session_project, &cached, files))
         .await
+}
+
+fn apply_reconcile(
+    db: &mut SqliteConnection,
+    project: &Project,
+    session_project: &Project,
+    cached: &[SessionIndexEntry],
+    mut files: Vec<SessionFileMeta>,
+) -> Result<SessionReconcileWork, String> {
+    // Cold-start scans from pilo-server can arrive in worker completion order
+    // rather than mtime order. Sort newest-first so duplicate pi_session_id
+    // resolution matches reconcile_paths deterministically.
+    files.sort_by(|left, right| {
+        right
+            .mtime_ns
+            .cmp(&left.mtime_ns)
+            .then_with(|| right.path.cmp(&left.path))
+    });
+    let cached_by_path = cached
+        .iter()
+        .map(|session| (session.session_path.as_str(), session))
+        .collect::<HashMap<_, _>>();
+    let mut result = SessionReconcileResult::default();
+    let mut seen = Vec::with_capacity(files.len());
+    let mut seen_pi_ids = HashSet::with_capacity(files.len());
+    let mut deferred_paths = Vec::new();
+    let local_windows =
+        cfg!(windows) && matches!(session_project.connection.kind, ConnectionKind::Local);
+    let transaction = write_transaction(db)?;
+
+    for file in files {
+        let previous = cached_by_path.get(file.path.as_str()).copied();
+        if file.unchanged {
+            if let Some(prev) = previous
+                && seen_pi_ids.insert(prev.pi_session_id.clone())
+            {
+                seen.push(file.path);
+                result.unchanged += 1;
+            }
+            continue;
+        }
+        if file.deferred {
+            if let Some(prev) = previous
+                && !seen_pi_ids.insert(prev.pi_session_id.clone())
+            {
+                continue;
+            }
+            seen.push(file.path.clone());
+            deferred_paths.push(file.path);
+            continue;
+        }
+        if file.header.get("type").and_then(Value::as_str) != Some("session")
+            || file
+                .header
+                .get("id")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            // A parse failure is not a deletion; retain the last usable index entry.
+            if let Some(prev) = previous
+                && seen_pi_ids.insert(prev.pi_session_id.clone())
+            {
+                seen.push(file.path);
+            }
+            continue;
+        }
+        if !session_cwd_matches(
+            file.header.get("cwd").and_then(Value::as_str),
+            &session_project.path,
+            local_windows,
+        ) {
+            continue;
+        }
+
+        let name_scan = file.name_scan();
+        let entry = build_index_entry(project, file, previous)?;
+        if !seen_pi_ids.insert(entry.pi_session_id.clone()) {
+            // A newer file in this scan already owns this pi_session_id.
+            continue;
+        }
+        if let Some((existing_path, _)) =
+            storage::find_session_by_pi_id(&transaction, &project.id, &entry.pi_session_id)?
+            && existing_path != entry.session_path
+        {
+            storage::delete_session_index_row(&transaction, &project.id, &existing_path)?;
+        }
+        seen.push(entry.session_path.clone());
+        storage::upsert_session(&transaction, &entry)?;
+        storage::set_session_name_scan(&transaction, &project.id, &entry.session_path, name_scan)?;
+        if previous.is_some() {
+            result.updated += 1;
+        } else {
+            result.added += 1;
+        }
+    }
+
+    let (removed, removed_names) =
+        storage::remove_missing_sessions(&transaction, &project.id, &seen)?;
+    result.removed = removed;
+    transaction.commit().map_err(|error| error.to_string())?;
+    result.sessions = storage::list_sessions(db, &project.id)?;
+    Ok(SessionReconcileWork {
+        result,
+        deferred_paths,
+        removed_names,
+    })
 }
 
 pub(crate) async fn reconcile_paths(
@@ -303,53 +336,71 @@ pub(crate) async fn reconcile_paths(
     let removed_paths = removed_paths.to_vec();
     database
         .write(move |db| {
-            let transaction = write_transaction(db)?;
-            let mut changed = 0_usize;
-            let mut removed_names = Vec::new();
-            for path in &removed_paths {
-                let names = storage::remove_session_for_project(&transaction, &project.id, path)?;
-                if !names.is_empty() {
-                    changed += 1;
-                    removed_names.extend(names);
-                }
-            }
-            for file in files {
-                if file.unchanged || file.deferred {
-                    continue;
-                }
-                if file.header.get("type").and_then(Value::as_str) != Some("session")
-                    || file
-                        .header
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .is_none_or(str::is_empty)
-                {
-                    continue;
-                }
-                if !session_cwd_matches(
-                    file.header.get("cwd").and_then(Value::as_str),
-                    &session_project.path,
-                    cfg!(windows)
-                        && matches!(session_project.connection.kind, ConnectionKind::Local),
-                ) {
-                    continue;
-                }
-                let previous = storage::get_session(&transaction, &file.path, Some(&project.id))?;
-                let name_scan = file.name_scan();
-                let entry = build_index_entry(&project, file, previous.as_ref())?;
-                storage::upsert_session(&transaction, &entry)?;
-                storage::set_session_name_scan(
-                    &transaction,
-                    &project.id,
-                    &entry.session_path,
-                    name_scan,
-                )?;
-                changed += 1;
-            }
-            transaction.commit().map_err(|error| error.to_string())?;
-            Ok((changed, removed_names))
+            apply_reconcile_paths(db, &project, &session_project, files, &removed_paths)
         })
         .await
+}
+
+fn apply_reconcile_paths(
+    db: &mut SqliteConnection,
+    project: &Project,
+    session_project: &Project,
+    files: Vec<SessionFileMeta>,
+    removed_paths: &[String],
+) -> Result<(usize, Vec<String>), String> {
+    let local_windows =
+        cfg!(windows) && matches!(session_project.connection.kind, ConnectionKind::Local);
+    let transaction = write_transaction(db)?;
+    let mut changed = 0_usize;
+    let mut removed_names = Vec::new();
+    for path in removed_paths {
+        let names = storage::remove_session_for_project(&transaction, &project.id, path)?;
+        if !names.is_empty() {
+            changed += 1;
+            removed_names.extend(names);
+        }
+    }
+    for file in files {
+        if file.unchanged || file.deferred {
+            continue;
+        }
+        if file.header.get("type").and_then(Value::as_str) != Some("session")
+            || file
+                .header
+                .get("id")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            continue;
+        }
+        if !session_cwd_matches(
+            file.header.get("cwd").and_then(Value::as_str),
+            &session_project.path,
+            local_windows,
+        ) {
+            continue;
+        }
+        let previous = storage::get_session(&transaction, &file.path, Some(&project.id))?;
+        let name_scan = file.name_scan();
+        let entry = build_index_entry(project, file, previous.as_ref())?;
+        if let Some((existing_path, existing_mtime_ns)) =
+            storage::find_session_by_pi_id(&transaction, &project.id, &entry.pi_session_id)?
+            && existing_path != entry.session_path
+        {
+            if (entry.file_mtime_ns, entry.session_path.as_str())
+                > (existing_mtime_ns, existing_path.as_str())
+            {
+                storage::delete_session_index_row(&transaction, &project.id, &existing_path)?;
+            } else {
+                continue;
+            }
+        }
+        storage::upsert_session(&transaction, &entry)?;
+        storage::set_session_name_scan(&transaction, &project.id, &entry.session_path, name_scan)?;
+        changed += 1;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok((changed, removed_names))
 }
 
 async fn scan_files(
@@ -765,6 +816,131 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn scanned_file(path: &str, pi_session_id: &str, mtime_ns: u64, name: &str) -> SessionFileMeta {
+        SessionFileMeta {
+            path: path.to_owned(),
+            size: 100,
+            mtime_ns,
+            header: serde_json::json!({
+                "type": "session",
+                "id": pi_session_id,
+                "timestamp": "2026-01-01T00:00:00.000Z",
+                "cwd": "/work"
+            }),
+            unchanged: false,
+            deferred: false,
+            name: Some(name.to_owned()),
+            first_user_message_preview: None,
+            name_scanned: false,
+        }
+    }
+
+    #[test]
+    fn reconcile_replaces_renamed_session_path_without_unique_conflict_and_keeps_aliases() {
+        let db = storage::Database::open_in_memory().unwrap();
+        let mut project = test_project();
+        db.write_blocking(|db| {
+            project.connection = storage::ensure_local_connection(db).unwrap();
+            storage::upsert_project(db, &project).unwrap();
+            let old = indexed(Some("Old title"), 100, 10);
+            storage::upsert_session(db, &old).unwrap();
+            storage::insert_cli_session_alias(db, &project.id, "req-1", &old.pi_session_id)
+                .unwrap();
+
+            let cached = storage::list_sessions(db, &project.id).unwrap();
+            let work = apply_reconcile(
+                db,
+                &project,
+                &project,
+                &cached,
+                vec![scanned_file(
+                    "/sessions/a-renamed.jsonl",
+                    "session-a",
+                    20,
+                    "New title",
+                )],
+            )
+            .unwrap();
+
+            assert_eq!(work.result.sessions.len(), 1);
+            assert_eq!(
+                work.result.sessions[0].session_path,
+                "/sessions/a-renamed.jsonl"
+            );
+            assert_eq!(work.result.sessions[0].name.as_deref(), Some("New title"));
+            assert_eq!(
+                storage::cli_session_alias(db, &project.id, "req-1").unwrap(),
+                Some(("req-1".to_owned(), "session-a".to_owned()))
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn reconcile_and_reconcile_paths_keep_newer_file_on_duplicate_pi_session_id() {
+        let db = storage::Database::open_in_memory().unwrap();
+        let mut project = test_project();
+        db.write_blocking(|db| {
+            project.connection = storage::ensure_local_connection(db).unwrap();
+            storage::upsert_project(db, &project).unwrap();
+
+            // Full reconcile keeps the newest file even if the scan arrives unsorted
+            // (for example on a cold start where stats complete out of order).
+            let work = apply_reconcile(
+                db,
+                &project,
+                &project,
+                &[],
+                vec![
+                    scanned_file("/sessions/backup.jsonl", "dup-id", 100, "Backup"),
+                    scanned_file("/sessions/newest.jsonl", "dup-id", 200, "Newest"),
+                ],
+            )
+            .unwrap();
+            assert_eq!(work.result.sessions.len(), 1);
+            assert_eq!(
+                work.result.sessions[0].session_path,
+                "/sessions/newest.jsonl"
+            );
+
+            // Deferred/watcher scan of an older duplicate must not fail or overwrite.
+            let (changed, _) = apply_reconcile_paths(
+                db,
+                &project,
+                &project,
+                vec![scanned_file("/sessions/older.jsonl", "dup-id", 50, "Older")],
+                &[],
+            )
+            .unwrap();
+            assert_eq!(changed, 0);
+            let sessions = storage::list_sessions(db, &project.id).unwrap();
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].session_path, "/sessions/newest.jsonl");
+
+            // Watcher scan of an even newer file with the same pi_session_id replaces cleanly.
+            let (changed, _) = apply_reconcile_paths(
+                db,
+                &project,
+                &project,
+                vec![scanned_file(
+                    "/sessions/even-newer.jsonl",
+                    "dup-id",
+                    300,
+                    "Even newer",
+                )],
+                &[],
+            )
+            .unwrap();
+            assert_eq!(changed, 1);
+            let sessions = storage::list_sessions(db, &project.id).unwrap();
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].session_path, "/sessions/even-newer.jsonl");
             Ok(())
         })
         .unwrap();

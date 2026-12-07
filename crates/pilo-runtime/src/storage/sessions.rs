@@ -264,6 +264,38 @@ pub fn upsert_session(db: &SqliteConnection, session: &SessionIndexEntry) -> Res
     Ok(())
 }
 
+/// Returns `(session_path, file_mtime_ns)` for the session currently indexed
+/// under `(project_id, pi_session_id)`, if any.
+pub(crate) fn find_session_by_pi_id(
+    db: &SqliteConnection,
+    project_id: &str,
+    pi_session_id: &str,
+) -> Result<Option<(String, u64)>, String> {
+    db.query_row(
+        "SELECT session_path, file_mtime_ns FROM sessions WHERE project_id=?1 AND pi_session_id=?2",
+        params![project_id, pi_session_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64)),
+    )
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+/// Removes only the `sessions` index row without touching aliases or draft
+/// bindings owned by the same `pi_session_id`. Used when another path takes
+/// over an existing `pi_session_id` (for example after a rename or duplicate
+/// file resolution).
+pub(crate) fn delete_session_index_row(
+    db: &SqliteConnection,
+    project_id: &str,
+    session_path: &str,
+) -> Result<usize, String> {
+    db.execute(
+        "DELETE FROM sessions WHERE project_id=?1 AND session_path=?2",
+        params![project_id, session_path],
+    )
+    .map_err(|error| error.to_string())
+}
+
 /// The file size and mtime at which each of the project's sessions was last
 /// searched whole for a session name, by session path.
 pub fn session_name_scans(
