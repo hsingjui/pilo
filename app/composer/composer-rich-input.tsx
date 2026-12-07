@@ -1,4 +1,5 @@
 import {
+	batch,
 	cleanup,
 	computed,
 	effect,
@@ -77,6 +78,7 @@ export interface ComposerRichInputProps {
 	projectId: Accessor<string | null>;
 	value: Accessor<string>;
 	images: Accessor<readonly ChatImageAttachment[]>;
+	imageOffsets: Accessor<ReadonlyMap<string, number> | undefined>;
 	sessionsByValue: Accessor<ReadonlyMap<string, SessionMention>>;
 	readingFont: Accessor<ChatReadingFont>;
 	disabled: Accessor<boolean>;
@@ -91,7 +93,10 @@ export interface ComposerRichInputProps {
 	canAdoptGhost: Accessor<boolean>;
 	canNavigateHistory: Accessor<boolean>;
 	onHandle?: (handle: ComposerRichInputHandle) => () => void;
-	onValueChange: (value: string) => void;
+	onValueChange: (
+		value: string,
+		imageOffsets: ReadonlyMap<string, number>,
+	) => void;
 	onRemoveImage: (id: string) => void;
 	onSuggestionChange: (match: RichSuggestionMatch | null) => void;
 	onContentHeightChange: (height: number) => void;
@@ -119,11 +124,8 @@ function resolveMentionKind(raw: unknown): InlineMentionKind {
  */
 const emptySessions: ReadonlyMap<string, SessionMention> = new Map();
 
-type ImageLayout = { value: string; offsets: Map<string, number> };
-
 export function ComposerRichInput(props: ComposerRichInputProps) {
 	const keys = computed(() => [props.sessionKey()]);
-	const imageLayouts = new Map<string | null, ImageLayout>();
 	return (
 		<Each of={keys()} key={(key) => key ?? ""}>
 			{(key) => (
@@ -131,7 +133,6 @@ export function ComposerRichInput(props: ComposerRichInputProps) {
 					input={props}
 					sessionKey={untracked(key)}
 					projectId={untracked(props.projectId)}
-					imageLayouts={imageLayouts}
 				/>
 			)}
 		</Each>
@@ -142,11 +143,10 @@ function SessionRichInput(session: {
 	input: ComposerRichInputProps;
 	sessionKey: string | null;
 	projectId: string | null;
-	imageLayouts: Map<string | null, ImageLayout>;
 }) {
 	const props = session.input;
 	const media = ChatMediaActions();
-	const { sessionKey, imageLayouts } = session;
+	const { sessionKey } = session;
 	const isCurrent = () => props.sessionKey() === sessionKey;
 	const focused = signal(false);
 	const composing = signal(false);
@@ -306,28 +306,17 @@ function SessionRichInput(session: {
 
 	const initialValue = props.value();
 	const initialImages = props.images();
-	const makeDoc = (
-		value: string,
-		sessions: ReadonlyMap<string, SessionMention>,
-		images: readonly ChatImageAttachment[],
-	) => {
-		const layout = imageLayouts.get(sessionKey);
-		return valueToRichDoc(
-			value,
-			sessions,
-			images,
-			layout && remapRichImageOffsets(layout.value, value, layout.offsets),
-		);
-	};
+	let lastSyncedOffsets = props.imageOffsets();
 	let lastSyncedValue = initialValue;
 	let lastSyncedImages = initialImages;
 	let lastSessions = initialValue.includes("@")
 		? props.sessionsByValue()
 		: undefined;
-	const initialDoc = makeDoc(
+	const initialDoc = valueToRichDoc(
 		initialValue,
 		lastSessions ?? emptySessions,
 		initialImages,
+		lastSyncedOffsets,
 	);
 	let knownDocImageIds = new Set(richDocImageIds(initialDoc));
 	const end = richDocEndPos(initialDoc);
@@ -348,13 +337,17 @@ function SessionRichInput(session: {
 	});
 
 	let syncedRevision = editor.revision;
-	const rememberLayout = (doc: RichNodeJSON, value: string) => {
-		if (knownDocImageIds.size) {
-			imageLayouts.set(sessionKey, {
-				value,
-				offsets: richDocImageOffsets(doc),
-			});
-		} else imageLayouts.delete(sessionKey);
+	const syncDraft = (doc: RichNodeJSON) => {
+		const value = richDocToValue(doc);
+		const previous = props.imageOffsets();
+		const offsets = richDocImageOffsets(doc);
+		const sameLayout =
+			offsets.size === (previous?.size ?? 0) &&
+			[...offsets].every(([id, at]) => previous?.get(id) === at);
+		if (value === props.value() && sameLayout) return;
+		lastSyncedValue = value;
+		lastSyncedOffsets = offsets.size ? offsets : undefined;
+		props.onValueChange(value, offsets);
 	};
 	let suggestionRevision = -1;
 	let suggestionDisabled = false;
@@ -407,14 +400,11 @@ function SessionRichInput(session: {
 		);
 		knownDocImageIds = docIds;
 		syncedRevision = editor.revision;
-		const nextValue = richDocToValue(doc);
-		rememberLayout(doc, nextValue);
-		if (nextValue !== lastSyncedValue) {
-			lastSyncedValue = nextValue;
-			props.onValueChange(nextValue);
-		}
-		// A file read may finish before its new image has been inserted into the document.
-		for (const id of removedIds) props.onRemoveImage(id);
+		batch(() => {
+			syncDraft(doc);
+			// A file read may finish before its new image has been inserted into the document.
+			for (const id of removedIds) props.onRemoveImage(id);
+		});
 		syncSuggestion();
 	};
 
@@ -453,6 +443,7 @@ function SessionRichInput(session: {
 	effect(() => {
 		const nextValue = props.value();
 		const nextImages = props.images();
+		const nextOffsets = props.imageOffsets();
 		const sessions = nextValue.includes("@")
 			? props.sessionsByValue()
 			: undefined;
@@ -461,6 +452,7 @@ function SessionRichInput(session: {
 			if (!isCurrent()) return;
 			if (
 				nextValue === lastSyncedValue &&
+				nextOffsets === lastSyncedOffsets &&
 				sessions === lastSessions &&
 				!disabled
 			) {
@@ -475,12 +467,24 @@ function SessionRichInput(session: {
 				if (props.value() !== nextValue) return;
 			}
 			const latestImages = props.images();
-			if (nextValue !== lastSyncedValue || sessions !== lastSessions) {
+			const latestOffsets = props.imageOffsets();
+			const layoutChanged =
+				latestOffsets !== lastSyncedOffsets &&
+				latestImages.some(
+					({ id }) => latestOffsets?.get(id) !== lastSyncedOffsets?.get(id),
+				);
+			lastSyncedOffsets = latestOffsets;
+			if (
+				nextValue !== lastSyncedValue ||
+				layoutChanged ||
+				sessions !== lastSessions
+			) {
 				const doc = editor.doc;
-				const nextDoc = makeDoc(
+				const nextDoc = valueToRichDoc(
 					nextValue,
 					sessions ?? emptySessions,
 					latestImages,
+					latestOffsets,
 				);
 				lastSyncedValue = nextValue;
 				lastSessions = sessions;
@@ -535,12 +539,7 @@ function SessionRichInput(session: {
 			syncedRevision = editor.revision;
 			lastSyncedImages = latestImages;
 			knownDocImageIds = new Set(richDocImageIds(doc));
-			const docValue = richDocToValue(doc);
-			if (docValue !== lastSyncedValue) {
-				lastSyncedValue = docValue;
-				if (!disabled) props.onValueChange(docValue);
-			}
-			if (!disabled) rememberLayout(doc, lastSyncedValue);
+			if (!disabled) syncDraft(doc);
 			syncSuggestion(doc);
 		});
 	});
@@ -589,7 +588,13 @@ function SessionRichInput(session: {
 			const sessions = value.includes("@")
 				? props.sessionsByValue()
 				: emptySessions;
-			const nextDoc = makeDoc(value, sessions, props.images());
+			const offsets = props.imageOffsets();
+			const nextDoc = valueToRichDoc(
+				value,
+				sessions,
+				props.images(),
+				offsets && remapRichImageOffsets(props.value(), value, offsets),
+			);
 			const nextEnd = richDocEndPos(nextDoc);
 			editor.dispatch({
 				steps: [

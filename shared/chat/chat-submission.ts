@@ -34,6 +34,11 @@ export type ChatSubmission = {
 	images: ChatImageAttachment[];
 	/** The sent body when image references were added without changing the draft. */
 	message?: string;
+	/** Client-only layout for recovering an inline-image draft from a queue. */
+	draftLayout?: {
+		value: string;
+		imageOffsets: ReadonlyArray<readonly [string, number]>;
+	};
 };
 
 export type PiImageContent = {

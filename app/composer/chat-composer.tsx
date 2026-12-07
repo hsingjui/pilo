@@ -757,6 +757,7 @@ export function ChatComposer(props: ChatComposerProps) {
 						projectId={() => store.target()?.projectId ?? null}
 						value={() => state().value}
 						images={() => images()}
+						imageOffsets={() => state().imageOffsets}
 						sessionsByValue={sessionsByValue}
 						readingFont={readingFont}
 						disabled={disabled}
@@ -790,9 +791,9 @@ export function ChatComposer(props: ChatComposerProps) {
 								activeSuggestion.set(null);
 							};
 						}}
-						onValueChange={(nextValue) => {
+						onValueChange={(nextValue, imageOffsets) => {
 							if (!disabled()) {
-								store.setValue(nextValue);
+								store.setValue(nextValue, undefined, imageOffsets);
 							}
 						}}
 						onRemoveImage={(id) => {

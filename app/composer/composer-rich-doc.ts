@@ -207,8 +207,8 @@ export function richDocImageOffsets(doc: RichNodeJSON): Map<string, number> {
 export function remapRichImageOffsets(
 	previous: string,
 	next: string,
-	offsets: Map<string, number>,
-): Map<string, number> {
+	offsets: ReadonlyMap<string, number>,
+): ReadonlyMap<string, number> {
 	if (previous === next || offsets.size === 0) return offsets;
 	let start = 0;
 	let oldEnd = previous.length;

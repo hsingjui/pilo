@@ -83,11 +83,13 @@ import { ComposerCommandCatalog } from "./composer-command-catalog";
 import {
 	ComposerDraftRepository,
 	EMPTY_DRAFT,
+	mergeComposerDrafts,
 	type ComposerDraft,
 	type ComposerDraftTextStorage,
 	type ComposerTarget,
 } from "./composer-drafts";
 import { ComposerInputHistory } from "./composer-input-history";
+import { remapRichImageOffsets } from "./composer-rich-doc";
 
 export type {
 	ComposerTarget,
@@ -108,14 +110,12 @@ export type ComposerClient = Pick<
 		Pick<HostClient, "interruptChat" | "sendChatRpc" | "supportsChatInterrupt">
 	>;
 
-export type ComposerViewState = {
-	value: string;
+export type ComposerViewState = ComposerDraft & {
 	caret: number;
 	composing: boolean;
 	sending: boolean;
 	dragging: boolean;
 	sendMode: ComposerSendMode;
-	images: ChatImageAttachment[];
 	status: string | null;
 };
 
@@ -465,6 +465,7 @@ export class ComposerStore {
 			this.stateSignal.update((s) => ({
 				...s,
 				...draft,
+				imageOffsets: draft.imageOffsets,
 				caret: draft.value.length,
 				// 切会话时复位临时的一次性打断模式，回到安全记忆模式。
 				sendMode: this.localSendMode,
@@ -488,8 +489,23 @@ export class ComposerStore {
 			const cached = untracked(() => {
 				const current = this.stateSignal();
 				const next = change(current);
+				let offsets = next.imageOffsets;
+				if (
+					offsets === current.imageOffsets &&
+					offsets &&
+					next.value !== current.value
+				)
+					offsets = remapRichImageOffsets(current.value, next.value, offsets);
+				if (offsets && next.images !== current.images) {
+					const ids = new Set(next.images.map((image) => image.id));
+					if ([...offsets.keys()].some((id) => !ids.has(id)))
+						offsets = new Map([...offsets].filter(([id]) => ids.has(id)));
+				}
+				next.imageOffsets = offsets?.size ? offsets : undefined;
 				const changed =
-					next.value !== current.value || next.images !== current.images;
+					next.value !== current.value ||
+					next.images !== current.images ||
+					next.imageOffsets !== current.imageOffsets;
 				if (changed) this.draftVersion++;
 				const target = changed ? this.targetSignal() : null;
 				this.stateSignal.set(next);
@@ -500,7 +516,12 @@ export class ComposerStore {
 		});
 	}
 
-	setValue(value: string, caret?: number) {
+	setValue(
+		value: string,
+		caret?: number,
+		imageOffsets?: ReadonlyMap<string, number>,
+	) {
+		const original = value;
 		// Native undo can restore a reference whose uploaded file has been removed.
 		if (this.removedFilePaths.size && value.includes("@")) {
 			const sessions = this.sessionsByValue();
@@ -522,6 +543,9 @@ export class ComposerStore {
 		this.updateDraft((s) => ({
 			...s,
 			value,
+			imageOffsets: imageOffsets
+				? remapRichImageOffsets(original, value, imageOffsets)
+				: s.imageOffsets,
 			caret: Math.min(caret ?? value.length, value.length),
 			status: previous !== value ? null : s.status,
 		}));
@@ -936,6 +960,7 @@ export class ComposerStore {
 		this.updateDraft((s) => ({
 			...s,
 			...draft,
+			imageOffsets: draft.imageOffsets,
 			caret: s.value === draft.value ? s.caret : draft.value.length,
 		}));
 	}
@@ -1161,7 +1186,9 @@ export class ComposerStore {
 	/** Sends the draft, optionally forcing a send mode for this send only. */
 	async submit(mode?: ComposerSendMode, textWithImageReferences?: string) {
 		const target = this.targetSignal();
-		const { value, images, sending, composing, sendMode } = this.state();
+		const { value, images, imageOffsets, sending, composing, sendMode } =
+			this.state();
+		const draft = { value, images, imageOffsets };
 		if (!target || sending || composing || this.queue?.busy(target.sessionKey))
 			return;
 		const submission = createChatSubmission(
@@ -1170,6 +1197,10 @@ export class ComposerStore {
 			textWithImageReferences,
 		);
 		if (!chatSubmissionHasContent(submission)) return;
+		if (imageOffsets?.size) {
+			// The offsets refer to the draft, not the trimmed text sent to Pi.
+			submission.draftLayout = { value, imageOffsets: [...imageOffsets] };
+		}
 		const slash =
 			mode === undefined ? parseSlashCommand(submission.text) : null;
 		if (slash?.name === "new") {
@@ -1205,7 +1236,7 @@ export class ComposerStore {
 				return;
 			}
 			await this.executeCompact(target, slash.args, {
-				draft: { value, images },
+				draft,
 			});
 			return;
 		}
@@ -1281,7 +1312,7 @@ export class ComposerStore {
 					},
 				);
 				if (outcome === "cancelled") {
-					this.restoreQueuedDraft(target, [submission]);
+					this.restoreDraft(target, draft);
 					if (!canStay())
 						this.reportSendIssue(target, t("chat.promptCancelledBySwitch"));
 					return;
@@ -1289,7 +1320,7 @@ export class ComposerStore {
 				retainChatFiles(submission.text);
 				await this.appendHistory(target.projectId, submission.text);
 			} catch (error) {
-				this.restoreQueuedDraft(target, [submission]);
+				this.restoreDraft(target, draft);
 				this.reportSendIssue(target, errorMessage(error));
 			}
 			return;
@@ -1545,7 +1576,7 @@ export class ComposerStore {
 							description: failure,
 						});
 					}
-					if (draftCleared) this.restoreDraft(target, { value, images });
+					if (draftCleared) this.restoreDraft(target, draft);
 					if (
 						!failure &&
 						!submit.stopped &&
@@ -1579,13 +1610,12 @@ export class ComposerStore {
 		submissions: readonly ChatSubmission[],
 	) {
 		if (submissions.length === 0) return;
-		this.restoreDraft(target, {
-			value: submissions
-				.map((submission) => submission.text)
-				.filter(Boolean)
-				.join("\n\n"),
-			images: submissions.flatMap((submission) => submission.images),
-		});
+		const drafts = submissions.map(({ text, images, draftLayout }) => ({
+			value: draftLayout?.value ?? text,
+			images,
+			imageOffsets: draftLayout ? new Map(draftLayout.imageOffsets) : undefined,
+		}));
+		this.restoreDraft(target, mergeComposerDrafts(drafts));
 	}
 
 	/** Restores the unsent draft before newer edits in its original scope. */
@@ -1595,11 +1625,10 @@ export class ComposerStore {
 		status?: string,
 	) {
 		target = this.resolveDraftTarget(target);
-		const later = this.draftFor(target);
-		this.writeDraft(target, {
-			value: [draft.value, later.value].filter(Boolean).join("\n\n"),
-			images: [...draft.images, ...later.images],
-		});
+		this.writeDraft(
+			target,
+			mergeComposerDrafts([draft, this.draftFor(target)]),
+		);
 		if (status === undefined) return;
 		if (this.targetSignal()?.sessionKey === target.sessionKey)
 			this.setStatus(status);

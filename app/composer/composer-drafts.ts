@@ -16,6 +16,7 @@ export type ComposerTarget = {
 export type ComposerDraft = {
 	value: string;
 	images: ChatImageAttachment[];
+	imageOffsets?: ReadonlyMap<string, number>;
 };
 
 export type ComposerDraftTextStorage = {
@@ -24,6 +25,32 @@ export type ComposerDraftTextStorage = {
 };
 
 export const EMPTY_DRAFT: ComposerDraft = { value: "", images: [] };
+
+/** Append drafts without moving their images away from their own text. */
+export function mergeComposerDrafts(
+	drafts: readonly ComposerDraft[],
+): ComposerDraft {
+	let value = "";
+	const images: ChatImageAttachment[] = [];
+	const imageOffsets = new Map<string, number>();
+	for (const draft of drafts) {
+		if (value && draft.value) value += "\n\n";
+		for (const image of draft.images) {
+			images.push(image);
+			imageOffsets.set(
+				image.id,
+				value.length +
+					(draft.imageOffsets?.get(image.id) ?? draft.value.length),
+			);
+		}
+		value += draft.value;
+	}
+	return {
+		value,
+		images,
+		imageOffsets: imageOffsets.size ? imageOffsets : undefined,
+	};
+}
 
 /**
  * Draft text and images are isolated per session (`sessionKey`) to avoid
@@ -64,12 +91,15 @@ export class ComposerDraftRepository {
 		return restored;
 	}
 
-	cache(target: ComposerTarget, { value, images }: ComposerDraft) {
+	cache(
+		target: ComposerTarget,
+		{ value, images, imageOffsets }: ComposerDraft,
+	) {
 		const key = this.key(target);
 		const previous = this.drafts.get(key)?.value ?? "";
 		// Keep empty drafts in memory when a failed storage write could leave stale text.
 		if (value || images.length || this.deps.draftTextStorage)
-			this.drafts.set(key, { value, images });
+			this.drafts.set(key, { value, images, imageOffsets });
 		else this.drafts.delete(key);
 		if (value !== previous)
 			this.deps.draftTextStorage?.write(this.storageTarget(target), value);
