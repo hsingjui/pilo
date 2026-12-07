@@ -18,9 +18,12 @@ import type { VirtualizerHandle } from "virtua";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import { availableHeightPx, keyboardOpen } from "../remote/viewport";
 import {
+	COLLAPSE_SCROLL_DURATION_MS,
 	computeCollapseAnchorPlan,
 	isRestingOnCollapseSpacer,
 	reconcileCollapseSpacer,
+	sampleCollapseScrollFrame,
+	sampleCollapseScrollFrameAtEased,
 } from "./chat-collapse-anchor";
 import type { ChatDisclosureOptions } from "./chat-expansion";
 import {
@@ -29,6 +32,7 @@ import {
 } from "./chat-scroll-state";
 
 const COLLAPSE_SETTLE_FALLBACK_MS = 450;
+const COLLAPSE_CSS_START_WAIT_MS = 40;
 const SPACER_RELEASE_TRANSITION_MS = 200;
 const TOUCH_SPACER_RELEASE_DELTA_PX = 18;
 
@@ -87,6 +91,12 @@ export function useChatConversationScroll({
 	const loadingEarlierRef = useRef(false);
 	const collapseSpacerRef = useRef<HTMLDivElement | null>(null);
 	const collapseSpacerPxRef = useRef(0);
+	const collapseScrollRafRef = useRef<number | null>(null);
+	const collapseScrollActiveRef = useRef(false);
+	const userInterruptedCollapseRef = useRef(false);
+	const pendingResumeAfterTweenRef = useRef(false);
+	const activeCollapseElsRef = useRef<Set<HTMLElement>>(new Set());
+	const openDisclosureAnchorsRef = useRef<Set<HTMLElement>>(new Set());
 	const activeCollapseCountRef = useRef(0);
 	const pendingSettleCountRef = useRef(0);
 	const collapseFallbackTimerRef = useRef<number | null>(null);
@@ -96,6 +106,15 @@ export function useChatConversationScroll({
 	const pinRetryFrame1Ref = useRef<number | null>(null);
 	const pinRetryFrame2Ref = useRef<number | null>(null);
 	const touchStartYRef = useRef<number | null>(null);
+
+	const cancelCollapseScrollAnimation = useCallback(() => {
+		if (collapseScrollRafRef.current !== null) {
+			window.cancelAnimationFrame(collapseScrollRafRef.current);
+			collapseScrollRafRef.current = null;
+		}
+		collapseScrollActiveRef.current = false;
+		pendingResumeAfterTweenRef.current = false;
+	}, []);
 
 	const clearPinRetryFrames = useCallback(() => {
 		if (pinRetryFrame1Ref.current !== null) {
@@ -109,6 +128,7 @@ export function useChatConversationScroll({
 	}, []);
 
 	const clearSpacerTimers = useCallback(() => {
+		cancelCollapseScrollAnimation();
 		if (collapseFallbackTimerRef.current !== null) {
 			window.clearTimeout(collapseFallbackTimerRef.current);
 			collapseFallbackTimerRef.current = null;
@@ -125,7 +145,7 @@ export function useChatConversationScroll({
 			window.clearTimeout(spacerReleaseTimerRef.current);
 			spacerReleaseTimerRef.current = null;
 		}
-	}, []);
+	}, [cancelCollapseScrollAnimation]);
 
 	const applyCollapseSpacer = useCallback(
 		(nextHeight: number, animate = false) => {
@@ -164,6 +184,8 @@ export function useChatConversationScroll({
 	const clearCollapseSpacer = useCallback(() => {
 		activeCollapseCountRef.current = 0;
 		pendingSettleCountRef.current = 0;
+		userInterruptedCollapseRef.current = false;
+		activeCollapseElsRef.current.clear();
 		clearSpacerTimers();
 		if (collapseSpacerPxRef.current > 0 || collapseSpacerRef.current) {
 			applyCollapseSpacer(0, false);
@@ -256,11 +278,12 @@ export function useChatConversationScroll({
 		if (lastSubmission === prevSubmission) return;
 		prevSubmissionRef.current = lastSubmission;
 		if (!lastSubmission || lastSubmission.sessionKey !== sessionKey) return;
+		openDisclosureAnchorsRef.current.clear();
 		clearCollapseSpacer();
 		const next = scrollStateRef.current.startProgrammaticScrollToEnd();
 		setShowScrollToLatest(next.showScrollToLatest);
 		const frame = requestAnimationFrame(() => {
-			jumpListToEnd();
+			if (scrollStateRef.current.canAutoFollow()) jumpListToEnd();
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [lastSubmission, sessionKey, jumpListToEnd, clearCollapseSpacer]);
@@ -285,6 +308,7 @@ export function useChatConversationScroll({
 			loadingEarlierRef.current = false;
 			setLoadingEarlier(false);
 			clearPinRetryFrames();
+			openDisclosureAnchorsRef.current.clear();
 			clearCollapseSpacer();
 			const savedOffset = sessionKey
 				? sessionScrollAnchorsRef.current.get(sessionKey)
@@ -358,12 +382,22 @@ export function useChatConversationScroll({
 	// Suspend bottom-following across tab switches and keep bottom pinned when
 	// mobile soft keyboard opens via composer focus.
 	useEffect(() => {
+		let visibilityFrame: number | null = null;
 		const onVisibility = () => {
 			const next = scrollStateRef.current.onVisibilityChange(
 				document.hidden,
 				readScrollMetrics(),
 			);
 			setShowScrollToLatest(next.showScrollToLatest);
+			if (next.shouldPinToEnd) {
+				if (visibilityFrame !== null) cancelAnimationFrame(visibilityFrame);
+				visibilityFrame = requestAnimationFrame(() => {
+					visibilityFrame = null;
+					if (!scrollStateRef.current.canAutoFollow()) return;
+					scrollStateRef.current.startProgrammaticScrollToEnd();
+					jumpListToEnd();
+				});
+			}
 		};
 		const onFocusIn = (event: FocusEvent) => {
 			if (
@@ -376,10 +410,11 @@ export function useChatConversationScroll({
 		document.addEventListener("visibilitychange", onVisibility);
 		document.addEventListener("focusin", onFocusIn);
 		return () => {
+			if (visibilityFrame !== null) cancelAnimationFrame(visibilityFrame);
 			document.removeEventListener("visibilitychange", onVisibility);
 			document.removeEventListener("focusin", onFocusIn);
 		};
-	}, [readScrollMetrics]);
+	}, [jumpListToEnd, readScrollMetrics]);
 
 	// Re-pin bottom-following chats when the mobile visual viewport shrinks for
 	// the soft keyboard, even if Virtualizer's ResizeObserver settles a frame late.
@@ -417,6 +452,7 @@ export function useChatConversationScroll({
 	}, [chat, historyPrefix]);
 
 	const reconcileSpacer = useCallback(() => {
+		if (collapseScrollActiveRef.current) return;
 		if (activeCollapseCountRef.current > 0) return;
 		if (collapseSpacerPxRef.current <= 0) return;
 		const metrics = readScrollMetrics();
@@ -430,12 +466,60 @@ export function useChatConversationScroll({
 		}
 	}, [readScrollMetrics, applyCollapseSpacer]);
 
+	const hasOpenUserDisclosures = useCallback(() => {
+		const anchors = openDisclosureAnchorsRef.current;
+		for (const el of anchors) {
+			if (!el.isConnected) {
+				anchors.delete(el);
+			}
+		}
+		return anchors.size > 0;
+	}, []);
+
+	const resumeAfterCollapseSettled = useCallback(() => {
+		if (
+			collapseScrollActiveRef.current ||
+			activeCollapseCountRef.current > 0 ||
+			collapseSpacerPxRef.current > 0
+		) {
+			return;
+		}
+		const metrics = readScrollMetrics();
+		if (!metrics) return;
+		if (hasOpenUserDisclosures()) {
+			const next = scrollStateRef.current.pauseForDisclosure(metrics);
+			setShowScrollToLatest(next.showScrollToLatest);
+			return;
+		}
+		const next = scrollStateRef.current.resumeAfterDisclosureCollapse(metrics);
+		setShowScrollToLatest(next.showScrollToLatest);
+		if (next.shouldCatchUpSmooth) {
+			const reduced =
+				typeof window !== "undefined" &&
+				window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			requestAnimationFrame(() => {
+				if (scrollStateRef.current.canAutoFollow()) jumpListToEnd(!reduced);
+			});
+		}
+	}, [hasOpenUserDisclosures, readScrollMetrics, jumpListToEnd]);
+
 	const handleScroll = useCallback(() => {
+		if (
+			collapseScrollActiveRef.current ||
+			(!userInterruptedCollapseRef.current &&
+				activeCollapseCountRef.current > 0)
+		) {
+			return;
+		}
 		reconcileSpacer();
 		const metrics = readScrollMetrics();
 		if (!metrics) return;
 		setShowTopFade(metrics.scrollTop > 16);
+		const wasFollowing = scrollStateRef.current.snapshot().following;
 		const next = scrollStateRef.current.onScroll(metrics);
+		if (!wasFollowing && next.following) {
+			openDisclosureAnchorsRef.current.clear();
+		}
 		setShowScrollToLatest(next.showScrollToLatest);
 		if (
 			hasPlaceholders &&
@@ -447,6 +531,13 @@ export function useChatConversationScroll({
 	}, [reconcileSpacer, readScrollMetrics, hasPlaceholders, handleLoadEarlier]);
 
 	const handleScrollEnd = useCallback(() => {
+		if (
+			collapseScrollActiveRef.current ||
+			(!userInterruptedCollapseRef.current &&
+				activeCollapseCountRef.current > 0)
+		) {
+			return;
+		}
 		reconcileSpacer();
 		const metrics = readScrollMetrics();
 		if (!metrics) return;
@@ -459,6 +550,13 @@ export function useChatConversationScroll({
 	}, [reconcileSpacer, pinViewportToEnd, schedulePinRetry, readScrollMetrics]);
 
 	const handleVirtualizerResize = useCallback(() => {
+		if (
+			collapseScrollActiveRef.current ||
+			(!userInterruptedCollapseRef.current &&
+				activeCollapseCountRef.current > 0)
+		) {
+			return;
+		}
 		reconcileSpacer();
 		const metrics = readScrollMetrics();
 		if (!metrics) return;
@@ -478,11 +576,18 @@ export function useChatConversationScroll({
 				return;
 			}
 			nestedTouchScrollRef.current = false;
+			if (
+				collapseScrollActiveRef.current ||
+				activeCollapseCountRef.current > 0
+			) {
+				userInterruptedCollapseRef.current = true;
+				cancelCollapseScrollAnimation();
+			}
 			clearPinRetryFrames();
 			touchStartYRef.current = event.touches[0]?.clientY ?? null;
 			scrollStateRef.current.onTouchStart(activeScrollRef.current?.scrollTop);
 		},
-		[activeScrollRef, clearPinRetryFrames],
+		[activeScrollRef, cancelCollapseScrollAnimation, clearPinRetryFrames],
 	);
 
 	const handleTouchMove = useCallback(
@@ -533,6 +638,13 @@ export function useChatConversationScroll({
 			) {
 				return;
 			}
+			if (
+				collapseScrollActiveRef.current ||
+				activeCollapseCountRef.current > 0
+			) {
+				userInterruptedCollapseRef.current = true;
+				cancelCollapseScrollAnimation();
+			}
 			const metrics = readScrollMetrics();
 			if (!metrics) return;
 			if (
@@ -551,6 +663,7 @@ export function useChatConversationScroll({
 		},
 		[
 			activeScrollRef,
+			cancelCollapseScrollAnimation,
 			readScrollMetrics,
 			applyCollapseSpacer,
 			clearPinRetryFrames,
@@ -558,6 +671,7 @@ export function useChatConversationScroll({
 	);
 
 	const scrollToBottom = useCallback(() => {
+		openDisclosureAnchorsRef.current.clear();
 		clearCollapseSpacer();
 		const reduced =
 			typeof window !== "undefined" &&
@@ -567,30 +681,78 @@ export function useChatConversationScroll({
 		jumpListToEnd(!reduced);
 	}, [clearCollapseSpacer, jumpListToEnd]);
 
+	const measureRemainingCollapseHeight = useCallback(
+		(nextEl?: HTMLElement | null): number => {
+			const tracked = activeCollapseElsRef.current;
+			for (const el of tracked) {
+				if (!el.isConnected) {
+					tracked.delete(el);
+				}
+			}
+			if (nextEl && nextEl.isConnected) {
+				tracked.add(nextEl);
+			}
+			const elements = [...tracked];
+			let total = 0;
+			for (const el of elements) {
+				if (elements.some((other) => other !== el && other.contains(el))) {
+					continue;
+				}
+				total += el.getBoundingClientRect().height;
+			}
+			return total;
+		},
+		[],
+	);
+
 	const handleDisclosure = useCallback(
 		(expanding: boolean, options?: ChatDisclosureOptions) => {
 			const metrics = readScrollMetrics();
 			if (expanding) {
+				if (options?.anchorEl) {
+					openDisclosureAnchorsRef.current.add(options.anchorEl);
+				}
 				if (
+					collapseScrollActiveRef.current ||
 					activeCollapseCountRef.current > 0 ||
 					pendingSettleCountRef.current > 0
 				) {
 					activeCollapseCountRef.current = 0;
 					pendingSettleCountRef.current = 0;
+					activeCollapseElsRef.current.clear();
 					clearSpacerTimers();
 				}
 				reconcileSpacer();
 				if (!metrics) return;
-				const next = scrollStateRef.current.pauseForDisclosure(metrics);
+				const realMetrics = {
+					...metrics,
+					scrollHeight: Math.max(
+						0,
+						metrics.scrollHeight - collapseSpacerPxRef.current,
+					),
+				};
+				const next = scrollStateRef.current.pauseForDisclosure(realMetrics);
 				setShowScrollToLatest(next.showScrollToLatest);
 				return;
+			}
+
+			if (options?.anchorEl) {
+				openDisclosureAnchorsRef.current.delete(options.anchorEl);
+			}
+			if (options?.collapsibleEl) {
+				for (const el of openDisclosureAnchorsRef.current) {
+					if (options.collapsibleEl.contains(el)) {
+						openDisclosureAnchorsRef.current.delete(el);
+					}
+				}
 			}
 
 			const viewport = activeScrollRef.current;
 			if (!viewport || !metrics) return;
 
-			const collapseHeight =
-				options?.collapsibleEl?.getBoundingClientRect().height ?? 0;
+			const collapseHeight = measureRemainingCollapseHeight(
+				options?.collapsibleEl,
+			);
 			if (collapseHeight <= 0.5) return;
 
 			const currentSpacer = readCurrentSpacerPx();
@@ -605,16 +767,127 @@ export function useChatConversationScroll({
 				collapseHeight,
 				anchorTopInViewport,
 				collapseAboveTrigger: options?.collapseAboveTrigger,
-				hasInFlightCollapse: activeCollapseCountRef.current > 0,
 			});
 
-			if (plan.nextSpacer !== currentSpacer || plan.nextScrollTop !== null) {
-				const pauseSnap = scrollStateRef.current.pauseForDisclosure(metrics);
+			if (plan.shouldAnimateScroll) {
+				userInterruptedCollapseRef.current = false;
+				const realMetrics = {
+					...metrics,
+					scrollHeight: Math.max(0, metrics.scrollHeight - currentSpacer),
+				};
+				const pauseSnap =
+					scrollStateRef.current.pauseForDisclosure(realMetrics);
 				setShowScrollToLatest(pauseSnap.showScrollToLatest);
-				applyCollapseSpacer(plan.nextSpacer, false);
-				if (plan.nextScrollTop !== null) {
-					viewport.scrollTop = plan.nextScrollTop;
-					scrollStateRef.current.syncScrollTop(plan.nextScrollTop);
+
+				const reduced =
+					typeof window !== "undefined" &&
+					typeof window.matchMedia === "function" &&
+					window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+				cancelCollapseScrollAnimation();
+				if (reduced) {
+					viewport.scrollTop = plan.targetScrollTop;
+					applyCollapseSpacer(0, false);
+					scrollStateRef.current.syncScrollTop(plan.targetScrollTop);
+					setShowTopFade(plan.targetScrollTop > 16);
+				} else {
+					applyCollapseSpacer(plan.initialSpacer, false);
+					collapseScrollActiveRef.current = true;
+					let firstFrameAt: number | null = null;
+					let timeFallbackStartAt: number | null = null;
+					let trackingCssHeight = false;
+					let lastEased = 0;
+
+					const step = (timestamp: number) => {
+						const el = activeScrollRef.current;
+						if (!el || !collapseScrollActiveRef.current) {
+							collapseScrollRafRef.current = null;
+							collapseScrollActiveRef.current = false;
+							return;
+						}
+						if (firstFrameAt === null) {
+							firstFrameAt = timestamp;
+						}
+
+						const currentRemaining = measureRemainingCollapseHeight();
+						const measuredProgress = Math.max(
+							0,
+							Math.min(1, (collapseHeight - currentRemaining) / collapseHeight),
+						);
+
+						// Lock directly onto the CSS grid-template-rows shrink once it
+						// starts ticking, so scrollTop and the collapsing card stay
+						// pixel-aligned even under main-thread layout variance. If CSS
+						// never animates (e.g. instant unmount or throttled tab), fall
+						// back to a smooth cubic-bezier time tween.
+						let frame: { scrollTop: number; spacer: number };
+						let done = false;
+
+						if (
+							timeFallbackStartAt === null &&
+							!trackingCssHeight &&
+							measuredProgress > 0.005
+						) {
+							if (measuredProgress < 0.95) {
+								trackingCssHeight = true;
+							} else {
+								timeFallbackStartAt = timestamp;
+							}
+						}
+
+						if (
+							timeFallbackStartAt === null &&
+							!trackingCssHeight &&
+							timestamp - firstFrameAt >= COLLAPSE_CSS_START_WAIT_MS
+						) {
+							timeFallbackStartAt = timestamp;
+						}
+
+						if (trackingCssHeight) {
+							lastEased = Math.max(lastEased, measuredProgress);
+							done =
+								lastEased >= 0.999 ||
+								timestamp - firstFrameAt >= COLLAPSE_SETTLE_FALLBACK_MS;
+							frame = sampleCollapseScrollFrameAtEased(
+								plan,
+								el.clientHeight,
+								done ? 1 : lastEased,
+							);
+						} else if (timeFallbackStartAt !== null) {
+							const progress = Math.min(
+								1,
+								(timestamp - timeFallbackStartAt) / COLLAPSE_SCROLL_DURATION_MS,
+							);
+							done = progress >= 1;
+							frame = sampleCollapseScrollFrame(
+								plan,
+								el.clientHeight,
+								progress,
+							);
+						} else {
+							frame = {
+								scrollTop: plan.startScrollTop,
+								spacer: plan.initialSpacer,
+							};
+						}
+
+						el.scrollTop = frame.scrollTop;
+						applyCollapseSpacer(frame.spacer, false);
+						scrollStateRef.current.syncScrollTop(frame.scrollTop);
+						setShowTopFade(frame.scrollTop > 16);
+
+						if (done) {
+							collapseScrollRafRef.current = null;
+							collapseScrollActiveRef.current = false;
+							if (pendingResumeAfterTweenRef.current) {
+								pendingResumeAfterTweenRef.current = false;
+								resumeAfterCollapseSettled();
+							}
+							return;
+						}
+						collapseScrollRafRef.current = window.requestAnimationFrame(step);
+					};
+					collapseScrollRafRef.current = window.requestAnimationFrame(step);
 				}
 			}
 
@@ -626,20 +899,31 @@ export function useChatConversationScroll({
 				collapseFallbackTimerRef.current = null;
 				activeCollapseCountRef.current = 0;
 				pendingSettleCountRef.current = 0;
+				userInterruptedCollapseRef.current = false;
+				activeCollapseElsRef.current.clear();
+				if (collapseScrollActiveRef.current) {
+					pendingResumeAfterTweenRef.current = true;
+					return;
+				}
 				reconcileSpacer();
+				resumeAfterCollapseSettled();
 			}, COLLAPSE_SETTLE_FALLBACK_MS);
 		},
 		[
 			activeScrollRef,
 			readScrollMetrics,
+			measureRemainingCollapseHeight,
 			readCurrentSpacerPx,
+			cancelCollapseScrollAnimation,
 			applyCollapseSpacer,
 			clearSpacerTimers,
 			reconcileSpacer,
+			resumeAfterCollapseSettled,
 		],
 	);
 
 	const handleDisclosureSettled = useCallback(() => {
+		if (activeCollapseCountRef.current === 0) return;
 		pendingSettleCountRef.current += 1;
 		const finalize = () => {
 			const settled = pendingSettleCountRef.current;
@@ -655,28 +939,20 @@ export function useChatConversationScroll({
 					window.clearTimeout(collapseFallbackTimerRef.current);
 					collapseFallbackTimerRef.current = null;
 				}
+				userInterruptedCollapseRef.current = false;
+				activeCollapseElsRef.current.clear();
+				if (collapseScrollActiveRef.current) {
+					pendingResumeAfterTweenRef.current = true;
+					return;
+				}
 				reconcileSpacer();
 			}
 
-			if (collapseSpacerPxRef.current > 0) {
-				return;
-			}
-
-			const metrics = readScrollMetrics();
-			if (!metrics) return;
-			const next =
-				scrollStateRef.current.resumeAfterDisclosureCollapse(metrics);
-			setShowScrollToLatest(next.showScrollToLatest);
-			if (next.shouldCatchUpSmooth) {
-				const reduced =
-					typeof window !== "undefined" &&
-					window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-				requestAnimationFrame(() => jumpListToEnd(!reduced));
-			}
+			resumeAfterCollapseSettled();
 		};
 
 		// Wait two animation frames so React unmounts the collapsed body and Virtua's
-		// ResizeObserver commits the reduced list height before tightening the spacer.
+		// ResizeObserver commits the reduced list height before resuming scroll state.
 		if (collapseSettleFrame1Ref.current !== null) {
 			window.cancelAnimationFrame(collapseSettleFrame1Ref.current);
 		}
@@ -691,10 +967,12 @@ export function useChatConversationScroll({
 				finalize();
 			});
 		});
-	}, [reconcileSpacer, readScrollMetrics, jumpListToEnd]);
+	}, [reconcileSpacer, resumeAfterCollapseSettled]);
 
 	const handleJumpToOutlineIndex = useCallback(
 		(index: number) => {
+			clearCollapseSpacer();
+			clearPinRetryFrames();
 			const metrics = readScrollMetrics();
 			if (metrics) {
 				const next = scrollStateRef.current.pauseForDisclosure(metrics);
@@ -708,7 +986,7 @@ export function useChatConversationScroll({
 				smooth: !reduced,
 			});
 		},
-		[readScrollMetrics],
+		[clearCollapseSpacer, clearPinRetryFrames, readScrollMetrics],
 	);
 
 	return {

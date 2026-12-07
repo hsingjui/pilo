@@ -6,9 +6,44 @@ import {
 const SPACER_EPSILON_PX = 0.5;
 const ANCHOR_TOP_MARGIN_PX = 16;
 
+/** Matches `--dur-collapsible-out` in `web/src/index.css`. */
+export const COLLAPSE_SCROLL_DURATION_MS = 185;
+
+/**
+ * Evaluates `cubic-bezier(0.2, 0, 0, 1)` (`--ease` in `theme/lody-theme.css`)
+ * so synchronized scroll-back tracks `.pilo-collapsible`'s close curve.
+ */
+export function easeCollapseScroll(progress: number): number {
+	if (progress <= 0) return 0;
+	if (progress >= 1) return 1;
+
+	// For P1=(0.2, 0), P2=(0, 1):
+	// x(u) = 3*(1-u)^2*u*0.2 + u^3 = 0.6*u*(1-u)^2 + u^3
+	// y(u) = 3*(1-u)*u^2 + u^3 = u^2*(3 - 2*u)
+	let lo = 0;
+	let hi = 1;
+	let u = progress;
+	for (let i = 0; i < 6; i += 1) {
+		const oneMinusU = 1 - u;
+		const x = 0.6 * oneMinusU * oneMinusU * u + u * u * u;
+		const err = x - progress;
+		if (Math.abs(err) < 1e-6) break;
+		if (err < 0) {
+			lo = u;
+		} else {
+			hi = u;
+		}
+		const dx = 0.6 * oneMinusU * (1 - 3 * u) + 3 * u * u;
+		const next = Math.abs(dx) > 1e-6 ? u - err / dx : (lo + hi) * 0.5;
+		u = next > lo && next < hi ? next : (lo + hi) * 0.5;
+	}
+	return u * u * (3 - 2 * u);
+}
+
 export interface CollapseAnchorInput {
 	metrics: ChatScrollElementLike;
 	currentSpacer: number;
+	/** Total remaining height (px) across all active collapsing panels. */
 	collapseHeight: number;
 	/** Anchor element top relative to the scroll viewport top. */
 	anchorTopInViewport?: number | null;
@@ -17,23 +52,44 @@ export interface CollapseAnchorInput {
 	 * (e.g. long `UserMessageRow` where the hide button is below the text).
 	 */
 	collapseAboveTrigger?: boolean;
-	/**
-	 * True when another collapse transition is still animating, so concurrent
-	 * collapses stack conservatively until settlement trims any excess.
-	 */
-	hasInFlightCollapse?: boolean;
 }
 
 export interface CollapseAnchorPlan {
-	/** Adjusted scrollTop when bringing an off-screen upper anchor back into view. */
-	nextScrollTop: number | null;
-	/** Required bottom transient spacer height (px) to prevent scroll clamping. */
-	nextSpacer: number;
+	/** Starting scrollTop when the collapse begins. */
+	startScrollTop: number;
+	/** Target scrollTop once the collapse finishes with zero bottom whitespace. */
+	targetScrollTop: number;
+	/** Projected real scrollHeight (excluding transient spacer) after collapse. */
+	projectedRealScrollHeight: number;
+	/** Initial transient spacer height (px) needed to avoid premature clamping. */
+	initialSpacer: number;
+	/** True when `scrollTop` needs a synchronized smooth transition to `targetScrollTop`. */
+	shouldAnimateScroll: boolean;
+}
+
+export interface CollapseScrollFrame {
+	scrollTop: number;
+	spacer: number;
 }
 
 /**
- * Computes the transient bottom spacer (and optional scroll adjustment) needed
- * to keep a disclosure anchor visually stationary while collapsing.
+ * Returns the minimum transient bottom spacer needed to hold `scrollTop`
+ * without browser clamping even if the full `collapseHeight` commits early.
+ */
+export function computeCollapseSpacerForScrollTop(
+	scrollTop: number,
+	clientHeight: number,
+	projectedRealScrollHeight: number,
+): number {
+	if (scrollTop <= SPACER_EPSILON_PX) return 0;
+	const needed = scrollTop + clientHeight - projectedRealScrollHeight;
+	return needed <= SPACER_EPSILON_PX ? 0 : needed;
+}
+
+/**
+ * Plans a single-stage synchronized collapse scroll-back so the viewport
+ * glides cleanly to the post-collapse real scroll bounds without leaving
+ * trailing bottom whitespace or letting Virtua/browser clamping jitter.
  */
 export function computeCollapseAnchorPlan({
 	metrics,
@@ -41,60 +97,127 @@ export function computeCollapseAnchorPlan({
 	collapseHeight,
 	anchorTopInViewport = null,
 	collapseAboveTrigger = false,
-	hasInFlightCollapse = false,
 }: CollapseAnchorInput): CollapseAnchorPlan {
 	const safeSpacer = Math.max(0, currentSpacer);
 	const safeCollapseHeight = Math.max(0, collapseHeight);
+	const realScrollHeight = Math.max(0, metrics.scrollHeight - safeSpacer);
+
 	if (safeCollapseHeight <= SPACER_EPSILON_PX) {
-		return { nextScrollTop: null, nextSpacer: safeSpacer };
+		const realMaxOffset = Math.max(0, realScrollHeight - metrics.clientHeight);
+		const targetScrollTop = Math.min(metrics.scrollTop, realMaxOffset);
+		return {
+			startScrollTop: metrics.scrollTop,
+			targetScrollTop,
+			projectedRealScrollHeight: realScrollHeight,
+			initialSpacer: computeCollapseSpacerForScrollTop(
+				metrics.scrollTop,
+				metrics.clientHeight,
+				realScrollHeight,
+			),
+			shouldAnimateScroll:
+				Math.abs(targetScrollTop - metrics.scrollTop) > SPACER_EPSILON_PX,
+		};
 	}
 
-	const realScrollHeight = Math.max(0, metrics.scrollHeight - safeSpacer);
-	const realMaxOffset = Math.max(0, realScrollHeight - metrics.clientHeight);
+	const projectedRealScrollHeight = Math.max(
+		0,
+		realScrollHeight - safeCollapseHeight,
+	);
+	const projectedRealMaxOffset = Math.max(
+		0,
+		projectedRealScrollHeight - metrics.clientHeight,
+	);
 
-	let targetScrollTop = metrics.scrollTop;
-	let nextScrollTop: number | null = null;
+	let desiredScrollTop = metrics.scrollTop;
 
 	// If the collapsing body sits above the trigger (e.g. long user bubble) and
-	// the top of that bubble has already scrolled above the viewport, bring the
-	// bubble header back near the top edge so collapsing doesn't strand it off-screen.
+	// the top of that bubble has already scrolled above the viewport, smoothly
+	// bring the bubble header back near the top edge while collapsing.
 	if (
 		collapseAboveTrigger &&
 		anchorTopInViewport !== null &&
 		anchorTopInViewport < ANCHOR_TOP_MARGIN_PX
 	) {
-		const desired = Math.max(
+		const anchorTarget = Math.max(
 			0,
 			metrics.scrollTop + anchorTopInViewport - ANCHOR_TOP_MARGIN_PX,
 		);
-		if (Math.abs(desired - metrics.scrollTop) > SPACER_EPSILON_PX) {
-			targetScrollTop = desired;
-			nextScrollTop = desired;
-		}
+		desiredScrollTop = Math.min(desiredScrollTop, anchorTarget);
 	}
 
-	const projectedRealMaxOffset = Math.max(
-		0,
-		realMaxOffset - safeCollapseHeight,
-	);
-	const singleRequiredSpacer = Math.max(
-		0,
-		targetScrollTop - projectedRealMaxOffset,
-	);
-	const nextSpacer =
-		hasInFlightCollapse && safeSpacer > SPACER_EPSILON_PX
-			? safeSpacer + safeCollapseHeight
-			: Math.max(safeSpacer, singleRequiredSpacer);
+	const targetScrollTop = Math.min(desiredScrollTop, projectedRealMaxOffset);
+	const shouldAnimateScroll =
+		Math.abs(targetScrollTop - metrics.scrollTop) > SPACER_EPSILON_PX;
+	const initialSpacer = shouldAnimateScroll
+		? computeCollapseSpacerForScrollTop(
+				metrics.scrollTop,
+				metrics.clientHeight,
+				projectedRealScrollHeight,
+			)
+		: 0;
 
 	return {
-		nextScrollTop,
-		nextSpacer: nextSpacer <= SPACER_EPSILON_PX ? 0 : nextSpacer,
+		startScrollTop: metrics.scrollTop,
+		targetScrollTop,
+		projectedRealScrollHeight,
+		initialSpacer,
+		shouldAnimateScroll,
 	};
 }
 
 /**
- * Tightens the transient bottom spacer to the minimum height still needed to
- * hold the current `scrollTop` without jumping. Never grows the spacer.
+ * Samples the synchronized scrollTop and transient safety spacer for an
+ * already-eased progress factor (`eased` in `[0, 1]`, e.g. measured directly
+ * from the collapsing panel's live height transition).
+ */
+export function sampleCollapseScrollFrameAtEased(
+	plan: CollapseAnchorPlan,
+	clientHeight: number,
+	eased: number,
+): CollapseScrollFrame {
+	if (eased >= 1) {
+		return {
+			scrollTop: plan.targetScrollTop,
+			spacer: 0,
+		};
+	}
+	const clamped = Math.max(0, eased);
+	const scrollTop =
+		plan.startScrollTop +
+		(plan.targetScrollTop - plan.startScrollTop) * clamped;
+	const spacer = computeCollapseSpacerForScrollTop(
+		scrollTop,
+		clientHeight,
+		plan.projectedRealScrollHeight,
+	);
+	return { scrollTop, spacer };
+}
+
+/**
+ * Samples the synchronized scrollTop and transient safety spacer for a frame
+ * of the time-based collapse transition (`progress` in `[0, 1]`).
+ */
+export function sampleCollapseScrollFrame(
+	plan: CollapseAnchorPlan,
+	clientHeight: number,
+	progress: number,
+): CollapseScrollFrame {
+	if (progress >= 1) {
+		return {
+			scrollTop: plan.targetScrollTop,
+			spacer: 0,
+		};
+	}
+	return sampleCollapseScrollFrameAtEased(
+		plan,
+		clientHeight,
+		easeCollapseScroll(progress),
+	);
+}
+
+/**
+ * Tightens any residual transient bottom spacer (e.g. after a user interrupts
+ * an in-flight collapse animation) without jumping. Never grows the spacer.
  */
 export function reconcileCollapseSpacer(
 	metrics: ChatScrollElementLike,
@@ -111,8 +234,8 @@ export function reconcileCollapseSpacer(
 }
 
 /**
- * Returns true when the viewport is already resting at (or past) the virtual
- * bottom created by the transient spacer, so a downward scroll intent should
+ * Returns true when the viewport is resting at (or past) the virtual bottom
+ * created by a residual transient spacer, so a downward scroll intent should
  * release the spacer and settle cleanly onto real content.
  */
 export function isRestingOnCollapseSpacer(

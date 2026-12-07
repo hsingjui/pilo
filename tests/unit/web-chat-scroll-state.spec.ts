@@ -173,6 +173,20 @@ test("disclosure collapse settles cleanly without redundant catch-up or pulling 
 	resume = readHistory.resumeAfterDisclosureCollapse(metrics(1100, 2000, 600));
 	assert.equal(resume.following, false);
 	assert.equal(resume.shouldCatchUpSmooth, false);
+
+	// Case 4: User scrolled up slightly to reach a card header, then smooth collapse lands at the real bottom -> resumes following cleanly.
+	const settledBackToBottom = createChatScrollState(true);
+	settledBackToBottom.syncScrollTop(1400);
+	settledBackToBottom.pauseForDisclosure(metrics(1400, 2000, 600));
+	settledBackToBottom.onWheel(-120, metrics(1250, 2000, 600));
+	settledBackToBottom.onScroll(metrics(1250, 2000, 600));
+	assert.equal(settledBackToBottom.snapshot().showScrollToLatest, true);
+	resume = settledBackToBottom.resumeAfterDisclosureCollapse(
+		metrics(1100, 1700, 600),
+	);
+	assert.equal(resume.following, true);
+	assert.equal(resume.showScrollToLatest, false);
+	assert.equal(resume.shouldCatchUpSmooth, false);
 });
 
 test("opening a history session keeps pinning when soft keyboard shrinks viewport without prior scroll", () => {
@@ -244,4 +258,59 @@ test("touching or scrolling up cancels an active keyboard pin window", () => {
 
 	state.onWheel(-120, metrics(1300, 2000, 600));
 	assert.equal(state.canAutoFollow(), false);
+});
+
+test("returning to foreground pins to end when following and content grew while hidden", () => {
+	const state = createChatScrollState(true);
+	state.syncScrollTop(1400);
+
+	// Hide while pinned at bottom; new messages grow scrollHeight while hidden.
+	let vis = state.onVisibilityChange(true, metrics(1400, 2000, 600));
+	assert.equal(vis.shouldPinToEnd, false);
+	assert.equal(state.canAutoFollow(), false);
+
+	vis = state.onVisibilityChange(false, metrics(1400, 2400, 600));
+	assert.equal(vis.following, true);
+	assert.equal(vis.showScrollToLatest, false);
+	assert.equal(vis.shouldPinToEnd, true);
+
+	// If user had scrolled up to read history before hiding, keep their position.
+	state.onWheel(-120, metrics(1000, 2400, 600));
+	state.onScroll(metrics(900, 2400, 600));
+	state.onVisibilityChange(true, metrics(900, 2400, 600));
+	vis = state.onVisibilityChange(false, metrics(900, 2600, 600));
+	assert.equal(vis.following, false);
+	assert.equal(vis.showScrollToLatest, true);
+	assert.equal(vis.shouldPinToEnd, false);
+});
+
+test("disclosure pause ignores late scrollEnd, touchEnd, and inertial downward scroll at old bottom", () => {
+	const state = createChatScrollState(true);
+	state.syncScrollTop(1396);
+
+	// User clicks to expand a card while near the bottom (4px above maxOffset 1400).
+	let snap = state.pauseForDisclosure(metrics(1396, 2000, 600));
+	assert.equal(snap.following, false);
+
+	// Trailing downward inertial tick reaches old maxOffset 1400 before the panel grows.
+	snap = state.onScroll(metrics(1400, 2000, 600));
+	assert.equal(snap.following, false);
+
+	// Late touchEnd and scrollEnd also see the old bottom before layout expands.
+	snap = state.onTouchEnd(metrics(1400, 2000, 600));
+	assert.equal(snap.following, false);
+	const end = state.onScrollEnd(metrics(1400, 2000, 600));
+	assert.equal(end.following, false);
+	assert.equal(end.shouldPinToEnd, false);
+
+	// When the expanded card increases scrollHeight, resize must NOT pin to end.
+	const resize = state.onResize(metrics(1400, 2800, 600));
+	assert.equal(resize.following, false);
+	assert.equal(resize.shouldPinToEnd, false);
+	assert.equal(resize.showScrollToLatest, true);
+
+	// Manually scrolling down to the new bottom resumes following cleanly.
+	snap = state.onScroll(metrics(2195, 2800, 600));
+	assert.equal(snap.following, true);
+	assert.equal(snap.showScrollToLatest, false);
 });
