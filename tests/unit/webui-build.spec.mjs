@@ -124,9 +124,15 @@ test("the release build produces the React WebUI bundle", (t) => {
 	verifyReactWebUi(dist);
 
 	const assetsDir = path.join(dist, "assets");
-	const jsFiles = fs
-		.readdirSync(assetsDir)
-		.filter((name) => name.endsWith(".js"));
+	const assetFiles = fs.readdirSync(assetsDir);
+	const katexFonts = assetFiles.filter((name) => name.startsWith("KaTeX_"));
+	assert.ok(
+		katexFonts.length > 0 &&
+			katexFonts.every((name) => name.endsWith(".woff2")),
+		`Expected only .woff2 KaTeX fonts in dist/assets, got: ${katexFonts.join(", ")}`,
+	);
+
+	const jsFiles = assetFiles.filter((name) => name.endsWith(".js"));
 	for (const name of jsFiles) {
 		if (/^cpp-[^.]+\.js$/.test(name)) continue;
 		const size = fs.statSync(path.join(assetsDir, name)).size;

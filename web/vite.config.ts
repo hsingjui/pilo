@@ -185,11 +185,29 @@ function conditionalModulePreloadPlugin(): Plugin {
 	};
 }
 
+function katexWoff2OnlyPlugin(): Plugin {
+	return {
+		name: "pilo-katex-woff2-only",
+		enforce: "pre",
+		transform(code, id) {
+			if (!/[\\/]katex[\\/]dist[\\/]katex(?:\.min)?\.css(?:$|\?)/.test(id)) {
+				return null;
+			}
+			const next = code.replace(
+				/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\([^)]+\)/g,
+				"",
+			);
+			return next === code ? null : { code: next, map: null };
+		},
+	};
+}
+
 export default defineConfig({
 	root: webDir,
 	tsconfig: path.resolve(webDir, "tsconfig.json"),
 	base: "/",
 	plugins: [
+		katexWoff2OnlyPlugin(),
 		react(),
 		tailwindcss(),
 		conditionalModulePreloadPlugin(),
