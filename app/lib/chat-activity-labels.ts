@@ -3,10 +3,19 @@ import type {
 	AssistantActivity,
 	ToolCallActivity,
 } from "@shared/chat/chat-activity-types";
-import { isChatTodoTool } from "@shared/chat/chat-todos";
+import {
+	countChatTodos,
+	isChatTodoTool,
+	parseChatTodos,
+} from "@shared/chat/chat-todos";
+import {
+	fileBasename,
+	toolFilePath,
+	toolPreview,
+} from "@shared/chat/chat-tool-result";
 import { formatWorkDuration } from "@shared/format-duration";
 
-import { t } from "../../../app/state/i18n";
+import { t } from "../state/i18n";
 
 export function toolLabel(toolName: string): string {
 	const mcpTool = /^mcp__(.+?)__(.+)$/.exec(toolName);
@@ -71,6 +80,7 @@ export function runningToolLabel(toolName: string, isSkill = false): string {
 	}
 }
 
+/** A skill a `read` of its `SKILL.md` loads, by its directory's name. */
 export function toolSkillName(
 	activity: ToolCallActivity,
 	filePath: string | null,
@@ -90,6 +100,7 @@ export function workDurationText(durationMs: number): string {
 	});
 }
 
+/** What a group still running does now: its last running item. */
 export function runningActivityLabel(
 	activity: readonly AssistantActivity[],
 ): string {
@@ -107,6 +118,7 @@ export function runningActivityLabel(
 	return t("chat.processing");
 }
 
+/** What a finished group did, as counts. */
 export function activitySummaryLabel(
 	summary: AssistantActivitySummary,
 ): string {
@@ -125,4 +137,32 @@ export function activitySummaryLabel(
 		parts.push(t("chat.executedCommands", { count: summary.commandCount }));
 	}
 	return parts.join(" · ") || t("chat.completed");
+}
+
+export function compactToolDisplay(activity: ToolCallActivity) {
+	const filePath = toolFilePath(activity);
+	const skillName = toolSkillName(activity, filePath);
+	const todos =
+		!activity.isError && isChatTodoTool(activity.toolName)
+			? parseChatTodos(activity.args, activity.result)
+			: null;
+	const label =
+		activity.status === "running"
+			? runningToolLabel(activity.toolName, skillName !== null)
+			: skillName
+				? t("chat.skill")
+				: toolLabel(activity.toolName);
+	const rawPreview = toolPreview(activity);
+	const preview = todos
+		? t("chat.todoProgress", {
+				done: countChatTodos(todos).completed,
+				total: todos.length,
+			})
+		: (skillName ?? (filePath ? fileBasename(filePath) : rawPreview));
+	return {
+		isSkill: skillName !== null,
+		label,
+		preview,
+		tooltip: filePath ?? rawPreview,
+	};
 }

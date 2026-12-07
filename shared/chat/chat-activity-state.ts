@@ -1,5 +1,6 @@
 import type { AssistantActivity } from "@shared/chat/chat-activity-types";
 import type { ChatMessage } from "@shared/chat/conversation-types";
+import { isRecord } from "../is-record.ts";
 
 export type AssistantTextContent = {
 	id: string;
@@ -40,10 +41,6 @@ export function shouldAutoCollapseAssistantActivity(
 	currentEligible: boolean,
 ) {
 	return !previousEligible && currentEligible;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
 function toolFilePaths(activity: ToolActivity): string[] {
@@ -236,68 +233,57 @@ export function pickCompactLivePreview(
 	return { latestThought, liveActivity };
 }
 
-export type ActiveCompactSections = {
-	work: AssistantContentItem[];
-	/** The answer shown under the header, its settled work following it. */
-	trailingText: AssistantContentItem[];
-};
+export type WorkSegment =
+	| { type: "text"; id: string; text: string; isLast: boolean }
+	| {
+			type: "activity";
+			id: string;
+			items: AssistantActivity[];
+			followedByText: boolean;
+			first: boolean;
+	  };
 
-/**
- * Splits a streaming turn's content for compact output: while any activity is
- * running everything stays inside the compact work region; once activities
- * settle and trailing answer text begins streaming, that trailing text renders
- * directly underneath the compact work header. A stopped turn keeps the
- * answer it had shown outside the folded work, its settled work trailing it.
- */
-export function splitActiveCompactContent(
-	content: readonly AssistantContentItem[] | undefined,
-	live = true,
-): ActiveCompactSections {
-	const items = content ?? [];
-	if (items.length === 0) return { work: [], trailingText: [] };
-
-	const hasRunningActivity = items.some(
-		(item) => item.type !== "text" && item.status === "running",
+/** Groups visible assistant content into alternating text and contiguous activity segments. */
+export function buildWorkSegments(
+	content: readonly AssistantContentItem[],
+	followedByTextAfterContent: boolean,
+): WorkSegment[] {
+	const visible = content.filter(
+		(item) => item.type !== "text" || item.text.trim().length > 0,
 	);
-	if (hasRunningActivity) {
-		return { work: [...items], trailingText: [] };
-	}
-
-	let trailingStart = items.length;
-	for (let index = items.length - 1; index >= 0; index -= 1) {
-		if (items[index]?.type !== "text") break;
-		trailingStart = index;
-	}
-	if (trailingStart === 0 || trailingStart === items.length) {
-		return { work: [...items], trailingText: [] };
-	}
-
-	const trailingText = items.slice(trailingStart) as AssistantTextContent[];
-	const hasVisibleTrailingText = trailingText.some(
-		(item) => item.text.trim().length > 0,
-	);
-	if (!hasVisibleTrailingText) {
-		return { work: [...items], trailingText: [] };
-	}
-
-	// A stopped turn keeps its answer text, and any settled work after it,
-	// below the header: the work before the answer is what folds.
-	if (!live) {
-		let answerStart = trailingStart;
-		while (answerStart > 0 && items[answerStart - 1]?.type !== "text") {
-			answerStart -= 1;
+	const segments: WorkSegment[] = [];
+	let first = true;
+	for (let index = 0; index < visible.length; index += 1) {
+		const item = visible[index];
+		if (item.type === "text") {
+			segments.push({
+				type: "text",
+				id: item.id,
+				text: item.text,
+				isLast: index === visible.length - 1,
+			});
+			continue;
 		}
-		if (answerStart === 0) return { work: [...items], trailingText: [] };
-		return {
-			work: items.slice(0, answerStart),
-			trailingText: items.slice(answerStart),
-		};
+		const items: AssistantActivity[] = [];
+		const start = index;
+		while (index < visible.length && visible[index].type !== "text") {
+			items.push(visible[index] as AssistantActivity);
+			index += 1;
+		}
+		index -= 1;
+		const next = visible[index + 1];
+		segments.push({
+			type: "activity",
+			id: items[0]?.id ?? `activity-${start}`,
+			items,
+			followedByText:
+				next?.type === "text" ||
+				(index === visible.length - 1 && followedByTextAfterContent),
+			first,
+		});
+		first = false;
 	}
-
-	return {
-		work: items.slice(0, trailingStart),
-		trailingText,
-	};
+	return segments;
 }
 
 export function getAssistantActivities(

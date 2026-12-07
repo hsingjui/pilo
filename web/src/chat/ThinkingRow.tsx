@@ -7,7 +7,7 @@ import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Button, Collapsible } from "../ui";
 import { MarkdownText } from "./MarkdownText";
-import { workDurationText } from "./chat-activity-labels";
+import { workDurationText } from "../../../app/lib/chat-activity-labels";
 import { chatThinkingExpansionKey, useChatDisclosure } from "./chat-expansion";
 import { LARGE_TEXT_PREVIEW_CHARS } from "./chat-types";
 

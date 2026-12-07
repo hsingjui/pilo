@@ -26,7 +26,7 @@ import {
 	CompactWorkHeader,
 	splitCompactCompletedContent,
 } from "./CompactActivity";
-import { workDurationText } from "./chat-activity-labels";
+import { workDurationText } from "../../../app/lib/chat-activity-labels";
 import type { ChatWorkPreferences } from "./chat-types";
 
 const STALLED_PREFIX = "PILO_STREAM_STALLED:";

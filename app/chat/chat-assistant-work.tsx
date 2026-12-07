@@ -1,9 +1,10 @@
 import { computed, Scroll, Text, untracked, View } from "nsh";
 import { Collapsible } from "nsh/base";
 
-import type {
-	AssistantContentDisplaySections,
-	AssistantContentItem,
+import {
+	buildWorkSegments,
+	type AssistantContentDisplaySections,
+	type AssistantContentItem,
 } from "@shared/chat/chat-activity-state";
 import type { AssistantActivity } from "@shared/chat/chat-activity-types";
 
@@ -35,54 +36,6 @@ import {
 	readingTextStyle,
 } from "./chat-reading-font";
 
-/** A reply's content as it shows: each text, and each run of work between. */
-type WorkSegment =
-	| { type: "text"; id: string; text: string }
-	| {
-			type: "activity";
-			id: string;
-			items: AssistantActivity[];
-			followedByText: boolean;
-			first: boolean;
-	  };
-
-function workSegments(
-	content: readonly AssistantContentItem[],
-	followedByTextAfterContent: boolean,
-): WorkSegment[] {
-	const visible = content.filter(
-		(item) => item.type !== "text" || item.text.trim().length > 0,
-	);
-	const segments: WorkSegment[] = [];
-	let first = true;
-	for (let index = 0; index < visible.length; index += 1) {
-		const item = visible[index];
-		if (item.type === "text") {
-			segments.push({ type: "text", id: item.id, text: item.text });
-			continue;
-		}
-		const items: AssistantActivity[] = [];
-		const start = index;
-		while (index < visible.length && visible[index].type !== "text") {
-			items.push(visible[index] as AssistantActivity);
-			index += 1;
-		}
-		index -= 1;
-		const next = visible[index + 1];
-		segments.push({
-			type: "activity",
-			id: items[0]?.id ?? `activity-${start}`,
-			items,
-			followedByText:
-				next?.type === "text" ||
-				(index === visible.length - 1 && followedByTextAfterContent),
-			first,
-		});
-		first = false;
-	}
-	return segments;
-}
-
 interface WorkContext {
 	message: () => AssistantChatMessage;
 	expansion: ChatExpansion;
@@ -101,7 +54,7 @@ function WorkSegments(
 	},
 ) {
 	const segments = computed(() =>
-		workSegments(
+		buildWorkSegments(
 			props.content(),
 			props.followedByTextAfterContent?.() ?? false,
 		),
@@ -224,7 +177,7 @@ function WorkedRegion(
 					expansion.setOpen(key(), !wasOpen);
 					if (!wasOpen) return;
 					const messageId = props.message().id;
-					for (const segment of workSegments(props.content(), false)) {
+					for (const segment of buildWorkSegments(props.content(), false)) {
 						if (segment.type !== "activity") continue;
 						expansion.collapseActivityDetails(
 							messageId,

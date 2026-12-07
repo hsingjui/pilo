@@ -453,6 +453,11 @@ spacing, type sizes, or control heights.
   exception to the general 44px mobile floor to keep tool-heavy transcripts
   dense; do not restore `pointer-coarse:min-h-11` as an accessibility fix.
   Preserve keyboard activation, focus-visible rings and `aria-expanded`.
+- In WebUI, `CompactActivityScroll` forwards nested opens to pause end following,
+  but does not forward nested closes or their completion to the outer scroll
+  controller. Panel shrinkage inside a capped scroller is not outer row shrinkage.
+  When verifying in a browser, toggle a long nested detail and confirm outer
+  `scrollTop` stays fixed throughout when the inner viewport height is unchanged.
 - `ChatImageViewport` anchors Ctrl-wheel zoom to the cursor and touch pinch to
   the gesture midpoint. Ordinary wheel pans only a zoomed image; double-click
   toggles zoom/reset. Pointer capture retargets click/double-click events to the

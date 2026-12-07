@@ -42,7 +42,10 @@ import { useMemo, useRef } from "react";
 import { appLocale, t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Collapsible } from "../ui";
-import { toolLabel, toolSkillName } from "./chat-activity-labels";
+import {
+	toolLabel,
+	toolSkillName,
+} from "../../../app/lib/chat-activity-labels";
 import { chatToolExpansionKey, useChatDisclosure } from "./chat-expansion";
 
 const FILE_OPENABLE_TOOLS = new Set([

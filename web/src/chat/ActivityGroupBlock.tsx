@@ -17,7 +17,7 @@ import {
 	activitySummaryLabel,
 	runningActivityLabel,
 	workDurationText,
-} from "./chat-activity-labels";
+} from "../../../app/lib/chat-activity-labels";
 import { useChatDisclosure } from "./chat-expansion";
 import type { ChatWorkPreferences } from "./chat-types";
 

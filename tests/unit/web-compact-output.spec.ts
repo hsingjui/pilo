@@ -28,7 +28,7 @@ import {
 	CompactWorkHeader,
 	splitCompactCompletedContent,
 } from "../../web/src/chat/CompactActivity.tsx";
-import { runningToolLabel } from "../../web/src/chat/chat-activity-labels.ts";
+import { runningToolLabel } from "../../app/lib/chat-activity-labels.ts";
 
 function fakeTranscriptStore(state: ChatTranscriptState): ChatTranscriptStore {
 	return {

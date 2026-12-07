@@ -18,32 +18,21 @@ import {
 	type AssistantContentDisplaySections,
 	type AssistantContentItem,
 } from "@shared/chat/chat-activity-state";
-import type {
-	AssistantActivity,
-	ToolCallActivity,
-} from "@shared/chat/chat-activity-types";
-import {
-	fileBasename,
-	toolFilePath,
-	toolPreview,
-} from "@shared/chat/chat-tool-result";
-import {
-	countChatTodos,
-	isChatTodoTool,
-	parseChatTodos,
-} from "@shared/chat/chat-todos";
+import type { AssistantActivity } from "@shared/chat/chat-activity-types";
 
+import {
+	activitySummaryLabel,
+	compactToolDisplay,
+	workDurationText,
+} from "../../../app/lib/chat-activity-labels";
 import { t } from "../../../app/state/i18n";
 import { useSignal } from "../reactive/react";
 import { Collapsible } from "../ui/collapsible";
 import {
-	activitySummaryLabel,
-	runningToolLabel,
-	toolLabel,
-	toolSkillName,
-	workDurationText,
-} from "./chat-activity-labels";
-import { useChatDisclosure } from "./chat-expansion";
+	ChatDisclosureContext,
+	type ChatDisclosureContextValue,
+	useChatDisclosure,
+} from "./chat-expansion";
 
 const TICKER_PREVIEW_CHARS = 8_000;
 
@@ -112,34 +101,6 @@ export function AgentActivityIndicator({
 	);
 }
 
-function compactToolDisplay(activity: ToolCallActivity) {
-	const filePath = toolFilePath(activity);
-	const skillName = toolSkillName(activity, filePath);
-	const todos =
-		!activity.isError && isChatTodoTool(activity.toolName)
-			? parseChatTodos(activity.args, activity.result)
-			: null;
-	const label =
-		activity.status === "running"
-			? runningToolLabel(activity.toolName, skillName !== null)
-			: skillName
-				? t("chat.skill")
-				: toolLabel(activity.toolName);
-	const rawPreview = toolPreview(activity);
-	const preview = todos
-		? t("chat.todoProgress", {
-				done: countChatTodos(todos).completed,
-				total: todos.length,
-			})
-		: (skillName ?? (filePath ? fileBasename(filePath) : rawPreview));
-	return {
-		isSkill: skillName !== null,
-		label,
-		preview,
-		tooltip: filePath ?? rawPreview,
-	};
-}
-
 /** The turn clock while streaming, or the work summary once finished. */
 export function CompactWorkHeader({
 	streaming,
@@ -200,6 +161,29 @@ export function CompactWorkHeader({
 			{failed ? (
 				<CircleAlert className="size-3.5 shrink-0 text-destructive" />
 			) : null}
+		</div>
+	);
+}
+
+export function CompactActivityScroll({ children }: { children: ReactNode }) {
+	const { expansion, onDisclosure } = useChatDisclosure();
+	const disclosure = useMemo<ChatDisclosureContextValue>(
+		() => ({
+			expansion,
+			onDisclosure: (expanding, options) => {
+				// A closing panel shrinks this capped scroller’s content, not
+				// necessarily the outer list. Let its actual layout settle naturally.
+				if (expanding) onDisclosure(true, options);
+			},
+			onDisclosureSettled: () => undefined,
+		}),
+		[expansion, onDisclosure],
+	);
+	return (
+		<div className="scrollbar-pro mt-0.5 max-h-80 overflow-y-auto px-1 pr-2 pb-0.5">
+			<ChatDisclosureContext.Provider value={disclosure}>
+				{children}
+			</ChatDisclosureContext.Provider>
 		</div>
 	);
 }
@@ -396,9 +380,7 @@ export function CompactActivityGroup({
 					onDisclosureSettled();
 				}}
 			>
-				<div className="scrollbar-pro mt-0.5 max-h-80 overflow-y-auto px-1 pr-2 pb-0.5">
-					{renderItems()}
-				</div>
+				<CompactActivityScroll>{renderItems()}</CompactActivityScroll>
 			</Collapsible>
 		</div>
 	);

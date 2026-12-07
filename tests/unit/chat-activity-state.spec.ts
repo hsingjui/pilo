@@ -12,7 +12,6 @@ import {
 	reconcileAssistantTextContent,
 	shouldAutoCollapseAssistantActivity,
 	shouldInitiallyOpenAssistantActivity,
-	splitActiveCompactContent,
 	splitAssistantContentForDisplay,
 	startAssistantThinkingContent,
 	summarizeAssistantActivity,
@@ -617,42 +616,4 @@ test("pickCompactLivePreview pairs the latest thinking line with the live activi
 	]);
 	assert.equal(toolOnly.latestThought, null);
 	assert.equal(toolOnly.liveActivity?.id, "t-1");
-});
-
-test("splitActiveCompactContent keeps everything in work while tools run and exposes trailing streaming text once settled", () => {
-	const runningContent: AssistantContentItem[] = [
-		{ id: "th-1", type: "thinking", text: "Plan", status: "complete" },
-		{ id: "txt-1", type: "text", text: "Checking file." },
-		{ id: "t-1", type: "tool", toolName: "bash", status: "running" },
-	];
-	assert.deepEqual(splitActiveCompactContent(runningContent), {
-		work: runningContent,
-		trailingText: [],
-	});
-
-	const trailingContent: AssistantContentItem[] = [
-		{ id: "th-1", type: "thinking", text: "Plan", status: "complete" },
-		{ id: "txt-1", type: "text", text: "Checking file." },
-		{ id: "t-1", type: "tool", toolName: "bash", status: "complete" },
-		{ id: "txt-2", type: "text", text: "Streaming answer..." },
-	];
-	const split = splitActiveCompactContent(trailingContent);
-	assert.deepEqual(
-		split.work.map((item) => item.id),
-		["th-1", "txt-1", "t-1"],
-	);
-	assert.deepEqual(
-		split.trailingText.map((item) => item.id),
-		["txt-2"],
-	);
-
-	// Whitespace-only trailing text stays inside work until visible text arrives.
-	const whitespaceTrailing: AssistantContentItem[] = [
-		{ id: "t-1", type: "tool", toolName: "bash", status: "complete" },
-		{ id: "txt-blank", type: "text", text: "  \n" },
-	];
-	assert.deepEqual(splitActiveCompactContent(whitespaceTrailing), {
-		work: whitespaceTrailing,
-		trailingText: [],
-	});
 });

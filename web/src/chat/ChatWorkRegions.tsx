@@ -1,4 +1,7 @@
-import type { AssistantContentItem } from "@shared/chat/chat-activity-state";
+import {
+	buildWorkSegments,
+	type AssistantContentItem,
+} from "@shared/chat/chat-activity-state";
 import type { AssistantActivity } from "@shared/chat/chat-activity-types";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { ChevronRight } from "lucide-react";
@@ -9,63 +12,15 @@ import { useSignal } from "../reactive/react";
 import { Collapsible } from "../ui";
 import { ActivityGroupBlock, ActivityItemsList } from "./ActivityGroupBlock";
 import { ToolIcon } from "./ChatToolActivity";
-import { CompactActivityGroup, CompactWorkHeader } from "./CompactActivity";
+import {
+	CompactActivityGroup,
+	CompactActivityScroll,
+	CompactWorkHeader,
+} from "./CompactActivity";
 import { MarkdownText } from "./MarkdownText";
-import { workDurationText } from "./chat-activity-labels";
+import { workDurationText } from "../../../app/lib/chat-activity-labels";
 import { useChatDisclosure, type WebChatExpansion } from "./chat-expansion";
 import type { ChatWorkPreferences } from "./chat-types";
-
-type WorkSegment =
-	| { kind: "text"; id: string; text: string; isLast: boolean }
-	| {
-			kind: "activity";
-			id: string;
-			items: AssistantActivity[];
-			followedByText: boolean;
-			first: boolean;
-	  };
-
-function buildWorkSegments(
-	items: readonly AssistantContentItem[],
-	followedByTextAfterContent: boolean,
-): WorkSegment[] {
-	const visible = items.filter(
-		(item) => item.type !== "text" || item.text.trim().length > 0,
-	);
-	const segments: WorkSegment[] = [];
-	let first = true;
-	for (let i = 0; i < visible.length; i += 1) {
-		const item = visible[i];
-		if (item.type === "text") {
-			segments.push({
-				kind: "text",
-				id: item.id,
-				text: item.text,
-				isLast: i === visible.length - 1,
-			});
-			continue;
-		}
-		const group: AssistantActivity[] = [];
-		const start = i;
-		while (i < visible.length && visible[i].type !== "text") {
-			group.push(visible[i] as AssistantActivity);
-			i += 1;
-		}
-		i -= 1;
-		const next = visible[i + 1];
-		segments.push({
-			kind: "activity",
-			id: group[0]?.id ?? `activity-${start}`,
-			items: group,
-			followedByText:
-				next?.type === "text" ||
-				(i === visible.length - 1 && followedByTextAfterContent),
-			first,
-		});
-		first = false;
-	}
-	return segments;
-}
 
 export function WorkSegmentsView({
 	messageId,
@@ -100,7 +55,7 @@ export function WorkSegmentsView({
 		>
 			{segments.map((segment) => {
 				const segmentScopeKey = `${messageId}:${segment.id}`;
-				return segment.kind === "text" ? (
+				return segment.type === "text" ? (
 					<MarkdownText
 						key={segment.id}
 						text={segment.text}
@@ -167,7 +122,7 @@ function hasExpandedWorkDetails(
 	}
 	return buildWorkSegments(content, false).some(
 		(segment) =>
-			segment.kind === "activity" &&
+			segment.type === "activity" &&
 			expansion.hasUserExpandedActivity(
 				messageId,
 				`${messageId}:${segment.id}`,
@@ -183,7 +138,7 @@ function collapseWorkDetails(
 ): void {
 	expansion.collapseActivityDetails(messageId, content, messageId);
 	for (const segment of buildWorkSegments(content, false)) {
-		if (segment.kind !== "activity") continue;
+		if (segment.type !== "activity") continue;
 		const segmentScopeKey = `${messageId}:${segment.id}`;
 		expansion.collapseActivityDetails(
 			messageId,
@@ -306,7 +261,7 @@ export function CompactCompletedRegion({
 					onDisclosureSettled();
 				}}
 			>
-				<div className="scrollbar-pro mt-0.5 max-h-80 overflow-y-auto px-1 pr-2 pb-0.5">
+				<CompactActivityScroll>
 					<WorkSegmentsView
 						messageId={messageId}
 						content={work}
@@ -316,7 +271,7 @@ export function CompactCompletedRegion({
 						onPreviewImage={onPreviewImage}
 						onOpenFile={onOpenFile}
 					/>
-				</div>
+				</CompactActivityScroll>
 			</Collapsible>
 		</div>
 	);

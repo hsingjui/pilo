@@ -27,16 +27,6 @@ import type {
 	ThinkingActivity,
 	ToolCallActivity,
 } from "@shared/chat/chat-activity-types";
-import {
-	fileBasename,
-	toolFilePath,
-	toolPreview,
-} from "@shared/chat/chat-tool-result";
-import {
-	countChatTodos,
-	isChatTodoTool,
-	parseChatTodos,
-} from "@shared/chat/chat-todos";
 
 import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
@@ -44,10 +34,8 @@ import { collapsibleRevealProps, useMountedCollapsible } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import {
 	activitySummaryLabel,
-	runningToolLabel,
+	compactToolDisplay as buildCompactToolDisplay,
 	toolIconName,
-	toolLabel,
-	toolSkillName,
 	workDurationText,
 } from "./chat-activity-labels";
 import { ChatActivityDot } from "./chat-agent-activity";
@@ -73,30 +61,12 @@ const tickerEaseOut: Easing = [0.22, 1, 0.36, 1];
 const TICKER_PREVIEW_CHARS = 8_000;
 
 function compactToolDisplay(activity: ToolCallActivity) {
-	const filePath = toolFilePath(activity);
-	const skillName = toolSkillName(activity, filePath);
-	const todos =
-		!activity.isError && isChatTodoTool(activity.toolName)
-			? parseChatTodos(activity.args, activity.result)
-			: null;
-	const label =
-		activity.status === "running"
-			? runningToolLabel(activity.toolName, skillName !== null)
-			: skillName
-				? t("chat.skill")
-				: toolLabel(activity.toolName);
-	const rawPreview = toolPreview(activity);
-	const preview = todos
-		? t("chat.todoProgress", {
-				done: countChatTodos(todos).completed,
-				total: todos.length,
-			})
-		: (skillName ?? (filePath ? fileBasename(filePath) : rawPreview));
+	const display = buildCompactToolDisplay(activity);
 	return {
-		icon: toolIconName(activity.toolName, skillName !== null),
-		label,
-		preview,
-		tooltip: filePath ?? rawPreview,
+		icon: toolIconName(activity.toolName, display.isSkill),
+		label: display.label,
+		preview: display.preview,
+		tooltip: display.tooltip,
 	};
 }
 
