@@ -112,7 +112,10 @@ export function WorkspaceComposerDock({
 			}}
 		>
 			<div className={COMPOSER_DOCK_INNER_CLASS}>
-				<div className="relative mx-auto w-full max-w-[var(--conversation-max-width)]">
+				<div
+					data-chat-composer-dock=""
+					className="relative mx-auto w-full max-w-[var(--conversation-max-width)]"
+				>
 					{showConnectionBanner ? (
 						<WorkspaceConnectionBanner
 							connState={connState}

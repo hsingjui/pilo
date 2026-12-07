@@ -1,4 +1,4 @@
-import { signal } from "@pilo-reactive";
+import { batch, signal } from "@pilo-reactive";
 import {
 	computeMobileViewportLayout,
 	resolveKeyboardBaselineHeight,
@@ -6,6 +6,7 @@ import {
 
 const DESKTOP_BREAKPOINT_PX = 1024;
 const BLUR_SHRINK_HOLD_MS = 400;
+const KEYBOARD_MOTION_CLEAR_MS = 240;
 
 export const isDesktopViewport = signal<boolean>(
 	typeof window !== "undefined"
@@ -50,8 +51,36 @@ export function initWebViewportController(): () => void {
 	let lastHeight = window.innerHeight;
 	let blurHoldUntil = 0;
 	let blurHoldTimer: ReturnType<typeof setTimeout> | null = null;
+	let keyboardMotionTimer: ReturnType<typeof setTimeout> | null = null;
 	let composerHadSoftKeyboard = false;
+	let composerKeyboardActive = false;
+	let hasSynced = false;
 	let rafId = 0;
+
+	const clearKeyboardMotion = () => {
+		if (keyboardMotionTimer) {
+			clearTimeout(keyboardMotionTimer);
+			keyboardMotionTimer = null;
+		}
+		delete document.documentElement.dataset.keyboardMotion;
+	};
+
+	const triggerKeyboardMotion = (opening: boolean) => {
+		if (
+			window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
+			false
+		) {
+			return;
+		}
+		clearKeyboardMotion();
+		document.documentElement.dataset.keyboardMotion = opening
+			? "open"
+			: "close";
+		keyboardMotionTimer = setTimeout(() => {
+			keyboardMotionTimer = null;
+			delete document.documentElement.dataset.keyboardMotion;
+		}, KEYBOARD_MOTION_CLEAR_MS);
+	};
 
 	const sync = () => {
 		const width = window.innerWidth;
@@ -70,6 +99,7 @@ export function initWebViewportController(): () => void {
 		const editableFocused = isEditableElement(document.activeElement);
 		const widthChanged = Math.abs(width - lastWidth) > 1;
 		lastWidth = width;
+		const prevKeyboardOpen = keyboardOpen();
 
 		keyboardBaselineHeight = resolveKeyboardBaselineHeight({
 			previousBaseline: keyboardBaselineHeight,
@@ -77,7 +107,7 @@ export function initWebViewportController(): () => void {
 			viewportHeight,
 			widthChanged,
 			editableFocused,
-			keyboardWasOpen: keyboardOpen(),
+			keyboardWasOpen: prevKeyboardOpen,
 		});
 
 		const layout = computeMobileViewportLayout({
@@ -105,12 +135,20 @@ export function initWebViewportController(): () => void {
 			0,
 			Math.round(keyboardBaselineHeight - effectiveHeight),
 		);
+		const composerEditableFocused =
+			editableFocused &&
+			Boolean(document.activeElement?.closest("[data-chat-composer-region]"));
 		if (layout.keyboardOpen && editableFocused) {
-			composerHadSoftKeyboard = true;
+			composerKeyboardActive = composerEditableFocused;
+			if (composerEditableFocused) {
+				composerHadSoftKeyboard = true;
+			}
 		}
-		keyboardOpen.set(layout.keyboardOpen);
-		keyboardInsetPx.set(layout.keyboardOpen ? inset : 0);
-		availableHeightPx.set(effectiveHeight);
+		batch(() => {
+			keyboardOpen.set(layout.keyboardOpen);
+			keyboardInsetPx.set(layout.keyboardOpen ? inset : 0);
+			availableHeightPx.set(effectiveHeight);
+		});
 
 		const rootStyle = document.documentElement.style;
 		rootStyle.setProperty(
@@ -140,6 +178,26 @@ export function initWebViewportController(): () => void {
 				appRoot.style.height = "";
 			}
 		}
+
+		if (
+			hasSynced &&
+			!desktop &&
+			!widthChanged &&
+			prevKeyboardOpen !== layout.keyboardOpen
+		) {
+			if (layout.keyboardOpen) {
+				composerKeyboardActive = composerEditableFocused;
+				if (composerKeyboardActive) {
+					triggerKeyboardMotion(true);
+				}
+			} else if (composerKeyboardActive) {
+				composerKeyboardActive = false;
+				triggerKeyboardMotion(false);
+			}
+		} else if (!layout.keyboardOpen) {
+			composerKeyboardActive = false;
+		}
+		hasSynced = true;
 
 		if (layout.shouldResetScroll) {
 			window.scrollTo(0, 0);
@@ -201,6 +259,7 @@ export function initWebViewportController(): () => void {
 	return () => {
 		if (rafId) cancelAnimationFrame(rafId);
 		if (blurHoldTimer) clearTimeout(blurHoldTimer);
+		clearKeyboardMotion();
 		window.removeEventListener("resize", scheduleSync);
 		window.removeEventListener("orientationchange", scheduleSync);
 		window.visualViewport?.removeEventListener("resize", scheduleSync);

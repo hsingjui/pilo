@@ -25,7 +25,7 @@ export interface ChatScrollState {
 	snapshot(): ChatScrollSnapshot;
 	canAutoFollow(): boolean;
 	resetForSession(initiallyFollowing?: boolean): ChatScrollSnapshot;
-	startProgrammaticScrollToEnd(): ChatScrollSnapshot;
+	startProgrammaticScrollToEnd(smooth?: boolean): ChatScrollSnapshot;
 	syncScrollTop(scrollTop: number): void;
 	pauseForDisclosure(metrics: ChatScrollElementLike): ChatScrollSnapshot;
 	resumeAfterDisclosureCollapse(
@@ -40,7 +40,7 @@ export interface ChatScrollState {
 	onTouchEnd(metrics: ChatScrollElementLike): ChatScrollSnapshot;
 	onWheel(deltaY: number, metrics: ChatScrollElementLike): ChatScrollSnapshot;
 	onScroll(metrics: ChatScrollElementLike): ChatScrollSnapshot;
-	onScrollEnd(metrics: ChatScrollElementLike): ChatScrollSnapshot;
+	onScrollEnd(metrics: ChatScrollElementLike): ChatScrollResizeResult;
 	onResize(metrics: ChatScrollElementLike): ChatScrollResizeResult;
 }
 
@@ -100,7 +100,9 @@ export function createChatScrollState(
 	let showScrollToLatest = false;
 	let touchActive = false;
 	let programmaticScrollToEnd = false;
+	let smoothProgrammaticScroll = false;
 	let lastScrollTop: number | null = null;
+	let lastClientHeight: number | null = null;
 	let wasFollowingBeforeDisclosure = false;
 	let hiddenSuspended = false;
 	let wasFollowingBeforeHide = initiallyFollowing;
@@ -115,9 +117,9 @@ export function createChatScrollState(
 		snapshot,
 
 		canAutoFollow() {
-			if (hiddenSuspended) return false;
+			if (hiddenSuspended || touchActive) return false;
 			if (Date.now() < keyboardPinUntilMs) return true;
-			return following && !touchActive;
+			return following;
 		},
 
 		resetForSession(nextFollowing = true) {
@@ -125,17 +127,20 @@ export function createChatScrollState(
 			showScrollToLatest = !nextFollowing;
 			touchActive = false;
 			programmaticScrollToEnd = nextFollowing;
+			smoothProgrammaticScroll = false;
 			lastScrollTop = null;
+			lastClientHeight = null;
 			wasFollowingBeforeDisclosure = false;
 			hiddenSuspended = false;
 			keyboardPinUntilMs = 0;
 			return snapshot();
 		},
 
-		startProgrammaticScrollToEnd() {
+		startProgrammaticScrollToEnd(smooth = false) {
 			following = true;
 			showScrollToLatest = false;
 			programmaticScrollToEnd = true;
+			smoothProgrammaticScroll = smooth;
 			wasFollowingBeforeDisclosure = false;
 			return snapshot();
 		},
@@ -149,8 +154,11 @@ export function createChatScrollState(
 				wasFollowingBeforeDisclosure = true;
 			}
 			programmaticScrollToEnd = false;
+			smoothProgrammaticScroll = false;
+			keyboardPinUntilMs = 0;
 			following = false;
 			lastScrollTop = metrics.scrollTop;
+			lastClientHeight = metrics.clientHeight;
 			showScrollToLatest = shouldShowChatScrollToLatest(
 				metrics,
 				showScrollToLatest,
@@ -160,6 +168,7 @@ export function createChatScrollState(
 
 		resumeAfterDisclosureCollapse(metrics) {
 			lastScrollTop = metrics.scrollTop;
+			lastClientHeight = metrics.clientHeight;
 			if (wasFollowingBeforeDisclosure) {
 				wasFollowingBeforeDisclosure = false;
 				following = true;
@@ -168,6 +177,7 @@ export function createChatScrollState(
 				const needsCatchUp =
 					maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
 				programmaticScrollToEnd = needsCatchUp;
+				smoothProgrammaticScroll = needsCatchUp;
 				return { ...snapshot(), shouldCatchUpSmooth: needsCatchUp };
 			}
 			showScrollToLatest = shouldShowChatScrollToLatest(
@@ -177,7 +187,7 @@ export function createChatScrollState(
 			return { ...snapshot(), shouldCatchUpSmooth: false };
 		},
 
-		pinForKeyboard(durationMs = 450) {
+		pinForKeyboard(durationMs = 800) {
 			if (following) {
 				keyboardPinUntilMs = Date.now() + durationMs;
 			}
@@ -193,6 +203,7 @@ export function createChatScrollState(
 			following = wasFollowingBeforeHide;
 			if (metrics) {
 				lastScrollTop = metrics.scrollTop;
+				lastClientHeight = metrics.clientHeight;
 				showScrollToLatest = following
 					? false
 					: shouldShowChatScrollToLatest(metrics, showScrollToLatest);
@@ -203,6 +214,8 @@ export function createChatScrollState(
 		onTouchStart(scrollTop) {
 			touchActive = true;
 			programmaticScrollToEnd = false;
+			smoothProgrammaticScroll = false;
+			keyboardPinUntilMs = 0;
 			if (scrollTop !== undefined) {
 				lastScrollTop = scrollTop;
 			}
@@ -211,6 +224,7 @@ export function createChatScrollState(
 		onTouchEnd(metrics) {
 			touchActive = false;
 			lastScrollTop = metrics.scrollTop;
+			lastClientHeight = metrics.clientHeight;
 			if (isWithinHideThreshold(metrics)) {
 				following = true;
 				showScrollToLatest = false;
@@ -219,8 +233,11 @@ export function createChatScrollState(
 		},
 
 		onWheel(deltaY, metrics) {
+			lastClientHeight = metrics.clientHeight;
 			if (deltaY < 0 && metrics.scrollTop > 0) {
 				programmaticScrollToEnd = false;
+				smoothProgrammaticScroll = false;
+				keyboardPinUntilMs = 0;
 				wasFollowingBeforeDisclosure = false;
 				following = false;
 				showScrollToLatest = shouldShowChatScrollToLatest(
@@ -242,17 +259,20 @@ export function createChatScrollState(
 				prevScrollTop !== null &&
 				metrics.scrollTop > prevScrollTop + SCROLL_DIRECTION_EPSILON_PX;
 			lastScrollTop = metrics.scrollTop;
+			lastClientHeight = metrics.clientHeight;
 
 			if (maxOffset <= 0) {
 				following = true;
 				showScrollToLatest = false;
 				programmaticScrollToEnd = false;
+				smoothProgrammaticScroll = false;
 				return snapshot();
 			}
 
 			if (programmaticScrollToEnd && !touchActive && !scrolledUp) {
 				if (isWithinHideThreshold(metrics)) {
 					programmaticScrollToEnd = false;
+					smoothProgrammaticScroll = false;
 				}
 				following = true;
 				showScrollToLatest = false;
@@ -261,10 +281,12 @@ export function createChatScrollState(
 
 			if (scrolledUp) {
 				programmaticScrollToEnd = false;
+				smoothProgrammaticScroll = false;
 				if (
 					touchActive ||
 					distanceFromBottom >= CHAT_FOLLOW_BOTTOM_THRESHOLD_PX
 				) {
+					keyboardPinUntilMs = 0;
 					wasFollowingBeforeDisclosure = false;
 					following = false;
 				}
@@ -314,15 +336,25 @@ export function createChatScrollState(
 		},
 
 		onScrollEnd(metrics) {
+			const wasProgrammatic = programmaticScrollToEnd;
 			programmaticScrollToEnd = false;
+			smoothProgrammaticScroll = false;
 			lastScrollTop = metrics.scrollTop;
-			if (touchActive) return snapshot();
+			lastClientHeight = metrics.clientHeight;
+			if (touchActive) return { ...snapshot(), shouldPinToEnd: false };
 
 			const maxOffset = getChatScrollMaxOffset(metrics);
 			if (maxOffset <= 0) {
 				following = true;
 				showScrollToLatest = false;
-				return snapshot();
+				return { ...snapshot(), shouldPinToEnd: false };
+			}
+
+			if (wasProgrammatic && following) {
+				showScrollToLatest = false;
+				const shouldPinToEnd =
+					maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
+				return { ...snapshot(), shouldPinToEnd };
 			}
 
 			const nextShow = shouldShowChatScrollToLatest(
@@ -331,28 +363,41 @@ export function createChatScrollState(
 			);
 			showScrollToLatest = nextShow;
 			if (nextShow) {
+				keyboardPinUntilMs = 0;
 				following = false;
 			} else if (isWithinHideThreshold(metrics)) {
 				following = true;
 			}
-			return snapshot();
+			return { ...snapshot(), shouldPinToEnd: false };
 		},
 
 		onResize(metrics) {
+			const viewportShrank =
+				lastClientHeight !== null &&
+				metrics.clientHeight < lastClientHeight - SCROLL_DIRECTION_EPSILON_PX;
+			lastClientHeight = metrics.clientHeight;
+
 			const maxOffset = getChatScrollMaxOffset(metrics);
 			if (maxOffset <= 0) {
 				following = true;
 				showScrollToLatest = false;
 				programmaticScrollToEnd = false;
+				smoothProgrammaticScroll = false;
 				lastScrollTop = 0;
 				return { ...snapshot(), shouldPinToEnd: false };
 			}
 
 			if (following && !touchActive) {
 				showScrollToLatest = false;
+				const allowPin =
+					!smoothProgrammaticScroll ||
+					viewportShrank ||
+					Date.now() < keyboardPinUntilMs;
 				const shouldPinToEnd =
-					(!programmaticScrollToEnd || Date.now() < keyboardPinUntilMs) &&
-					maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
+					allowPin && maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
+				if (shouldPinToEnd) {
+					smoothProgrammaticScroll = false;
+				}
 				return { ...snapshot(), shouldPinToEnd };
 			}
 

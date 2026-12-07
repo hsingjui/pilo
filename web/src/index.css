@@ -152,6 +152,8 @@
 	--pilo-ui-text-base: 16px;
 	--ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 	--ease-exit: cubic-bezier(0.4, 0, 1, 1);
+	--ease-keyboard: cubic-bezier(0.22, 1, 0.36, 1);
+	--dur-keyboard: 200ms;
 	--dur-surface-in: 160ms;
 	--dur-surface-out: 110ms;
 	--dur-modal-in: 190ms;
@@ -829,6 +831,34 @@
 
 .context-usage-update-spin {
 	animation: context-usage-update-spin 600ms var(--ease) both;
+}
+
+@keyframes pilo-keyboard-settle-open {
+	from {
+		transform: translate3d(0, 8px, 0);
+	}
+	to {
+		transform: translate3d(0, 0, 0);
+	}
+}
+
+@keyframes pilo-keyboard-settle-close {
+	from {
+		transform: translate3d(0, -8px, 0);
+	}
+	to {
+		transform: translate3d(0, 0, 0);
+	}
+}
+
+:root[data-keyboard-motion="open"] [data-chat-composer-dock] {
+	animation: pilo-keyboard-settle-open var(--dur-keyboard, 200ms)
+		var(--ease-keyboard) both;
+}
+
+:root[data-keyboard-motion="close"] [data-chat-composer-dock] {
+	animation: pilo-keyboard-settle-close var(--dur-keyboard, 200ms)
+		var(--ease-keyboard) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -174,3 +174,74 @@ test("disclosure collapse settles cleanly without redundant catch-up or pulling 
 	assert.equal(resume.following, false);
 	assert.equal(resume.shouldCatchUpSmooth, false);
 });
+
+test("opening a history session keeps pinning when soft keyboard shrinks viewport without prior scroll", () => {
+	const state = createChatScrollState(true);
+	// Opening a short history session leaves programmaticScrollToEnd=true because no scroll event fired.
+	state.resetForSession(true);
+
+	// Soft keyboard shrinks viewport from 600 to 340, making the 520px conversation overflow.
+	const resize = state.onResize(metrics(0, 520, 340));
+	assert.equal(resize.following, true);
+	assert.equal(resize.shouldPinToEnd, true);
+	assert.equal(resize.showScrollToLatest, false);
+});
+
+test("async history growth before initial scrollEnd stays pinned instead of dropping follow", () => {
+	const state = createChatScrollState(true);
+	state.resetForSession(true);
+
+	// Initial jump reaches old bottom (1400), then lazy Markdown grows scrollHeight to 2080 before scrollEnd.
+	const end = state.onScrollEnd(metrics(1400, 2080, 600));
+	assert.equal(end.following, true);
+	assert.equal(end.showScrollToLatest, false);
+	assert.equal(end.shouldPinToEnd, true);
+
+	// Subsequent soft keyboard open still pins cleanly to the new bottom.
+	const resize = state.onResize(metrics(1480, 2080, 340));
+	assert.equal(resize.following, true);
+	assert.equal(resize.shouldPinToEnd, true);
+	assert.equal(resize.showScrollToLatest, false);
+});
+
+test("smooth scrollToBottom avoids mid-animation resize jumps unless the viewport itself shrinks", () => {
+	const state = createChatScrollState(true);
+	state.syncScrollTop(1400);
+	state.onScroll(metrics(600, 2000, 600));
+	state.startProgrammaticScrollToEnd(true);
+
+	// Item measurement at unchanged viewport height does not interrupt smooth scroll.
+	let resize = state.onResize(metrics(900, 2080, 600));
+	assert.equal(resize.shouldPinToEnd, false);
+
+	// Keyboard shrinking clientHeight immediately pins to end and clears smooth mode.
+	resize = state.onResize(metrics(900, 2080, 340));
+	assert.equal(resize.shouldPinToEnd, true);
+
+	// Subsequent tail item measurement at the shrunk height continues pinning cleanly.
+	resize = state.onResize(metrics(1740, 2160, 340));
+	assert.equal(resize.shouldPinToEnd, true);
+});
+
+test("touching or scrolling up cancels an active keyboard pin window", () => {
+	const state = createChatScrollState(true);
+	state.syncScrollTop(1400);
+	state.pinForKeyboard(800);
+	assert.equal(state.canAutoFollow(), true);
+
+	// Touching the chat immediately yields control back to the user.
+	state.onTouchStart(1400);
+	assert.equal(state.canAutoFollow(), false);
+	state.onScroll(metrics(1200, 2000, 600));
+	state.onTouchEnd(metrics(1200, 2000, 600));
+	assert.equal(state.canAutoFollow(), false);
+
+	// Wheel-scrolling up also cancels an active keyboard pin window.
+	state.startProgrammaticScrollToEnd(false);
+	state.onScroll(metrics(1400, 2000, 600));
+	state.pinForKeyboard(800);
+	assert.equal(state.canAutoFollow(), true);
+
+	state.onWheel(-120, metrics(1300, 2000, 600));
+	assert.equal(state.canAutoFollow(), false);
+});

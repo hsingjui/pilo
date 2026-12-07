@@ -46,11 +46,14 @@ export function BottomSheet({
 					aria-describedby={undefined}
 					onOpenAutoFocus={(event) => event.preventDefault()}
 					style={{
-						bottom: "var(--pilo-keyboard-inset, 0px)",
+						bottom: 0,
+						translate: "0 calc(-1 * var(--pilo-keyboard-inset, 0px))",
 						paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))",
 						transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
 						transition:
-							dragY > 0 ? "none" : "transform 200ms var(--ease-spring)",
+							dragY > 0
+								? "none"
+								: "transform 200ms var(--ease-spring), translate var(--dur-keyboard, 200ms) var(--ease-keyboard, cubic-bezier(0.22, 1, 0.36, 1))",
 					}}
 					className={[
 						"pilo-sheet-surface pilo-sheet-motion fixed inset-x-0 z-[var(--z-dialog)] mx-auto flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden border-t border-border/70 outline-none",

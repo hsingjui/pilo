@@ -285,7 +285,7 @@ export function WorkspaceComposer({
 
 			{/* Signature Pilo Composer Surface */}
 			<div
-				className={`${COMPOSER_SURFACE_BASE_CLASS} transition-[border-color,box-shadow,background-color] duration-[var(--dur-1)] ease-[var(--ease)] ${
+				className={`${COMPOSER_SURFACE_BASE_CLASS} transition-[border-color,box-shadow,background-color] duration-[var(--dur-2)] ease-[var(--ease)] ${
 					locked
 						? "overflow-hidden border-status-warning/30 bg-muted"
 						: draggingFiles
