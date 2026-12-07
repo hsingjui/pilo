@@ -1,12 +1,14 @@
 import type { HostClient } from "@shared/api/host-client";
+import { HostApiError } from "@shared/api/host-methods";
 
 export type PiCommandClient = Pick<
 	HostClient,
 	"sendChatCommand" | "connectEvents"
-> & {
-	/** Namespaces RPCs on transports that broadcast replies to other clients. */
-	readonly rpcIdPrefix?: string;
-};
+> &
+	Partial<Pick<HostClient, "sendChatRpc">> & {
+		/** Namespaces RPCs on transports that broadcast replies to other clients. */
+		readonly rpcIdPrefix?: string;
+	};
 
 export const PI_RPC_TIMEOUT_MS = 5000;
 
@@ -34,6 +36,33 @@ export function requestPiRpcOutcome<T>(
 	finishOnProcessExit?: () => boolean,
 	clientRequestId?: string,
 ): Promise<PiRpcOutcome<T>> {
+	// With a request ID, the Host owns correlation and returns Pi's reply directly.
+	if (clientRequestId && command.type === "prompt" && client.sendChatRpc) {
+		if (canDispatch && !canDispatch())
+			return Promise.resolve({ type: "not_sent" });
+		return client.sendChatRpc(sessionKey, command, clientRequestId).then(
+			(result): PiRpcOutcome<T> => {
+				if (!result) return { type: "unconfirmed" };
+				return {
+					type: "reply",
+					reply: { data: (result.response ?? undefined) as T | undefined },
+				};
+			},
+			(error: unknown): PiRpcOutcome<T> => {
+				if (
+					error instanceof HostApiError &&
+					(error.code === "conflict" ||
+						error.code === "invalid_params" ||
+						error.code === "unauthorized" ||
+						error.code === "forbidden" ||
+						error.code === "not_found")
+				)
+					throw error;
+				const cause = error instanceof Error ? error : new Error(String(error));
+				return { type: "unconfirmed", dispatchError: cause };
+			},
+		);
+	}
 	const id = `${client.rpcIdPrefix ?? "nsh-rpc"}-${++rpcSequence}`;
 	return new Promise<PiRpcOutcome<T>>((resolve, reject) => {
 		let settled = false;

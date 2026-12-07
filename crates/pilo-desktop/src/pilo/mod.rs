@@ -345,6 +345,15 @@ impl Pilo {
             return Ok(JsonValue::Null);
         }
         Self::with_runtime(this, move |runtime| async move {
+            // The native bridge can reject only with a string. Return the Host
+            // envelope on this path so callers can distinguish a refusal from an unknown outcome.
+            if method == "native.chat.rpc" {
+                let reply = host_api::call(&runtime, &Principal::Local, "chat.rpc", params).await;
+                return Ok(match reply {
+                    Ok(result) => serde_json::json!({ "ok": true, "result": result }),
+                    Err(error) => serde_json::json!({ "ok": false, "error": error }),
+                });
+            }
             host_api::call(&runtime, &Principal::Local, &method, params)
                 .await
                 .map_err(|err| err.message)

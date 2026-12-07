@@ -1,7 +1,15 @@
 import type { Pilo } from "app/native";
 
 import { HostClient } from "@shared/api/host-client";
-import type { TerminalEvent } from "@shared/api/host-methods";
+import {
+	HostApiError,
+	type SessionPatch,
+	type TerminalEvent,
+} from "@shared/api/host-methods";
+import {
+	isRecord,
+	parseErrorPayload,
+} from "@shared/api/host-transport-support";
 import type {
 	HostEventStream,
 	HostTransport,
@@ -11,7 +19,6 @@ import type {
 	PiloClientEventMessage,
 	PiloClientEventOptions,
 } from "@shared/api/pilo-client";
-import type { SessionPatch } from "@shared/api/host-methods";
 
 const EVENT_BATCH_SIZE = 256;
 const TERMINAL_EVENT_BATCH_SIZE = 256;
@@ -105,7 +112,17 @@ export class NativeTransport implements HostTransport {
 			await this.pilo.shutdown();
 			return undefined as T;
 		}
-		return (await this.pilo.call(method, (params ?? {}) as never)) as T;
+		const input = (params ?? {}) as never;
+		if (method === "chat.rpc") {
+			const reply: unknown = await this.pilo.call("native.chat.rpc", input);
+			if (isRecord(reply)) {
+				if (reply.ok === true && "result" in reply) return reply.result as T;
+				const error = reply.ok === false && parseErrorPayload(reply.error);
+				if (error) throw HostApiError.fromPayload(error);
+			}
+			throw new HostApiError("internal", "Invalid chat RPC response from Host");
+		}
+		return (await this.pilo.call(method, input)) as T;
 	}
 
 	async upload<T = unknown>(

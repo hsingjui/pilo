@@ -104,7 +104,9 @@ export type ComposerClient = Pick<
 	| "uploadChatFile"
 	| "removeChatFile"
 > &
-	Partial<Pick<HostClient, "interruptChat" | "supportsChatInterrupt">>;
+	Partial<
+		Pick<HostClient, "interruptChat" | "sendChatRpc" | "supportsChatInterrupt">
+	>;
 
 export type ComposerViewState = {
 	value: string;
