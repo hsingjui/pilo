@@ -62,7 +62,7 @@ fn open_on_windows(url: &str) -> Result<(), String> {
         w,
     };
 
-    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    let url = crate::wide(url);
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,

@@ -285,7 +285,7 @@ impl PiProcess {
             let mut killer = {
                 let mut command = tokio::process::Command::new("taskkill.exe");
                 command.args(["/PID", &pid.to_string(), "/T", "/F"]);
-                command.creation_flags(0x0800_0000);
+                command.creation_flags(pilo_shared::CREATE_NO_WINDOW);
                 command
             };
             #[cfg(any(unix, windows))]

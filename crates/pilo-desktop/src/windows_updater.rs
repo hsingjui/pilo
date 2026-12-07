@@ -175,9 +175,7 @@ fn parse_bytes(value: &str) -> Option<u64> {
     value.parse().ok()
 }
 
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain([0]).collect()
-}
+use crate::wide;
 
 struct Handle(*mut c_void);
 

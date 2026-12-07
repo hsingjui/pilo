@@ -21,12 +21,10 @@ use super::{
     same_path,
 };
 
+use crate::wide;
+
 const USER_ENVIRONMENT: &str = "Environment";
 const SYSTEM_ENVIRONMENT: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
-
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(Some(0)).collect()
-}
 
 struct Key(HKEY);
 

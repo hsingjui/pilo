@@ -71,10 +71,7 @@ pub use transcript::{TranscriptSnapshot, TranscriptWindow};
 /// 抑制该窗口；非 Windows 平台是空操作。
 pub(crate) fn hide_console_window(command: &mut Command) {
     #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    command.creation_flags(pilo_shared::CREATE_NO_WINDOW);
     #[cfg(not(windows))]
     let _ = command;
 }

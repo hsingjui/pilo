@@ -4,6 +4,7 @@ use std::{
 };
 
 pub const STDERR_INFO_PREFIX: &str = "[pilo-info] ";
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Never default to the executable directory: installed resources may be read-only.
 pub fn runtime_directory() -> io::Result<PathBuf> {

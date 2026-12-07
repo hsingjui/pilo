@@ -14,6 +14,11 @@ mod test_fixtures;
 #[cfg(windows)]
 mod windows_updater;
 
+#[cfg(windows)]
+pub(crate) fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
 #[native_module("app/native")]
 fn native(registry: &mut Registry) {
     // nsh's generated macOS runners register native modules before starting the app.

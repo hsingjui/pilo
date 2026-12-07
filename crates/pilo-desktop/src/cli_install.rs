@@ -423,8 +423,7 @@ pub(crate) fn run_with_timeout(command: &mut Command, timeout: Duration) -> Opti
         use std::os::windows::process::CommandExt;
 
         // The desktop app has no console; don't allocate one for the CLI probe.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(pilo_shared::CREATE_NO_WINDOW);
     }
 
     let mut child = command

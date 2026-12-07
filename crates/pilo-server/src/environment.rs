@@ -381,7 +381,7 @@ $p = @($inherited, [Environment]::GetEnvironmentVariable('Path', 'User'), [Envir
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    command.creation_flags(pilo_shared::CREATE_NO_WINDOW);
     let output = tokio::time::timeout(std::time::Duration::from_secs(5), command.output())
         .await
         .ok()?
@@ -652,7 +652,7 @@ pub(crate) fn process_command(program: &str, args: &[String], path: &str) -> Com
     let mut command = Command::new(program);
     command.args(args).env("PATH", path);
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    command.creation_flags(pilo_shared::CREATE_NO_WINDOW);
     command
 }
 
