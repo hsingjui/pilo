@@ -8,13 +8,9 @@ import {
 import { type ReactNode, useEffect, useRef } from "react";
 
 import { useSignal } from "../reactive/react";
-import {
-	WebAppToasts,
-	type WebToastEntry,
-	type WebToastInput,
-} from "./toast-store";
+import { WebAppToasts, type WebToastEntry } from "./toast-store";
 
-export { WebAppToasts, type WebToastEntry, type WebToastInput };
+export { WebAppToasts, type WebToastEntry };
 
 const SWIPE_DISMISS_THRESHOLD_PX = 28;
 

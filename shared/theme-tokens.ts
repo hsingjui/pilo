@@ -7,6 +7,8 @@
  * `createThemeTokenCatalog`。
  */
 
+import { isRecord } from "./is-record.ts";
+
 export const THEME_TOKEN_SCOPES = ["theme", "light", "dark"] as const;
 export type ThemeTokenScope = (typeof THEME_TOKEN_SCOPES)[number];
 
@@ -35,11 +37,6 @@ export type CustomThemeTokens = Partial<
 export type ThemeCssVars = Partial<
 	Record<ThemeTokenScope, Record<string, string | number>>
 >;
-
-export type SavedTokenTheme = {
-	name: string;
-	tokens: CustomThemeTokens;
-};
 
 export type ThemeTokenCatalog = ReadonlyMap<string, ThemeTokenKind>;
 
@@ -80,10 +77,6 @@ const COLOR_FUNCTION = /^(rgba?|hsla?)\((.*)\)$/;
 const NATIVE_ONLY_COLOR = /^(?:color-mix|oklch|oklab|lab|lch)\(/;
 const FONT_FAMILY =
 	/^(?:"[^"\\]+"|'[^'\\]+'|[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)*)$/u;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** 有限的十进制数；位数太多溢出成 `Infinity` 的视为无效。 */
 function parseNumber(text: string): number | undefined {

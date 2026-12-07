@@ -1,14 +1,10 @@
-import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
+import type { Project } from "@shared/api/projects-types";
 
 import { hostPerspective } from "../hosts/host-perspective";
+import { projectDisplayName } from "../lib/project-labels";
 import { connectionLabel } from "./connection-label";
-import { t } from "../state/i18n";
 
-export function projectLabel(project: Project) {
-	return isDefaultWorkspace(project)
-		? t("sidebar.defaultWorkspace")
-		: project.name;
-}
+export const projectLabel = projectDisplayName;
 
 export function projectConnectionLabel({ connection }: Project) {
 	const { remoteName } = hostPerspective();

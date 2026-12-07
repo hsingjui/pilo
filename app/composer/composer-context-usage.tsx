@@ -18,6 +18,7 @@ import {
 	finiteNumber,
 	formatCompactTokens,
 	formatCost,
+	formatPercent,
 } from "@shared/format-numbers";
 
 import { t } from "../state/i18n";
@@ -30,13 +31,6 @@ import { Icon } from "../ui/icon";
 import { MOTION, tactileTransition } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
 import { composerToolbarGap } from "./composer-layout";
-
-/** At most one decimal, as the React composer's `formatPercent`. */
-function formatPercent(value: number | undefined) {
-	if (value === undefined) return "—";
-	if (value >= 100) return "100%";
-	return `${Math.round(Math.max(0, value) * 10) / 10}%`;
-}
 
 /** The usage ring: a faint track and the used arc from the top, driven natively. */
 function ContextRing(props: {

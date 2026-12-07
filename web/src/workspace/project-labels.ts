@@ -1,20 +1,9 @@
-import type { Connection } from "@shared/api/pi-runtime-types";
-import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
+import type { Project } from "@shared/api/projects-types";
 
+import { projectDisplayName } from "../../../app/lib/project-labels";
 import { t } from "../../../app/state/i18n";
 
-export function projectDisplayName(project: Project): string {
-	return isDefaultWorkspace(project)
-		? t("sidebar.defaultWorkspace")
-		: project.name;
-}
-
-export function connectionLabel(connection: Connection): string {
-	if (connection.name?.trim()) return connection.name.trim();
-	if (connection.kind.type === "local") return t("common.local");
-	if (connection.kind.type === "wsl") return t("common.wsl");
-	return t("common.ssh");
-}
+export { projectDisplayName };
 
 export function connectionEnvLabel(project: Project): string {
 	const kind = project.connection.kind;

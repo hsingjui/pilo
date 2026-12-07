@@ -306,20 +306,11 @@ export function appErrorMessage(error: AppError): string {
 		: (error.detail ?? t("errors.requestFailed"));
 }
 
-export function appErrorActionLabel(error: AppError): string | null {
-	switch (error.action) {
-		case "retry":
-			return t("errors.retry");
-		case "reconnect":
-			return t("errors.reconnect");
-		case "settings":
-			return t("errors.checkSettings");
-		case "none":
-			return null;
-	}
-}
-
 /** 面向用户的错误文案：只说能做什么，原始异常留在 AppError.detail 里。 */
 export function userErrorMessage(error: unknown): string {
 	return appErrorMessage(toAppError(error));
+}
+
+export function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }

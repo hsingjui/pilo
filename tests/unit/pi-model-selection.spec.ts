@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-	getNextPiQuickCycleModel,
 	getPiModelThinkingLevels,
 	getPiQuickCycleModels,
 	getPiQuickCycleThinkingLevel,
@@ -33,8 +32,6 @@ test("Pi quick cycle prefers scoped models in scope order", () => {
 		getPiQuickCycleModels(models).map((item) => item.id),
 		["first", "second"],
 	);
-	assert.equal(getNextPiQuickCycleModel(models, models[2])?.id, "second");
-	assert.equal(getNextPiQuickCycleModel(models, models[1])?.id, "first");
 });
 
 test("Pi quick cycle falls back to all models when no scope is configured", () => {
@@ -47,7 +44,6 @@ test("Pi quick cycle falls back to all models when no scope is configured", () =
 		getPiQuickCycleModels(models).map((item) => item.id),
 		["one", "two"],
 	);
-	assert.equal(getNextPiQuickCycleModel(models, models[0])?.id, "two");
 });
 
 test("Pi quick cycle uses the scoped thinking level when available", () => {

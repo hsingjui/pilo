@@ -1,5 +1,6 @@
 import type { PiModel, PiThinkingLevel } from "@shared/api/pi-runtime-types";
 import {
+	piModelKey,
 	piThinkingLevelLabel,
 	toggleProjectScopeDefaultModel,
 } from "@shared/pi-model-selection";
@@ -34,10 +35,6 @@ const ModelScopeEditor = lazy(() =>
 		default: mod.ModelScopeEditor,
 	})),
 );
-
-function modelIdentity(provider: string, id: string): string {
-	return `${provider}\0${id}`;
-}
 
 export interface ComposerRunConfigProps {
 	models: readonly PiModel[];
@@ -101,7 +98,7 @@ export function ComposerRunConfig({
 
 	const defaultKey = useMemo(() => {
 		const entry = scope?.models?.find((m) => m.isDefault);
-		return entry ? modelIdentity(entry.provider, entry.modelId) : null;
+		return entry ? piModelKey(entry.provider, entry.modelId) : null;
 	}, [scope]);
 
 	const normalizedSearch = query.trim().toLowerCase();
@@ -363,7 +360,7 @@ export function ComposerRunConfig({
 								onClick={() => {
 									setScopeDraftKeys(
 										new Set(
-											scopeModels.map((m) => modelIdentity(m.provider, m.id)),
+											scopeModels.map((m) => piModelKey(m.provider, m.id)),
 										),
 									);
 									setEditingScope(true);

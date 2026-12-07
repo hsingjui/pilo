@@ -1,5 +1,6 @@
 import { type Accessor, computed, lifecycle, signal } from "@pilo-reactive";
 
+import { errorMessage } from "@shared/app-error";
 import {
 	chatSessionKey,
 	parseChatSessionKey,
@@ -262,7 +263,11 @@ export class AppStore {
 			) {
 				return;
 			}
-			action = { type: "sessions_failed", projectId, message: describe(error) };
+			action = {
+				type: "sessions_failed",
+				projectId,
+				message: errorMessage(error),
+			};
 		}
 		if (this.sessionReads.get(projectId) === read) this.apply(action);
 	}
@@ -925,7 +930,7 @@ export class AppStore {
 			}
 		} catch (error) {
 			if (this.projectReads === read) {
-				this.apply({ type: "bootstrap_failed", message: describe(error) });
+				this.apply({ type: "bootstrap_failed", message: errorMessage(error) });
 			}
 		}
 	}
@@ -984,7 +989,10 @@ export class AppStore {
 				this.synced = true;
 			} catch (error) {
 				if (current()) {
-					this.apply({ type: "bootstrap_failed", message: describe(error) });
+					this.apply({
+						type: "bootstrap_failed",
+						message: errorMessage(error),
+					});
 				}
 			}
 		} while (this.syncAgain);
@@ -993,8 +1001,4 @@ export class AppStore {
 		this.syncing = undefined;
 		for (const event of this.pending.splice(0)) this.handle(event);
 	}
-}
-
-function describe(error: unknown) {
-	return error instanceof Error ? error.message : String(error);
 }

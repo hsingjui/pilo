@@ -12,6 +12,7 @@ import {
 import { Terminal, type TerminalRef } from "nsh/base";
 
 import { getMonospaceFontFamilyStack } from "@shared/font-settings";
+import { base64ToBytes } from "@shared/base64";
 import type { HostPreferenceValues } from "@shared/host-preferences-types";
 import type { TerminalStore, TerminalTab } from "../state/terminal-store";
 import { writeClipboardText } from "../ui/clipboard";
@@ -22,13 +23,6 @@ import {
 	SIGINT_BYTES,
 	TerminalBracketedPasteTracker,
 } from "./terminal-clipboard";
-
-function fromBase64(data: string) {
-	const text = atob(data);
-	const bytes = new Uint8Array(text.length);
-	for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-	return bytes;
-}
 
 /**
  * One terminal tab: nsh's terminal emulator on the project's shell. It
@@ -89,7 +83,7 @@ function TerminalView(props: {
 				show("\x1bc");
 			},
 			output: (data) =>
-				show(decoder.decode(fromBase64(data), { stream: true })),
+				show(decoder.decode(base64ToBytes(data), { stream: true })),
 			outputTruncated: () => {
 				flush();
 				show(`\r\n[${t("terminal.outputTruncated")}]\r\n`);

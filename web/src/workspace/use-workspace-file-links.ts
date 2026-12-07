@@ -5,6 +5,7 @@ import { bytesToBase64 } from "@shared/base64";
 import { projectImageForFilePath } from "@shared/chat/chat-markdown-images";
 import {
 	type ChatFileLink,
+	decodeFileUrlPath,
 	resolveLiteralFileLink,
 } from "@shared/chat/chat-markdown-links";
 import { MAX_CHAT_IMAGE_BYTES } from "@shared/chat/chat-submission";
@@ -17,13 +18,6 @@ import type { TerminalStore } from "../../../app/state/terminal-store";
 import type { WorkspaceStore } from "../../../app/state/workspace-store";
 import type { WebAppToasts } from "../shell/toasts";
 import { webFilePreviewKind } from "./file-preview-types";
-
-function decodeFileUrlPath(url: string): string {
-	return decodeURIComponent(new URL(url).pathname).replace(
-		/^\/([a-z]:\/)/i,
-		"$1",
-	);
-}
 
 export function useWorkspaceFileLinks({
 	projects,

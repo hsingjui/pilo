@@ -1,4 +1,5 @@
 import type { PiModel } from "@shared/api/pi-runtime-types";
+import { piModelKey } from "@shared/pi-model-selection";
 import type {
 	ProjectModelScope,
 	ProjectScopedModel,
@@ -6,10 +7,6 @@ import type {
 import { Check } from "lucide-react";
 
 import { t } from "../../../app/state/i18n";
-
-export function modelIdentity(provider: string, id: string): string {
-	return `${provider}\0${id}`;
-}
 
 export interface ModelScopeEditorProps {
 	models: readonly PiModel[];
@@ -52,7 +49,7 @@ export function ModelScopeEditor({
 						onClick={() => {
 							const next = new Set(draftKeys);
 							for (const model of filteredModels) {
-								next.add(modelIdentity(model.provider, model.id));
+								next.add(piModelKey(model.provider, model.id));
 							}
 							onDraftKeysChange(next);
 						}}
@@ -71,7 +68,7 @@ export function ModelScopeEditor({
 			</div>
 			<div className="scrollbar-pro max-h-60 min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
 				{filteredModels.map((model) => {
-					const key = modelIdentity(model.provider, model.id);
+					const key = piModelKey(model.provider, model.id);
 					const checked = draftKeys.has(key);
 					return (
 						<button
@@ -130,14 +127,14 @@ export function ModelScopeEditor({
 						onClick={() => {
 							const existingByKey = new Map(
 								(scope?.models ?? []).map((entry) => [
-									modelIdentity(entry.provider, entry.modelId),
+									piModelKey(entry.provider, entry.modelId),
 									entry,
 								]),
 							);
 							const nextModels: ProjectScopedModel[] = models
-								.filter((m) => draftKeys.has(modelIdentity(m.provider, m.id)))
+								.filter((m) => draftKeys.has(piModelKey(m.provider, m.id)))
 								.map((m) => {
-									const key = modelIdentity(m.provider, m.id);
+									const key = piModelKey(m.provider, m.id);
 									const prev = existingByKey.get(key);
 									return {
 										provider: m.provider,

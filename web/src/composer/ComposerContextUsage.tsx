@@ -10,6 +10,7 @@ import {
 	finiteNumber,
 	formatCompactTokens,
 	formatCost,
+	formatPercent,
 } from "@shared/format-numbers";
 
 import { t } from "../../../app/state/i18n";
@@ -22,13 +23,6 @@ export interface ComposerContextUsageProps {
 	compacting?: boolean;
 	pendingCompact?: boolean;
 	onCancelPendingCompact?: () => void;
-}
-
-function formatPercent(value: number | undefined): string {
-	if (value === undefined) return "—";
-	if (value >= 100) return "100%";
-	const rounded = Math.round(Math.max(0, value) * 10) / 10;
-	return `${rounded}%`;
 }
 
 function ContextRing({

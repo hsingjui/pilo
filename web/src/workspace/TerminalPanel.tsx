@@ -2,6 +2,7 @@ import "@xterm/xterm/css/xterm.css";
 
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
+import { base64ToBytes } from "@shared/base64";
 import { getMonospaceFontFamilyStack } from "@shared/font-settings";
 import type { HostPreferenceValues } from "@shared/host-preferences-types";
 import { Plus, X } from "lucide-react";
@@ -14,15 +15,6 @@ import type {
 } from "../../../app/state/terminal-store";
 import { useSignal } from "../reactive/react";
 import { resolvedDarkMode } from "../remote/theme";
-
-function fromBase64(data: string): Uint8Array {
-	const text = atob(data);
-	const bytes = new Uint8Array(text.length);
-	for (let i = 0; i < text.length; i += 1) {
-		bytes[i] = text.charCodeAt(i);
-	}
-	return bytes;
-}
 
 function terminalTheme(dark: boolean) {
 	if (dark) {
@@ -162,7 +154,7 @@ function TerminalInstance({
 				term.reset();
 			},
 			output: (data) => {
-				const text = decoder.decode(fromBase64(data), { stream: true });
+				const text = decoder.decode(base64ToBytes(data), { stream: true });
 				if (text) term.write(text);
 			},
 			outputTruncated: () => {

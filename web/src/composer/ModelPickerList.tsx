@@ -4,7 +4,7 @@ import { Check, Star } from "lucide-react";
 
 import { t } from "../../../app/state/i18n";
 import { ModelListSkeleton } from "./ComposerSkeleton";
-import { modelIdentity } from "./ModelScopeEditor";
+import { piModelKey } from "@shared/pi-model-selection";
 
 export interface ModelPickerListProps {
 	touchLayout: boolean;
@@ -69,7 +69,7 @@ export function ModelPickerList({
 			) : (
 				<div className="flex flex-col gap-0.5">
 					{visibleModels.map((model) => {
-						const key = modelIdentity(model.provider, model.id);
+						const key = piModelKey(model.provider, model.id);
 						const selected = piModelsMatch(model, activeModel);
 						const isDefault = key === defaultKey;
 						const showStar = view === "scope" && canSaveScope;

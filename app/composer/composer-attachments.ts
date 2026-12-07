@@ -2,6 +2,7 @@ import { type Accessor, platform } from "@pilo-reactive";
 
 import type { HostClient } from "@shared/api/host-client";
 import type { PiModel } from "@shared/api/pi-runtime-types";
+import { errorMessage } from "@shared/app-error";
 import { bytesToBase64 } from "@shared/base64";
 import { registerChatFile } from "@shared/chat/chat-file-lifecycle";
 import { fileMentionValue } from "@shared/chat/chat-mentions";
@@ -30,10 +31,6 @@ function attachmentName(uri: string): string {
 	} catch {
 		return "file";
 	}
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /**

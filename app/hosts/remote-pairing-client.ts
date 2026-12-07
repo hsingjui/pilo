@@ -1,5 +1,6 @@
 import type { FetchLike } from "@shared/api/host-transport";
 import type { RemoteAccessAddress } from "@shared/api/remote-types";
+import { isRecord } from "@shared/is-record";
 import {
 	parseRemotePairingInfo,
 	parseRemotePairResponse,
@@ -12,10 +13,6 @@ export type DesktopPairResult = {
 	deviceId: string;
 	expiresAtMs: number;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 async function postJson(
 	fetchFn: FetchLike,

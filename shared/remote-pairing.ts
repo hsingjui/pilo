@@ -1,4 +1,5 @@
 import type { RemoteAccessAddress } from "./api/remote-types.ts";
+import { isRecord } from "./is-record.ts";
 
 export const PAIRING_CONTEXT_KEY = "pilo.remote.pairing-context.v1";
 export const PAIRING_TTL_MS = 10 * 60 * 1_000;
@@ -30,10 +31,6 @@ export type PairingStorage = {
 	setItem(key: string, value: string): void;
 	removeItem(key: string): void;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function validId(value: unknown): value is string {
 	return typeof value === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(value);
@@ -345,17 +342,4 @@ export function parseRemotePairResponse(
 		throw new Error("REMOTE_PAIRING_INVALID_RESPONSE");
 	}
 	return { token: value.token, expiresAtMs: value.device.expiresAtMs };
-}
-
-export function parseDeviceAuthResponse(value: unknown): {
-	expiresAtMs: number;
-} {
-	if (
-		!isRecord(value) ||
-		typeof value.expiresAtMs !== "number" ||
-		!Number.isSafeInteger(value.expiresAtMs)
-	) {
-		throw new Error("REMOTE_DEVICE_INVALID_RESPONSE");
-	}
-	return { expiresAtMs: value.expiresAtMs };
 }

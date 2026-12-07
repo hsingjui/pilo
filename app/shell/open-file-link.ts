@@ -2,6 +2,7 @@ import type { Project } from "@shared/api/projects-types";
 import { bytesToBase64 } from "@shared/base64";
 import { projectImageForFilePath } from "@shared/chat/chat-markdown-images";
 import {
+	decodeFileUrlPath,
 	fileLinkPreviewKind,
 	resolveLiteralFileLink,
 	resolveMarkdownFileLink,
@@ -20,13 +21,6 @@ import type { WorkspaceStore } from "../state/workspace-store";
 import type { AppToasts } from "../ui/app-toasts";
 import type { DesktopShell } from "./desktop-shell";
 import { t } from "../state/i18n";
-
-function decodeFileUrlPath(url: string): string {
-	return decodeURIComponent(new URL(url).pathname).replace(
-		/^\/([a-z]:\/)/i,
-		"$1",
-	);
-}
 
 export interface FileLinkOpenContext {
 	project: () => Pick<Project, "id" | "path"> | null;

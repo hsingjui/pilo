@@ -44,6 +44,13 @@ export function resolveMarkdownFileUrl(value: string): string | null {
 	}
 }
 
+export function decodeFileUrlPath(url: string): string {
+	return decodeURIComponent(new URL(url).pathname).replace(
+		/^\/([a-z]:\/)/i,
+		"$1",
+	);
+}
+
 // Split at the first dot to avoid backtracking across dotted filenames.
 const ROOT_FILE_LINE_REFERENCE =
 	/^(?:[^/:.]*\.[^/:]+|dockerfile|makefile|justfile|license|readme):L?\d+(?::\d+)?(?:-L?\d+(?::\d+)?)?(?:#.*)?$/i;

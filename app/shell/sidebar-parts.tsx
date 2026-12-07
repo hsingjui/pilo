@@ -9,8 +9,9 @@ import {
 } from "nsh";
 import { Button, type ButtonProps } from "nsh/base";
 
-import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
+import type { Project } from "@shared/api/projects-types";
 import { chatPx } from "../chat/layout";
+import { projectDisplayName } from "../lib/project-labels";
 import { classNames } from "../ui/class-names";
 import { focusRingStyle } from "../ui/focus-ring-style";
 import { Foreground } from "../ui/foreground";
@@ -56,11 +57,7 @@ export const sidebarRowHeight = (
 export const HOVER_ACTION =
 	"opacity-0 group-hover:opacity-100 focus-visible:opacity-100";
 
-export function sidebarProjectName(project: Project) {
-	return isDefaultWorkspace(project)
-		? t("sidebar.defaultWorkspace")
-		: project.name;
-}
+export const sidebarProjectName = projectDisplayName;
 
 /** A row's text that is not selected; the dark sidebar dims it to 75%. */
 export const sidebarForeground = () =>

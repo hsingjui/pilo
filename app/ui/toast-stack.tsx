@@ -3,12 +3,7 @@ import { ToastStack as BaseToastStack, type ToastStackProps } from "nsh/base";
 import { classNames } from "./class-names";
 
 export { ToastManager } from "nsh/base";
-export type {
-	ToastStackProps,
-	ToastEntry,
-	ToastOptions,
-	ToastMotion,
-} from "nsh/base";
+export type { ToastStackProps, ToastEntry } from "nsh/base";
 
 export function ToastStack(props: ToastStackProps) {
 	const [local, rest] = split(props, ["class", "style", "placement"]);

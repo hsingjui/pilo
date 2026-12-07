@@ -1,4 +1,4 @@
-import type { PiModel, PiThinkingLevel } from "@shared/api/pi-runtime-types";
+import type { PiThinkingLevel } from "@shared/api/pi-runtime-types";
 
 export type ProjectScopedModel = {
 	provider: string;
@@ -6,19 +6,6 @@ export type ProjectScopedModel = {
 	thinkingLevel: PiThinkingLevel | null;
 	/** Omitted in legacy data; only true marks a new-chat default. */
 	isDefault?: boolean;
-};
-
-export type ModelScopeControls = {
-	projectId: string;
-	scope: ProjectModelScope | null;
-	models: readonly PiModel[];
-	availableModels: readonly PiModel[];
-	catalogReady: boolean;
-	loading: boolean;
-	error: string | null;
-	saving: boolean;
-	refresh: () => Promise<void>;
-	save: (models: ProjectScopedModel[] | null) => Promise<ProjectModelScope>;
 };
 
 export type ProjectModelScope = {

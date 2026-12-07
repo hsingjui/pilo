@@ -1,5 +1,6 @@
 import type { HostTransportConnectionState } from "./api/host-transport";
 import type { RemoteAccessAddress } from "./api/remote-types";
+import { isRecord } from "./is-record.ts";
 
 export type RemoteHostProxy =
 	| { mode: "system" }
@@ -23,10 +24,6 @@ export type RemoteHostRecord = {
 };
 
 export const REMOTE_HOSTS_STORAGE_KEY = "pilo.remoteHosts.v1";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function parseAddress(value: unknown): RemoteAccessAddress | null {
 	if (

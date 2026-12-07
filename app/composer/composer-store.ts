@@ -8,6 +8,7 @@ import {
 	untracked,
 } from "@pilo-reactive";
 
+import { errorMessage } from "@shared/app-error";
 import { LOCAL_HOST_ID } from "@shared/host-id";
 import type { ChatSessionRuntimeState } from "@shared/api/chat-session-types";
 import type {
@@ -91,10 +92,7 @@ import {
 import { ComposerInputHistory } from "./composer-input-history";
 import { remapRichImageOffsets } from "./composer-rich-doc";
 
-export type {
-	ComposerTarget,
-	ComposerDraftTextStorage,
-} from "./composer-drafts";
+export type { ComposerTarget } from "./composer-drafts";
 
 export type ComposerClient = Pick<
 	HostClient,
@@ -170,11 +168,6 @@ type SendPreparation = (
 	ensureReady?: () => Promise<boolean>,
 ) => Promise<boolean>;
 
-type CaptureBeforeSend = (
-	sessionKey: string,
-	inBackground?: boolean,
-) => SendPreparation;
-
 /** Toast-like feedback emitted by slash commands (e.g. `/compact`). */
 export type ComposerNotice = {
 	variant?: "default" | "success" | "info" | "warning" | "error";
@@ -191,10 +184,6 @@ export type ComposerTranscript = Pick<
 
 /** How long Pi may take to accept a prompt, as the WebUI waits. */
 const PROMPT_REPLY_TIMEOUT_MS = 120_000;
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * Draft text and images are isolated per session (`sessionKey`) to avoid

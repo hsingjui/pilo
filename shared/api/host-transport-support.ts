@@ -1,3 +1,4 @@
+import { isRecord } from "../is-record.ts";
 import {
 	HOST_API_PROTOCOL_VERSION,
 	HostApiError,
@@ -268,9 +269,7 @@ export function isCompatibleProtocolVersion(
 	return major !== null && major === expectedMajor;
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+export { isRecord };
 
 export function isErrorCode(value: unknown): value is HostApiErrorCode {
 	return (

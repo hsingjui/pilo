@@ -32,3 +32,10 @@ export function formatCost(value: number | undefined) {
 	if (value < 0.01) return `$${value.toFixed(4)}`;
 	return `$${value.toFixed(2)}`;
 }
+
+/** At most one decimal, capped at 100%. */
+export function formatPercent(value: number | undefined): string {
+	if (value === undefined) return "—";
+	if (value >= 100) return "100%";
+	return `${Math.round(Math.max(0, value) * 10) / 10}%`;
+}

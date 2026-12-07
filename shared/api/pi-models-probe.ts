@@ -4,6 +4,7 @@ import {
 	PI_MODEL_CATALOG_COMMAND,
 	PI_MODEL_PROBE_SESSION_PREFIX,
 } from "@shared/pi-model-catalog-extension";
+import { piModelKey, piModelsMatch } from "@shared/pi-model-selection";
 import {
 	type PiAgentState,
 	type PiCommand,
@@ -73,16 +74,12 @@ type PiModelProbeTrace = (
 
 let probeSequence = 0;
 
-function modelsMatch(a: PiModel | null, b: PiModel | null): boolean {
-	return Boolean(a && b && a.provider === b.provider && a.id === b.id);
-}
-
 function fallbackThinkingLevels(model: PiModel): PiThinkingLevel[] {
 	return model.reasoning ? [] : ["off"];
 }
 
 function modelKey(model: Pick<PiModel, "provider" | "id">): string {
-	return `${model.provider}\0${model.id}`;
+	return piModelKey(model.provider, model.id);
 }
 
 type ScopedModelProfile = {
@@ -186,7 +183,7 @@ async function resolveModelThinkingProfiles(
 			// the previous model into the next model's cached default.
 			await client.setPiModel(baseline.model!);
 			await client.setPiThinkingLevel(baseline.thinkingLevel);
-			if (!modelsMatch(model, baseline.model)) {
+			if (!piModelsMatch(model, baseline.model)) {
 				await client.setPiModel(model);
 			}
 			const [state, thinking] = await Promise.all([
@@ -268,7 +265,7 @@ function parsePiModelCatalogPayload(raw: string): PiModelCatalogResult {
 	return {
 		models,
 		defaultModel:
-			models.find((model) => modelsMatch(model, payload.baselineModel)) ??
+			models.find((model) => piModelsMatch(model, payload.baselineModel)) ??
 			payload.baselineModel,
 		defaultThinkingLevel: baselineThinkingLevel,
 	};
@@ -450,7 +447,7 @@ export async function probeProjectPiModels(
 			resolveModelThinkingProfiles(client, result.models, state, scopeProfiles),
 		);
 		const defaultModel =
-			models.find((model) => modelsMatch(model, state.model)) ?? state.model;
+			models.find((model) => piModelsMatch(model, state.model)) ?? state.model;
 		let snapshot: ProjectPiModels = {
 			projectId,
 			models,

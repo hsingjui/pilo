@@ -4,6 +4,10 @@ import type {
 	ProjectScopedModel,
 } from "@shared/project-model-scope";
 
+export function piModelKey(provider: string, id: string): string {
+	return `${provider}\0${id}`;
+}
+
 export function piModelsMatch(
 	a: Pick<PiModel, "provider" | "id"> | null | undefined,
 	b: Pick<PiModel, "provider" | "id"> | null | undefined,
@@ -240,31 +244,6 @@ export function getNextPiModel(
 
 /** The input is already the effective Scope; never fall back to all models. */
 export const getNextPiScopeModel = getNextPiModel;
-
-/** Keep Host-resolved Scope/thinking metadata when live RPC returns bare models. */
-export function reconcilePiModelCatalog(
-	models: readonly PiModel[],
-	catalog: readonly PiModel[],
-): PiModel[] {
-	return models.map((model) => ({
-		...findMatchingPiModel(catalog, model),
-		...model,
-	}));
-}
-
-export function getNextPiQuickCycleModel(
-	models: readonly PiModel[],
-	currentModel: Pick<PiModel, "provider" | "id"> | null | undefined,
-): PiModel | null {
-	const cycleModels = getPiQuickCycleModels(models);
-	if (cycleModels.length <= 1) return null;
-
-	let currentIndex = currentModel
-		? cycleModels.findIndex((model) => piModelsMatch(model, currentModel))
-		: -1;
-	if (currentIndex === -1) currentIndex = 0;
-	return cycleModels[(currentIndex + 1) % cycleModels.length] ?? null;
-}
 
 export function getPiModelThinkingLevels(
 	model: PiModel | null | undefined,

@@ -1,8 +1,7 @@
 import type { ToolCallActivity } from "@shared/chat/chat-activity-types";
+import { isRecord } from "../is-record.ts";
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
+export { isRecord };
 
 export function formatUnknown(value: unknown) {
 	if (typeof value === "string") return value;
