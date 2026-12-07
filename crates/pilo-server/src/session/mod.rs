@@ -39,9 +39,12 @@ fn session_dir_key(project: &str) -> String {
 fn agent_dir() -> Option<PathBuf> {
     std::env::var_os("PI_CODING_AGENT_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pi/agent")))
         .or_else(|| {
-            std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".pi/agent"))
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pi").join("agent"))
+        })
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|home| PathBuf::from(home).join(".pi").join("agent"))
         })
 }
 

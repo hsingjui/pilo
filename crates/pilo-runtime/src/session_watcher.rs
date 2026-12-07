@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,7 +17,7 @@ use super::connection_diagnostics::request_failure_reason;
 
 use super::{
     Runtime,
-    events::{PiProcessState, RuntimeEvent, RuntimeEventEnvelope},
+    events::{RuntimeEvent, RuntimeEventEnvelope},
     pi_workspace, project,
     server_client::{SERVER_DISCONNECTED_EVENT, ServerClient},
     session_api,
@@ -132,7 +132,7 @@ impl SessionWatcherManager {
                                     .unwrap_or(paths.is_empty() && removed_paths.is_empty());
                                 refresh_external_activity(
                                     &event_runtime,
-                                    &project_id,
+                                    &watched_project,
                                     full_refresh,
                                     &paths,
                                     &removed_paths,
@@ -345,33 +345,26 @@ fn same_session_scope(a: &Project, b: &Project) -> bool {
 /// turn and are skipped.
 async fn refresh_external_activity(
     runtime: &Runtime,
-    project_id: &str,
+    project: &Project,
     full_refresh: bool,
     paths: &[String],
     removed_paths: &[String],
 ) {
     if !full_refresh && removed_paths.is_empty() {
-        let owned_paths = runtime
-            .chat_sessions
-            .states()
-            .await
-            .into_iter()
-            .filter(|state| state.project_id == project_id)
-            .filter(|state| {
-                matches!(
-                    state.snapshot.state,
-                    PiProcessState::Running | PiProcessState::Starting
-                )
-            })
-            .filter_map(|state| state.session_path)
-            .collect::<HashSet<_>>();
-        if paths.iter().all(|path| owned_paths.contains(path)) {
+        let local_windows = super::session_activity::is_local_windows_project(project);
+        let (owned_paths, _) =
+            super::session_activity::owned_session_paths_for_project(runtime, &project.id).await;
+        if paths.iter().all(|path| {
+            owned_paths
+                .iter()
+                .any(|owned| super::chat_sessions::same_session_file(owned, path, local_windows))
+        }) {
             return;
         }
     }
     runtime
         .events
-        .schedule_external_activity_refresh(runtime, project_id);
+        .schedule_external_activity_refresh(runtime, &project.id);
 }
 
 fn string_array(data: &Value, key: &str) -> Vec<String> {

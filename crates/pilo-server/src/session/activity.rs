@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -24,6 +24,10 @@ pub(crate) struct SessionActivityParams {
     /// Only observational callers may reuse a process snapshot.
     #[serde(default)]
     allow_cached_processes: bool,
+    /// Skip mtime-based fallback attribution while Pilo has an active
+    /// persistent draft whose newly created session file is not bound yet.
+    #[serde(default)]
+    skip_fallback: bool,
 }
 
 #[derive(Serialize)]
@@ -31,6 +35,17 @@ pub(crate) struct SessionActivityParams {
 struct SessionActivity {
     path: String,
     turn_open: bool,
+}
+
+fn session_path_key(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        pilo_shared::paths::windows_compare_key(&path.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
 }
 
 pub(crate) fn session_activity(
@@ -48,37 +63,48 @@ pub(crate) fn session_activity(
     }) else {
         return to_value(Vec::<SessionActivity>::new());
     };
-    let owned_paths = params
+    let owned_keys = params
         .owned_session_paths
         .into_iter()
-        .map(PathBuf::from)
+        .map(|path| session_path_key(Path::new(&path)))
         .collect::<HashSet<_>>();
 
-    let explicit_paths = processes
+    let mut explicit_by_key = HashMap::new();
+    for path in processes
         .iter()
         .filter_map(|process| process.session_path.as_ref())
         .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("jsonl"))
-        .filter(|path| path.is_file() && !owned_paths.contains(*path))
-        .cloned()
-        .collect::<HashSet<_>>();
+        .filter(|path| path.is_file())
+    {
+        let key = session_path_key(path);
+        if !owned_keys.contains(&key) {
+            explicit_by_key.entry(key).or_insert_with(|| path.clone());
+        }
+    }
 
-    let fallback_count = processes
-        .iter()
-        .filter(|process| process.session_path.is_none())
-        .count();
+    let fallback_count = if params.skip_fallback {
+        0
+    } else {
+        processes
+            .iter()
+            .filter(|process| process.session_path.is_none())
+            .count()
+    };
     let mut fallback_paths = Vec::new();
     if fallback_count > 0 {
         let Ok(entries) = std::fs::read_dir(&root) else {
-            return activities_for_paths(explicit_paths.clone(), &explicit_paths);
+            let confirmed_keys = explicit_by_key.keys().cloned().collect::<HashSet<_>>();
+            return activities_for_paths(explicit_by_key.into_values().collect(), &confirmed_keys);
         };
         let mut candidates = entries
             .flatten()
             .filter_map(|entry| {
                 let path = entry.path();
-                if path.extension().and_then(|value| value.to_str()) != Some("jsonl")
-                    || owned_paths.contains(&path)
-                    || explicit_paths.contains(&path)
-                {
+                if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
+                    return None;
+                }
+                let key = session_path_key(&path);
+                if owned_keys.contains(&key) || explicit_by_key.contains_key(&key) {
                     return None;
                 }
                 let modified = entry.metadata().ok()?.modified().ok()?;
@@ -94,32 +120,32 @@ pub(crate) fn session_activity(
         );
     }
 
-    activities_for_paths(
-        explicit_paths
-            .iter()
-            .cloned()
-            .chain(fallback_paths)
-            .collect(),
-        &explicit_paths,
-    )
+    let confirmed_keys = explicit_by_key.keys().cloned().collect::<HashSet<_>>();
+    let mut paths_by_key = explicit_by_key;
+    for path in fallback_paths {
+        paths_by_key.entry(session_path_key(&path)).or_insert(path);
+    }
+    activities_for_paths(paths_by_key.into_values().collect(), &confirmed_keys)
 }
 
 fn activities_for_paths(
-    paths: HashSet<PathBuf>,
-    confirmed_paths: &HashSet<PathBuf>,
+    mut paths: Vec<PathBuf>,
+    confirmed_keys: &HashSet<String>,
 ) -> Result<Value, String> {
-    let mut paths = paths.into_iter().collect::<Vec<_>>();
     paths.sort();
     to_value(
         paths
             .into_iter()
-            .map(|path| SessionActivity {
-                path: path.to_string_lossy().into_owned(),
-                turn_open: if confirmed_paths.contains(&path) {
-                    session_tail_turn_open(&path)
-                } else {
-                    session_turn_open(&path)
-                },
+            .map(|path| {
+                let key = session_path_key(&path);
+                SessionActivity {
+                    path: path.to_string_lossy().into_owned(),
+                    turn_open: if confirmed_keys.contains(&key) {
+                        session_tail_turn_open(&path)
+                    } else {
+                        session_turn_open(&path)
+                    },
+                }
             })
             .collect::<Vec<_>>(),
     )

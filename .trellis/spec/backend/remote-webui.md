@@ -370,6 +370,12 @@ request and is rejected by the normal list validation.
   posts `{ projectId, cached: true }` to `/api/v2/call/session.list`. These are cache reads,
   not new scans. User refresh and resync still reconcile. The external Pi
   activity push updates running indicators, not index membership.
+- While an active Pilo draft has no bound file, Host activity probes send
+  `skipFallback: true` to avoid guessing which file belongs to the draft. Merge
+  the partial result into tracked activity: keep previously open paths that are
+  absent and not Host-owned, and still process explicit completions. Both the
+  activity response and event use the merged state. Binding drops only the
+  claimed path without recording a completion, then refreshes activity.
 
 ### HTTP routes (`runtime/remote/api/mod.rs`)
 

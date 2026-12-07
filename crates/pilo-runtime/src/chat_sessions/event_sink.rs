@@ -321,24 +321,27 @@ impl ChatEventSink {
                     .run_config_runtime
                     .as_ref()
                     .and_then(|runtime| runtime.upgrade().ok());
-                let _guard = match runtime {
+                let guard = match &runtime {
                     Some(runtime) => Some(
-                        super::run_config::gate(&runtime, &sink.session_key)
+                        super::run_config::gate(runtime, &sink.session_key)
                             .await
                             .lock_owned()
                             .await,
                     ),
                     None => None,
                 };
-                if let Err(error) = db
+                let bound_path = binding.session_path.clone();
+                let project_id = sink.project_id.clone();
+                let events = sink.events.clone();
+                let write_result = db
                     .write(move |db| {
                         let mut path = sink.session_path.lock().unwrap_or_else(|e| e.into_inner());
                         if path.is_some() || sink.closed.load(Ordering::Acquire) {
-                            return Ok(());
+                            return Ok(false);
                         }
                         let tx = db.transaction().map_err(|error| error.to_string())?;
                         if !storage::bind_draft(&tx, &binding)? {
-                            return Ok(());
+                            return Ok(false);
                         }
                         if let Some(intent) =
                             super::run_config::desired(&sink.events, &sink.session_key)
@@ -353,11 +356,35 @@ impl ChatEventSink {
                         tx.commit().map_err(|error| error.to_string())?;
                         *path = Some(binding.session_path.clone());
                         draft::publish(&sink.events, &binding);
-                        Ok(())
+                        Ok(true)
                     })
-                    .await
-                {
-                    log::warn!(target: "chat", "could not bind draft session: {error}");
+                    .await;
+                drop(guard);
+                match write_result {
+                    Ok(true) => {
+                        let local_windows = if let Some(runtime) = &runtime {
+                            crate::project::get_async(runtime, &project_id)
+                                .await
+                                .ok()
+                                .is_some_and(|project| {
+                                    crate::session_activity::is_local_windows_project(&project)
+                                })
+                        } else {
+                            cfg!(windows)
+                        };
+                        events
+                            .claim_owned_session_activity(&project_id, &bound_path, local_windows)
+                            .await;
+                        if let Some(runtime) = runtime {
+                            runtime
+                                .events
+                                .schedule_external_activity_refresh(&runtime, &project_id);
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        log::warn!(target: "chat", "could not bind draft session: {error}");
+                    }
                 }
             });
         } else {

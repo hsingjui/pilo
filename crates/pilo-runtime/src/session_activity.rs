@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use pilo_domain::Project;
+use pilo_domain::{ConnectionKind, Project};
 
-use super::{PiloRuntime, events::PiProcessState, server_client::ServerClient};
+use super::{
+    PiloRuntime, chat_sessions::same_session_file, events::PiProcessState,
+    server_client::ServerClient,
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,11 +14,46 @@ pub struct SessionExternalActivity {
     pub turn_open: bool,
 }
 
+pub(crate) struct ExternalActivityProbe {
+    pub(crate) activities: Vec<SessionExternalActivity>,
+    pub(crate) fallback_skipped: bool,
+}
+
+pub(crate) fn is_local_windows_project(project: &Project) -> bool {
+    cfg!(windows) && matches!(project.connection.kind, ConnectionKind::Local)
+}
+
+/// Returns the saved session paths currently owned by Pilo in `project_id`, and
+/// whether an active persistent draft in that project has not bound a file yet.
+pub(crate) async fn owned_session_paths_for_project(
+    runtime: &PiloRuntime,
+    project_id: &str,
+) -> (Vec<String>, bool) {
+    let mut owned_paths = Vec::new();
+    let mut has_unbound_active_draft = false;
+    for state in runtime.chat_sessions.persistent_states().await {
+        if state.project_id != project_id
+            || !matches!(
+                state.snapshot.state,
+                PiProcessState::Running | PiProcessState::Starting
+            )
+        {
+            continue;
+        }
+        if let Some(path) = state.session_path {
+            owned_paths.push(path);
+        } else if state.active_turn {
+            has_unbound_active_draft = true;
+        }
+    }
+    (owned_paths, has_unbound_active_draft)
+}
+
 pub(crate) async fn external_session_activities_for_project(
     runtime: &PiloRuntime,
     project: &Project,
     cached_client: Option<&ServerClient>,
-) -> Result<Vec<SessionExternalActivity>, String> {
+) -> Result<ExternalActivityProbe, String> {
     query_external_session_activities(runtime, project, cached_client, true).await
 }
 
@@ -24,48 +62,47 @@ async fn query_external_session_activities(
     project: &Project,
     cached_client: Option<&ServerClient>,
     allow_cached_processes: bool,
-) -> Result<Vec<SessionExternalActivity>, String> {
+) -> Result<ExternalActivityProbe, String> {
     if project.default_workspace_pending() {
-        return Ok(Vec::new());
+        return Ok(ExternalActivityProbe {
+            activities: Vec::new(),
+            fallback_skipped: false,
+        });
     }
-    let owned_session_paths = runtime
-        .chat_sessions
-        .states()
-        .await
-        .into_iter()
-        .filter(|state| state.project_id == project.id)
-        .filter(|state| {
-            matches!(
-                state.snapshot.state,
-                PiProcessState::Running | PiProcessState::Starting
-            )
-        })
-        .filter_map(|state| state.session_path)
-        .collect::<Vec<_>>();
+    let (owned_session_paths, has_unbound_active_draft) =
+        owned_session_paths_for_project(runtime, &project.id).await;
+    let fallback_skipped = allow_cached_processes && has_unbound_active_draft;
     let params = serde_json::json!({
         "project": project.path,
         "ownedSessionPaths": owned_session_paths,
         "allowCachedProcesses": allow_cached_processes,
+        "skipFallback": fallback_skipped,
     });
-    if let Some(client) = cached_client {
+    let activities = if let Some(client) = cached_client {
         let value = client.request("session.activity", params).await?;
-        return serde_json::from_value(value).map_err(|error| {
+        serde_json::from_value(value).map_err(|error| {
             format!("invalid pilo-server response for session.activity: {error}")
-        });
-    }
-    runtime
-        .servers
-        .request_typed(&project.connection, "session.activity", params)
-        .await
+        })?
+    } else {
+        runtime
+            .servers
+            .request_typed(&project.connection, "session.activity", params)
+            .await?
+    };
+    Ok(ExternalActivityProbe {
+        activities,
+        fallback_skipped,
+    })
 }
 
 fn session_has_external_open_turn(
     activities: &[SessionExternalActivity],
     session_path: &str,
+    local_windows: bool,
 ) -> bool {
-    activities
-        .iter()
-        .any(|activity| activity.turn_open && activity.path == session_path)
+    activities.iter().any(|activity| {
+        activity.turn_open && same_session_file(&activity.path, session_path, local_windows)
+    })
 }
 
 pub(crate) async fn reject_external_session_owner(
@@ -76,8 +113,12 @@ pub(crate) async fn reject_external_session_owner(
     let Some(session_path) = session_path else {
         return Ok(());
     };
-    let activities = query_external_session_activities(runtime, project, None, false).await?;
-    if session_has_external_open_turn(&activities, session_path) {
+    let probe = query_external_session_activities(runtime, project, None, false).await?;
+    if session_has_external_open_turn(
+        &probe.activities,
+        session_path,
+        is_local_windows_project(project),
+    ) {
         return Err(
             "session is currently owned by an external Pi process; Pilo opened it in read-only observer mode"
                 .to_owned(),
@@ -105,15 +146,31 @@ mod tests {
 
         assert!(!session_has_external_open_turn(
             &activities,
-            "/tmp/idle.jsonl"
+            "/tmp/idle.jsonl",
+            false
         ));
         assert!(session_has_external_open_turn(
             &activities,
-            "/tmp/running.jsonl"
+            "/tmp/running.jsonl",
+            false
         ));
         assert!(!session_has_external_open_turn(
             &activities,
-            "/tmp/unknown.jsonl"
+            "/tmp/unknown.jsonl",
+            false
+        ));
+    }
+
+    #[test]
+    fn windows_session_matching_ignores_separators_and_case() {
+        let activities = vec![SessionExternalActivity {
+            path: r"C:\Users\dev\.pi/agent\sessions\--D-work--\s1.jsonl".to_owned(),
+            turn_open: true,
+        }];
+        assert!(session_has_external_open_turn(
+            &activities,
+            r"c:\Users\dev\.pi\agent\sessions\--D-work--\s1.jsonl",
+            true
         ));
     }
 }

@@ -93,6 +93,51 @@ mod tests {
         drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[tokio::test]
+    async fn claim_owned_session_activity_clears_without_recording_completion() {
+        let bus = RuntimeEventBus::default();
+        let tracked = Arc::new(Mutex::new(HashSet::from([
+            r"C:\Users\dev\.pi/agent\sessions\--D-work--\draft.jsonl".to_owned(),
+            r"C:\Users\dev\.pi/agent\sessions\--D-work--\other.jsonl".to_owned(),
+        ])));
+        bus.external_read_activity
+            .lock()
+            .unwrap()
+            .insert("project".to_owned(), tracked);
+
+        let mut stream = bus.subscribe_events(EventQueueLimits {
+            max_events: 16,
+            max_bytes: 64 * 1024,
+        });
+        bus.claim_owned_session_activity(
+            "project",
+            r"c:\Users\dev\.pi\agent\sessions\--D-work--\draft.jsonl",
+            true,
+        )
+        .await;
+
+        let Some(EventBatch::Events(events)) = stream.try_next_batch(16) else {
+            panic!("expected external_session_activity_changed event");
+        };
+        assert_eq!(events.len(), 1);
+        match &events[0].event.event {
+            RuntimeEvent::ExternalSessionActivityChanged {
+                project_id,
+                activities,
+            } => {
+                assert_eq!(project_id, "project");
+                assert_eq!(
+                    activities,
+                    &vec![SessionExternalActivity {
+                        path: r"C:\Users\dev\.pi/agent\sessions\--D-work--\other.jsonl".to_owned(),
+                        turn_open: true,
+                    }]
+                );
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -143,16 +188,68 @@ impl RuntimeEventBus {
         project: &Project,
     ) -> Result<Vec<SessionExternalActivity>, String> {
         self.update_external_session_activity(
+            runtime,
             project,
             session_activity::external_session_activities_for_project(runtime, project, None),
         )
         .await
     }
 
+    /// Drops a session path from tracked external turns once Pilo claims it
+    /// (for example a newly bound draft) without recording an external turn completion.
+    pub(crate) async fn claim_owned_session_activity(
+        &self,
+        project_id: &str,
+        session_path: &str,
+        local_windows: bool,
+    ) {
+        let Some(activity) = self
+            .external_read_activity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(project_id)
+            .cloned()
+        else {
+            return;
+        };
+        let mut previous = activity.lock().await;
+        let before = previous.len();
+        previous.retain(|path| {
+            !crate::chat_sessions::same_session_file(path, session_path, local_windows)
+        });
+        if previous.len() != before {
+            let mut remaining = previous.iter().cloned().collect::<Vec<_>>();
+            remaining.sort();
+            self.send(RuntimeEventEnvelope::global(
+                RuntimeEvent::ExternalSessionActivityChanged {
+                    project_id: project_id.to_owned(),
+                    activities: remaining
+                        .into_iter()
+                        .map(|path| SessionExternalActivity {
+                            path,
+                            turn_open: true,
+                        })
+                        .collect(),
+                },
+            ));
+        }
+        if previous.is_empty() {
+            let mut registry = self
+                .external_read_activity
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Drop idle tracking once no overlapping poll holds this entry.
+            if Arc::strong_count(&activity) == 2 {
+                registry.remove(project_id);
+            }
+        }
+    }
+
     async fn update_external_session_activity(
         &self,
+        runtime: &Runtime,
         project: &Project,
-        probe: impl Future<Output = Result<Vec<SessionExternalActivity>, String>>,
+        probe: impl Future<Output = Result<session_activity::ExternalActivityProbe, String>>,
     ) -> Result<Vec<SessionExternalActivity>, String> {
         let activity = self
             .external_read_activity
@@ -164,10 +261,40 @@ impl RuntimeEventBus {
         // Serialize snapshots and background probes per project so stale replies
         // cannot turn one external completion into multiple unread revisions.
         let mut previous = activity.lock().await;
-        let result = probe.await;
-        if let Ok(activities) = &result {
-            for entry in activities {
-                if !entry.turn_open && previous.contains(&entry.path) {
+        let mut result = probe.await;
+        if let Ok(probe) = &mut result {
+            let local_windows = session_activity::is_local_windows_project(project);
+            let activities = &mut probe.activities;
+            // Filter out sessions Pilo already owns (e.g. a draft that finished
+            // binding while this probe was in flight).
+            let (owned_paths, _) =
+                session_activity::owned_session_paths_for_project(runtime, &project.id).await;
+            let is_owned = |path: &str| {
+                owned_paths.iter().any(|owned| {
+                    crate::chat_sessions::same_session_file(owned, path, local_windows)
+                })
+            };
+            activities.retain(|entry| !is_owned(&entry.path));
+            if probe.fallback_skipped {
+                // A partial probe can confirm a completion, but absence is unknown.
+                for path in previous.iter().filter(|path| !is_owned(path)) {
+                    if !activities.iter().any(|entry| {
+                        crate::chat_sessions::same_session_file(path, &entry.path, local_windows)
+                    }) {
+                        activities.push(SessionExternalActivity {
+                            path: path.clone(),
+                            turn_open: true,
+                        });
+                    }
+                }
+                activities.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+            }
+            for entry in activities.iter() {
+                if !entry.turn_open
+                    && previous.iter().any(|prev| {
+                        crate::chat_sessions::same_session_file(prev, &entry.path, local_windows)
+                    })
+                {
                     self.record_session_completion(project.id.clone(), entry.path.clone());
                 }
             }
@@ -201,7 +328,7 @@ impl RuntimeEventBus {
                 registry.remove(&project.id);
             }
         }
-        result
+        result.map(|probe| probe.activities)
     }
 
     async fn refresh_cached_external_activity(
@@ -225,8 +352,8 @@ impl RuntimeEventBus {
         let Some(client) = runtime.servers.cached_client(&project.connection).await else {
             return Ok(());
         };
-        self.update_external_session_activity(&project, async {
-            let activities = session_activity::external_session_activities_for_project(
+        self.update_external_session_activity(runtime, &project, async {
+            let probe = session_activity::external_session_activities_for_project(
                 runtime,
                 &project,
                 Some(&client),
@@ -240,7 +367,7 @@ impl RuntimeEventBus {
             {
                 return Err("pilo-server client changed during external activity probe".to_owned());
             }
-            Ok(activities)
+            Ok(probe)
         })
         .await?;
         Ok(())
