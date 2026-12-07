@@ -14,6 +14,7 @@ import {
 	windowSize,
 } from "nsh";
 import { Button as BaseButton, Dialog as BaseDialog } from "nsh/base";
+import { titleBar as desktopTitleBar, type TitleBarArea } from "nsh/desktop";
 
 import { lightboxDownloadName } from "@shared/chat/chat-markdown-images";
 import { formatChatImageSize } from "@shared/chat/chat-submission";
@@ -65,7 +66,8 @@ function LightboxIconButton(props: {
 			onMouseUp={pointerBlur.onMouseUp}
 			disabled={props.disabled?.()}
 			accessibilityLabel={props.label()}
-			class="size-9 items-center justify-center rounded-(--pilo-radius-md) hover:bg-white/15 disabled:opacity-40 focus-visible:outline-hidden"
+			class="size-9 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40 focus-visible:outline-hidden"
+			style={tactileTransition("background-color")}
 			focusVisibleStyle={focusRingStyle(token("ring"))}
 			tooltip={
 				<Tooltip>
@@ -81,6 +83,7 @@ function LightboxIconButton(props: {
 
 export interface ChatImageLightboxProps {
 	image: () => ChatImagePreview | null;
+	titleBar?: () => TitleBarArea;
 	onClose: () => void;
 	onSaveImage?: (suggestedName: string, bytes: Uint8Array) => Promise<boolean>;
 	openExternal?: (url: string) => Promise<unknown>;
@@ -173,6 +176,7 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 	});
 
 	const isOpen = () => props.image() !== null;
+	const titleBarArea = () => props.titleBar?.() ?? desktopTitleBar();
 	const dialog = useMountedDialog(isOpen);
 	const lastImage = signal<ChatImagePreview | null>(props.image());
 	effect(() => {
@@ -214,10 +218,11 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 			}}
 			backdropClass="bg-black/80"
 			backdropStyle={{ zIndex: token("z-dialog-overlay") }}
-			class="h-full w-full flex-col bg-transparent p-4"
+			class="h-full w-full flex-col bg-transparent px-4 pb-4"
 			style={{
 				width: windowSize().width,
 				height: windowSize().height,
+				paddingTop: titleBarArea().height > 0 ? 0 : 12,
 				zIndex: token("z-dialog"),
 			}}
 		>
@@ -228,44 +233,27 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 				const resetBlur = blurOnPointerPress();
 				return (
 					<View class="min-h-0 flex-1 flex-col">
-						<View class="flex-row items-center justify-between gap-3 py-1">
+						<View
+							testID="lightbox-header"
+							desktop={{ windowDrag: true }}
+							class="shrink-0 flex-row items-center gap-2"
+							style={{
+								height: Math.max(44, titleBarArea().height),
+								paddingLeft: titleBarArea().left,
+								paddingRight: titleBarArea().right,
+							}}
+						>
 							<Text
 								testID="lightbox-title"
-								class="min-w-0 flex-1 truncate font-sans text-sm text-white/90"
+								class="min-w-0 shrink truncate font-sans text-sm text-white/90"
 							>
 								{label}
 							</Text>
-							<View class="shrink-0 flex-row items-center gap-1">
-								{current.size ? (
-									<Text class="mr-1 font-sans text-xs tabular-nums text-white/70">
-										{formatChatImageSize(current.size)}
-									</Text>
-								) : null}
-								{() =>
-									canSave() ? (
-										<LightboxIconButton
-											testID="lightbox-save"
-											icon="Download"
-											label={() => t("chat.saveImage")}
-											disabled={saving}
-											onPress={saveCurrent}
-										/>
-									) : isExternal() ? (
-										<LightboxIconButton
-											testID="lightbox-open-external"
-											icon="ExternalLink"
-											label={() => t("chat.openOriginalImage")}
-											onPress={openExternal}
-										/>
-									) : null
-								}
-								<LightboxIconButton
-									testID="lightbox-close"
-									icon="X"
-									label={() => t("chat.closeImage")}
-									onPress={props.onClose}
-								/>
-							</View>
+							{current.size ? (
+								<Text class="shrink-0 font-sans text-xs tabular-nums text-white/65">
+									{formatChatImageSize(current.size)}
+								</Text>
+							) : null}
 						</View>
 						<View
 							testID="lightbox-viewport"
@@ -309,37 +297,67 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 								</View>
 							</Scroll>
 						</View>
-						<View class="shrink-0 flex-row items-center justify-center gap-1 pt-2">
-							<LightboxIconButton
-								testID="lightbox-zoom-out"
-								icon="Minus"
-								label={() => t("chat.zoomOutImage")}
-								disabled={() => scale() <= MIN_SCALE}
-								onPress={() => zoomBy(1 / ZOOM_STEP)}
-							/>
-							<BaseButton
-								testID="lightbox-zoom-reset"
-								ref={resetBlur.ref}
-								onMouseUp={resetBlur.onMouseUp}
-								accessibilityLabel={t("chat.resetImageZoom", {
-									percent: percent(),
-								})}
-								class="min-h-9 min-w-14 items-center justify-center rounded-(--pilo-radius-md) px-3 hover:bg-white/15 focus-visible:outline-hidden"
-								style={tactileTransition("background-color")}
-								focusVisibleStyle={focusRingStyle(token("ring"))}
-								onPress={resetZoom}
+						<View class="shrink-0 items-center pt-3">
+							<View
+								testID="lightbox-toolbar"
+								class="flex-row items-center gap-1 rounded-full border border-white/15 bg-black/60 px-2 py-1"
 							>
-								<Text class="font-sans text-xs tabular-nums text-white/85">
-									{() => `${percent()}%`}
-								</Text>
-							</BaseButton>
-							<LightboxIconButton
-								testID="lightbox-zoom-in"
-								icon="Plus"
-								label={() => t("chat.zoomInImage")}
-								disabled={() => scale() >= MAX_SCALE}
-								onPress={() => zoomBy(ZOOM_STEP)}
-							/>
+								<LightboxIconButton
+									testID="lightbox-zoom-out"
+									icon="Minus"
+									label={() => t("chat.zoomOutImage")}
+									disabled={() => scale() <= MIN_SCALE}
+									onPress={() => zoomBy(1 / ZOOM_STEP)}
+								/>
+								<BaseButton
+									testID="lightbox-zoom-reset"
+									ref={resetBlur.ref}
+									onMouseUp={resetBlur.onMouseUp}
+									accessibilityLabel={t("chat.resetImageZoom", {
+										percent: percent(),
+									})}
+									class="min-h-9 min-w-14 items-center justify-center rounded-full px-3 hover:bg-white/15 focus-visible:outline-hidden"
+									style={tactileTransition("background-color")}
+									focusVisibleStyle={focusRingStyle(token("ring"))}
+									onPress={resetZoom}
+								>
+									<Text class="font-sans text-xs tabular-nums text-white/85">
+										{() => `${percent()}%`}
+									</Text>
+								</BaseButton>
+								<LightboxIconButton
+									testID="lightbox-zoom-in"
+									icon="Plus"
+									label={() => t("chat.zoomInImage")}
+									disabled={() => scale() >= MAX_SCALE}
+									onPress={() => zoomBy(ZOOM_STEP)}
+								/>
+								<View class="mx-1 h-4 w-px bg-white/20" />
+								{() =>
+									canSave() ? (
+										<LightboxIconButton
+											testID="lightbox-save"
+											icon="Download"
+											label={() => t("chat.saveImage")}
+											disabled={saving}
+											onPress={saveCurrent}
+										/>
+									) : isExternal() ? (
+										<LightboxIconButton
+											testID="lightbox-open-external"
+											icon="ExternalLink"
+											label={() => t("chat.openOriginalImage")}
+											onPress={openExternal}
+										/>
+									) : null
+								}
+								<LightboxIconButton
+									testID="lightbox-close"
+									icon="X"
+									label={() => t("chat.closeImage")}
+									onPress={props.onClose}
+								/>
+							</View>
 						</View>
 					</View>
 				);

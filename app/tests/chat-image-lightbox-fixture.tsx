@@ -1,4 +1,5 @@
 import { mount, signal, Storage, Text, View } from "nsh";
+import type { TitleBarArea } from "nsh/desktop";
 
 import { replayConversationEvents } from "@shared/chat/conversation-replay";
 import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
@@ -37,6 +38,10 @@ const markdownDoc = [
 async function run() {
 	await initializeI18n();
 	const scenario = (await Storage.getItem("fixture.scenario")) ?? "project";
+	const rawTitleBar = await Storage.getItem("fixture.titleBar");
+	const customTitleBar: TitleBarArea | null = rawTitleBar
+		? (JSON.parse(rawTitleBar) as TitleBarArea)
+		: null;
 	const preview = signal<ChatImagePreview | null>(null);
 	const saved = signal("saved:none");
 	const attempts = signal(0);
@@ -72,6 +77,19 @@ async function run() {
 						>
 							<Text class="font-sans text-xs">Open external</Text>
 						</Button>
+						<Button
+							testID="open-long-name"
+							size="sm"
+							onPress={() =>
+								preview.set({
+									url: `data:image/png;base64,${png}`,
+									name: "very-long-screenshot-filename-".repeat(8) + ".png",
+									size: 2048,
+								})
+							}
+						>
+							<Text class="font-sans text-xs">Open long</Text>
+						</Button>
 						<Text testID="saved-state" class="font-mono text-xs">
 							{() => saved()}
 						</Text>
@@ -99,6 +117,7 @@ async function run() {
 					/>
 					<ChatImageLightbox
 						image={preview}
+						titleBar={customTitleBar ? () => customTitleBar : undefined}
 						onClose={() => preview.set(null)}
 						onSaveImage={async (name, bytes) => {
 							if (scenario === "saveerror") {

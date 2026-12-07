@@ -1273,6 +1273,11 @@ export function AppShell(props: AppShellProps) {
 					}
 					<ChatImageLightbox
 						image={previewImage}
+						titleBar={() => ({
+							height: barHeight(),
+							left: titleBar().left,
+							right: titleBar().right,
+						})}
 						onClose={() => previewImage.set(null)}
 						onSaveImage={props.saveImage}
 						openExternal={props.shell?.openExternal}

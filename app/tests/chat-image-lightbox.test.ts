@@ -7,10 +7,13 @@ const desktop = {
 	locale: "en-US",
 } as const;
 
-function openLightbox(scenario = "project") {
+function openLightbox(
+	scenario = "project",
+	extraStorage: Record<string, string> = {},
+) {
 	return open("./chat-image-lightbox-fixture.tsx", {
 		...desktop,
-		storage: { "fixture.scenario": scenario },
+		storage: { "fixture.scenario": scenario, ...extraStorage },
 	});
 }
 
@@ -65,4 +68,43 @@ test("a save error shows a toast", async () => {
 	await app.waitFor("id:lightbox-save");
 	await app.press("id:lightbox-save");
 	await app.waitFor("text:disk full");
+});
+
+test("Windows hidden title bar keeps lightbox controls in the bottom toolbar and truncates long titles clear of window buttons", async () => {
+	const titleBar = { height: 44, left: 0, right: 138 };
+	const app = await openLightbox("project", {
+		"fixture.titleBar": JSON.stringify(titleBar),
+	});
+	await app.waitFor("id:open-long-name");
+	await app.press("id:open-long-name");
+	await app.waitFor("id:lightbox-toolbar");
+
+	const close = app.layout("id:lightbox-close");
+	const save = app.layout("id:lightbox-save");
+	const title = app.layout("id:lightbox-title");
+	expect(close).not.toBeNull();
+	expect(save).not.toBeNull();
+	expect(title).not.toBeNull();
+
+	// Close and save sit in the bottom floating toolbar, well away from top-right window controls.
+	expect(close!.y).toBeGreaterThan(desktop.height / 2);
+	expect(save!.y).toBeGreaterThan(desktop.height / 2);
+	// Long titles stay clear of the right-side window controls (minimize/maximize/close).
+	expect(title!.x + title!.width).toBeLessThanOrEqual(
+		desktop.width - titleBar.right,
+	);
+});
+
+test("macOS hidden title bar insets the lightbox title past traffic lights", async () => {
+	const titleBar = { height: 54, left: 78, right: 0 };
+	const app = await openLightbox("project", {
+		"fixture.titleBar": JSON.stringify(titleBar),
+	});
+	await app.waitFor("id:open-long-name");
+	await app.press("id:open-long-name");
+	await app.waitFor("id:lightbox-title");
+
+	const title = app.layout("id:lightbox-title");
+	expect(title).not.toBeNull();
+	expect(title!.x).toBeGreaterThanOrEqual(titleBar.left);
 });
