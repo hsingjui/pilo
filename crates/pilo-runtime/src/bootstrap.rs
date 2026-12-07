@@ -9,30 +9,6 @@ use super::{
     project, storage,
 };
 
-/// State read after the event cut, not an atomic cross-service snapshot.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BootstrapSnapshot {
-    pub event_sequence: u64,
-    pub projects: Vec<pilo_domain::Project>,
-    pub chat_sessions: Vec<ChatSessionState>,
-    pub preferences: PreferencesSnapshot,
-}
-
-impl Runtime {
-    /// Subscribe first so events arriving during snapshot reads remain queued.
-    /// This cut is not a transcript watermark and must not suppress session deltas.
-    pub async fn bootstrap_snapshot(&self) -> Result<BootstrapSnapshot, String> {
-        let snapshot = load(self, true, false, false).await?;
-        Ok(BootstrapSnapshot {
-            event_sequence: snapshot.event_sequence,
-            projects: snapshot.projects,
-            chat_sessions: snapshot.chat_sessions,
-            preferences: snapshot.preferences.expect("preferences were requested"),
-        })
-    }
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HostBootstrap {
@@ -227,11 +203,11 @@ pub(crate) mod tests {
             storage::now_ms()
         ));
         let runtime = Runtime::new(HostPaths::for_test(root.clone())).unwrap();
-        let snapshot = runtime.bootstrap_snapshot().await.unwrap();
+        let snapshot = load(&runtime, true, false, false).await.unwrap();
         assert_eq!(snapshot.event_sequence, 0);
         assert_eq!(snapshot.projects.len(), 1);
         assert!(snapshot.chat_sessions.is_empty());
-        assert_eq!(snapshot.preferences.revision, 0);
+        assert_eq!(snapshot.preferences.unwrap().revision, 0);
         drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }

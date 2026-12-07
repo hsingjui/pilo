@@ -182,48 +182,6 @@ pub(crate) fn clear_remote_pairing(db: &SqliteConnection) -> Result<(), String> 
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn consume_remote_pairing(
-    db: &mut SqliteConnection,
-    secret_hash: &str,
-    now_ms: u64,
-) -> Result<bool, String> {
-    let transaction = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| format!("failed to lock Remote WebUI pairing state: {error}"))?;
-    let row = transaction
-        .query_row(
-            "SELECT secret_hash,expires_at_ms,consumed_at_ms FROM remote_pairing WHERE id=1",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|error| format!("failed to read Remote WebUI pairing state: {error}"))?;
-    let valid = row.is_some_and(|(stored_hash, expires_at_ms, consumed_at_ms)| {
-        stored_hash == secret_hash
-            && consumed_at_ms.is_none()
-            && expires_at_ms >= i64::try_from(now_ms).unwrap_or(i64::MAX)
-    });
-    if valid {
-        transaction
-            .execute(
-                "UPDATE remote_pairing SET consumed_at_ms=?1 WHERE id=1",
-                params![as_i64(now_ms, "pairing consume time")?],
-            )
-            .map_err(|error| format!("failed to consume Remote WebUI pairing secret: {error}"))?;
-    }
-    transaction
-        .commit()
-        .map_err(|error| format!("failed to commit Remote WebUI pairing state: {error}"))?;
-    Ok(valid)
-}
-
 pub(crate) fn insert_remote_device(
     db: &SqliteConnection,
     device: &RemoteDevice,
@@ -557,18 +515,6 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM remote_pairing", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 0);
-    }
-
-    #[test]
-    fn pairing_is_one_time_and_expires() {
-        let mut db = db();
-        replace_remote_pairing(&db, "hash", 200).unwrap();
-        assert!(!consume_remote_pairing(&mut db, "wrong", 100).unwrap());
-        assert!(consume_remote_pairing(&mut db, "hash", 100).unwrap());
-        assert!(!consume_remote_pairing(&mut db, "hash", 101).unwrap());
-
-        replace_remote_pairing(&db, "hash-2", 200).unwrap();
-        assert!(!consume_remote_pairing(&mut db, "hash-2", 201).unwrap());
     }
 
     #[test]

@@ -4,9 +4,7 @@ use super::{
     session_history,
     session_index::{self, SessionScanClient},
 };
-use super::{
-    pi_workspace, session_activity::SessionExternalActivity, session_watcher::SessionWatcherManager,
-};
+use super::{pi_workspace, session_watcher::SessionWatcherManager};
 use crate::host_api::HostApiError;
 use pilo_domain::SessionReconcileResult;
 use pilo_domain::{SessionIndexEntry, SessionUiStateUpdate};
@@ -53,11 +51,6 @@ pub async fn session_watch_start(runtime: &Runtime, project_id: String) -> Resul
         client,
     )
     .await
-}
-
-pub async fn session_watch_stop(runtime: &Runtime, project_id: String) -> Result<(), String> {
-    SessionWatcherManager::stop(&runtime.session_watchers, &project_id).await;
-    Ok(())
 }
 
 pub async fn session_delete(
@@ -204,17 +197,6 @@ fn notify_sessions_indexed(events: &super::RuntimeEventBus, project_id: &str) {
 
 pub(crate) fn publish_sessions_indexed(runtime: &Runtime, project_id: String) {
     notify_sessions_indexed(&runtime.events, &project_id);
-}
-
-pub async fn session_external_activity(
-    runtime: &Runtime,
-    project_id: String,
-) -> Result<Vec<SessionExternalActivity>, String> {
-    let project = session_runtime_project(runtime, &project_id).await?;
-    runtime
-        .events
-        .external_session_activity(runtime, &project)
-        .await
 }
 
 pub async fn session_search(

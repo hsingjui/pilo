@@ -20,15 +20,6 @@ pub(crate) fn initialize_default_workspace(
     Ok(())
 }
 
-pub(crate) fn touch_project(db: &SqliteConnection, id: &str, now: u64) -> Result<(), String> {
-    db.execute(
-        "UPDATE projects SET last_opened_at_ms=?2 WHERE id=?1",
-        params![id, now as i64],
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
 pub(crate) fn insert_project_if_missing(
     db: &SqliteConnection,
     project: &Project,
@@ -102,45 +93,6 @@ pub fn list_projects(db: &SqliteConnection) -> Result<Vec<Project>, String> {
         .map_err(|error| error.to_string())
 }
 
-pub fn reorder_projects(
-    db: &mut SqliteConnection,
-    connection_id: &str,
-    project_ids: &[String],
-) -> Result<(), String> {
-    let existing = {
-        let mut statement = db
-            .prepare("SELECT id FROM projects WHERE connection_id=?1")
-            .map_err(|error| error.to_string())?;
-        statement
-            .query_map(params![connection_id], |row| row.get::<_, String>(0))
-            .map_err(|error| error.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?
-    };
-    let existing_ids = existing.iter().collect::<HashSet<_>>();
-    let requested_ids = project_ids.iter().collect::<HashSet<_>>();
-    if existing.len() != project_ids.len()
-        || requested_ids.len() != project_ids.len()
-        || existing_ids != requested_ids
-    {
-        return Err(format!(
-            "Project order for connection '{connection_id}' does not match the current project set"
-        ));
-    }
-
-    let transaction = db.transaction().map_err(|error| error.to_string())?;
-    for (index, project_id) in project_ids.iter().enumerate() {
-        transaction
-            .execute(
-                "UPDATE projects SET sort_order=?1 WHERE id=?2 AND connection_id=?3",
-                params![index as i64, project_id, connection_id],
-            )
-            .map_err(|error| error.to_string())?;
-    }
-    transaction.commit().map_err(|error| error.to_string())?;
-    Ok(())
-}
-
 pub fn get_project(db: &SqliteConnection, id: &str) -> Result<Option<Project>, String> {
     db.query_row(
         "SELECT p.id,p.name,p.path,p.metadata_json,p.created_at_ms,p.last_opened_at_ms,c.id,c.name,c.kind_json,c.pi_executable,c.pi_runtime,c.shown_in_home
@@ -202,19 +154,6 @@ pub fn get_project_model_cache(
     )
     .optional()
     .map_err(|error| error.to_string())
-}
-
-pub fn list_project_model_cache(db: &SqliteConnection) -> Result<Vec<ProjectModelCache>, String> {
-    let mut statement = db
-        .prepare(
-            "SELECT project_id,models_json,default_model_json,default_thinking_level,refreshed_at_ms,commands_json FROM project_model_cache ORDER BY refreshed_at_ms DESC",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], project_model_cache_from_row)
-        .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
 }
 
 pub fn upsert_project_model_cache(

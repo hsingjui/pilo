@@ -175,17 +175,6 @@ pub(crate) async fn add(
         .await
 }
 
-pub(crate) async fn touch(runtime: &Runtime, id: String) -> Result<Project, String> {
-    runtime
-        .db
-        .write(move |db| {
-            get_with_connection(db, &id)?;
-            storage::touch_project(db, &id, storage::now_ms())?;
-            get_with_connection(db, &id)
-        })
-        .await
-}
-
 pub(crate) async fn remove(runtime: &Runtime, id: &str) -> Result<Vec<Project>, String> {
     if get_async(runtime, id).await?.is_default_workspace() {
         return Err(
@@ -206,26 +195,6 @@ pub(crate) async fn remove(runtime: &Runtime, id: &str) -> Result<Vec<Project>, 
         .await
         .map_err(|error| error.to_string())??;
     runtime.db.read(storage::list_projects).await
-}
-
-pub(crate) async fn reorder(
-    runtime: &Runtime,
-    connection_id: String,
-    mut project_ids: Vec<String>,
-) -> Result<Vec<Project>, String> {
-    runtime
-        .db
-        .write(move |db| {
-            let default_id = Project::default_workspace_id(&connection_id);
-            if !project_ids.contains(&default_id)
-                && storage::get_project(db, &default_id)?.is_some()
-            {
-                project_ids.insert(0, default_id);
-            }
-            storage::reorder_projects(db, &connection_id, &project_ids)?;
-            storage::list_projects(db)
-        })
-        .await
 }
 
 pub(crate) async fn resolve_connection(
@@ -294,10 +263,10 @@ mod tests {
         assert!(get_async(&runtime, "missing").await.is_err());
         assert_eq!(get_async(&runtime, &id).await.unwrap().id, id);
         assert!(
-            super::super::project_api::project_model_cache_list(&runtime)
+            super::super::project_api::project_model_cache_get(&runtime, id.clone())
                 .await
                 .unwrap()
-                .is_empty()
+                .is_none()
         );
         let scope = super::super::project_api::project_model_scope_set(
             &runtime,
@@ -314,20 +283,6 @@ mod tests {
             )
             .unwrap(),
             serde_json::to_value(scope).unwrap()
-        );
-        assert_eq!(
-            super::super::project_api::project_touch(&runtime, id.clone())
-                .await
-                .unwrap()
-                .id,
-            id
-        );
-        assert_eq!(
-            super::super::project_api::project_reorder(&runtime, "local".into(), vec![id])
-                .await
-                .unwrap()
-                .len(),
-            1
         );
         assert!(runtime.shell().is_err());
         drop(runtime);

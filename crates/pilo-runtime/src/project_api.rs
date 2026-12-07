@@ -12,7 +12,6 @@ use tokio::sync::mpsc;
 
 use super::{
     Runtime,
-    host_api::ImageReadError,
     pi_oneshot::{OneshotEventSink, request},
     pi_workspace, project,
     server_pi::{PiLaunchOptions, ServerPiSession},
@@ -139,35 +138,6 @@ pub(crate) async fn project_models_available(
     .map_err(|_| "Project model catalog timed out".to_owned())?
 }
 
-pub async fn project_model_cache_list(runtime: &Runtime) -> Result<Vec<ProjectModelCache>, String> {
-    runtime.db.read(storage::list_project_model_cache).await
-}
-
-// Keep the runtime arguments aligned with the existing command surface.
-#[allow(clippy::too_many_arguments)]
-pub async fn project_model_cache_set(
-    runtime: &Runtime,
-    project_id: String,
-    models: Vec<serde_json::Value>,
-    commands: Option<Vec<serde_json::Value>>,
-    default_model: Option<serde_json::Value>,
-    default_thinking_level: Option<String>,
-    refreshed_at_ms: u64,
-) -> Result<ProjectModelCache, String> {
-    let cache = ProjectModelCache {
-        project_id,
-        models,
-        commands,
-        default_model,
-        default_thinking_level,
-        refreshed_at_ms,
-    };
-    runtime
-        .db
-        .write(move |db| save_model_cache(db, cache))
-        .await
-}
-
 pub(crate) fn save_model_cache(
     db: &rusqlite::Connection,
     cache: ProjectModelCache,
@@ -187,18 +157,6 @@ pub async fn project_add(
         RuntimeEvent::ConfigurationChanged,
     ));
     Ok(project)
-}
-
-pub async fn project_touch(runtime: &Runtime, id: String) -> Result<Project, String> {
-    project::touch(runtime, id).await
-}
-
-pub async fn project_reorder(
-    runtime: &Runtime,
-    connection_id: String,
-    project_ids: Vec<String>,
-) -> Result<Vec<Project>, String> {
-    project::reorder(runtime, connection_id, project_ids).await
 }
 
 pub async fn project_remove(runtime: &Runtime, id: String) -> Result<Vec<Project>, String> {
@@ -239,23 +197,6 @@ pub async fn project_git_diff(
 ) -> Result<String, String> {
     let project = project::ready(runtime, &runtime.servers, &id).await?;
     git::diff(&runtime.servers, &project, path.as_deref(), staged).await
-}
-
-pub async fn project_terminal_open(
-    runtime: &Runtime,
-    id: String,
-    cols: u16,
-    rows: u16,
-) -> Result<TerminalInfo, String> {
-    project_terminal_open_for_owner(
-        runtime,
-        id,
-        cols,
-        rows,
-        crate::terminal::TerminalOwner::Local,
-    )
-    .await
-    .map_err(|error| error.message)
 }
 
 async fn verify_remote_terminal_owner(
@@ -371,44 +312,6 @@ pub(crate) async fn project_terminal_open_for_owner(
     result
 }
 
-pub async fn terminal_write(
-    runtime: &Runtime,
-    terminal_id: String,
-    data: Vec<u8>,
-) -> Result<(), String> {
-    runtime
-        .terminals
-        .write(&crate::terminal::TerminalOwner::Local, &terminal_id, &data)
-        .await
-        .map_err(crate::terminal::TerminalAccessError::into_message)
-}
-
-pub async fn terminal_resize(
-    runtime: &Runtime,
-    terminal_id: String,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
-    runtime
-        .terminals
-        .resize(
-            &crate::terminal::TerminalOwner::Local,
-            &terminal_id,
-            cols,
-            rows,
-        )
-        .await
-        .map_err(crate::terminal::TerminalAccessError::into_message)
-}
-
-pub async fn terminal_close(runtime: &Runtime, terminal_id: String) -> Result<(), String> {
-    runtime
-        .terminals
-        .close(&crate::terminal::TerminalOwner::Local, &terminal_id)
-        .await
-        .map_err(crate::terminal::TerminalAccessError::into_message)
-}
-
 pub async fn connection_fs_read_dir(
     runtime: &Runtime,
     connection_id: String,
@@ -416,43 +319,4 @@ pub async fn connection_fs_read_dir(
 ) -> Result<Vec<FsEntry>, String> {
     let connection = project::resolve_connection(runtime, connection_id).await?;
     remote_fs::read_connection_dir(&runtime.servers, &connection, &path).await
-}
-
-pub async fn project_fs_read_image(
-    runtime: &Runtime,
-    id: String,
-    path: String,
-) -> Result<Vec<u8>, String> {
-    let project = project::ready(runtime, &runtime.servers, &id).await?;
-    remote_fs::read_image(&runtime.servers, &project, &path)
-        .await
-        .map_err(ImageReadError::into_message)
-}
-
-pub async fn project_chat_file_upload(
-    runtime: &Runtime,
-    id: String,
-    name: String,
-    data: Vec<u8>,
-) -> Result<String, String> {
-    let project = project::ready(runtime, &runtime.servers, &id).await?;
-    remote_fs::upload_chat_file(&runtime.servers, &project, &name, &data).await
-}
-
-pub async fn project_chat_file_remove(
-    runtime: &Runtime,
-    id: String,
-    path: String,
-) -> Result<(), String> {
-    let project = project::ready(runtime, &runtime.servers, &id).await?;
-    remote_fs::remove_chat_file(&runtime.servers, &project, &path).await
-}
-
-pub async fn project_fs_search(
-    runtime: &Runtime,
-    id: String,
-    query: String,
-) -> Result<Vec<String>, String> {
-    let project = project::ready(runtime, &runtime.servers, &id).await?;
-    remote_fs::search(&runtime.servers, &project, &query).await
 }

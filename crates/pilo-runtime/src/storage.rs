@@ -292,8 +292,9 @@ mod tests {
         };
         upsert_project_model_cache(&db, &cache).expect("persist model cache");
 
-        let snapshots = list_project_model_cache(&db).expect("read model cache");
-        assert_eq!(snapshots, vec![cache.clone()]);
+        let snapshot =
+            get_project_model_cache(&db, "project:local:/code/demo").expect("read model cache");
+        assert_eq!(snapshot, Some(cache.clone()));
 
         let mut with_commands = cache.clone();
         with_commands.commands = Some(vec![serde_json::json!({
@@ -303,8 +304,8 @@ mod tests {
         with_commands.refreshed_at_ms += 1;
         upsert_project_model_cache(&db, &with_commands).expect("persist command catalog");
         assert_eq!(
-            list_project_model_cache(&db).unwrap(),
-            vec![with_commands.clone()]
+            get_project_model_cache(&db, "project:local:/code/demo").unwrap(),
+            Some(with_commands.clone())
         );
 
         let mut legacy_client = with_commands.clone();
@@ -314,8 +315,8 @@ mod tests {
             .expect("preserve commands for older client");
         with_commands.refreshed_at_ms = legacy_client.refreshed_at_ms;
         assert_eq!(
-            list_project_model_cache(&db).unwrap(),
-            vec![with_commands.clone()]
+            get_project_model_cache(&db, "project:local:/code/demo").unwrap(),
+            Some(with_commands.clone())
         );
 
         let mut empty_commands = with_commands.clone();
@@ -323,41 +324,17 @@ mod tests {
         empty_commands.refreshed_at_ms += 1;
         upsert_project_model_cache(&db, &empty_commands).expect("persist empty command catalog");
         upsert_project_model_cache(&db, &with_commands).expect("ignore older command catalog");
-        assert_eq!(list_project_model_cache(&db).unwrap(), vec![empty_commands]);
+        assert_eq!(
+            get_project_model_cache(&db, "project:local:/code/demo").unwrap(),
+            Some(empty_commands)
+        );
 
         remove_project(&db, "project:local:/code/demo").expect("remove project");
-        assert!(list_project_model_cache(&db).unwrap().is_empty());
-    }
-
-    #[test]
-    fn project_order_round_trips_and_rejects_incomplete_orders() {
-        let mut db = SqliteConnection::open_in_memory().expect("open in-memory SQLite");
-        db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        initialize_schema(&db).expect("initialize schema");
-        db.execute_batch(
-            "INSERT INTO connections(id,name,kind_json,updated_at_ms) VALUES('local','Local','{\"type\":\"local\"}',1);
-             INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms,sort_order) VALUES
-               ('project:local:/code/a','local','a','/code/a','{\"cwd\":\"/code/a\",\"gitBranch\":null,\"piVersion\":\"1\",\"refreshedAtMs\":1}',1,3,0),
-               ('project:local:/code/b','local','b','/code/b','{\"cwd\":\"/code/b\",\"gitBranch\":null,\"piVersion\":\"1\",\"refreshedAtMs\":1}',1,2,1),
-               ('project:local:/code/c','local','c','/code/c','{\"cwd\":\"/code/c\",\"gitBranch\":null,\"piVersion\":\"1\",\"refreshedAtMs\":1}',1,1,2);",
-        )
-        .expect("seed projects");
-
-        let order = vec![
-            "project:local:/code/c".to_owned(),
-            "project:local:/code/a".to_owned(),
-            "project:local:/code/b".to_owned(),
-        ];
-        reorder_projects(&mut db, "local", &order).expect("reorder projects");
-        assert_eq!(
-            list_projects(&db)
+        assert!(
+            get_project_model_cache(&db, "project:local:/code/demo")
                 .unwrap()
-                .into_iter()
-                .map(|project| project.id)
-                .collect::<Vec<_>>(),
-            order
+                .is_none()
         );
-        assert!(reorder_projects(&mut db, "local", &["project:local:/code/a".to_owned()]).is_err());
     }
 
     #[test]

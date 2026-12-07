@@ -75,12 +75,6 @@ pub async fn chat_session_state(
     Ok(runtime.chat_sessions.state(&session_key).await)
 }
 
-pub async fn chat_session_states(
-    runtime: &Runtime,
-) -> Result<Vec<super::chat_sessions::ChatSessionState>, String> {
-    Ok(runtime.chat_sessions.states().await)
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -93,7 +87,7 @@ mod tests {
             super::super::host_paths::HostPaths::new(root.clone(), root.join("resources")).unwrap(),
         )
         .unwrap();
-        assert!(chat_session_states(&runtime).await.unwrap().is_empty());
+        assert!(runtime.chat_sessions.states().await.is_empty());
         assert!(
             chat_session_state(&runtime, "missing".into())
                 .await

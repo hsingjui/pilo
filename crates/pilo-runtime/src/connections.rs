@@ -31,16 +31,6 @@ pub async fn connection_naming_model_list(
         .await
 }
 
-pub async fn connection_naming_model_get(
-    runtime: &Runtime,
-    connection_id: String,
-) -> Result<Option<ConnectionNamingModel>, String> {
-    runtime
-        .db
-        .read(move |db| storage::get_connection_naming_model(db, &connection_id))
-        .await
-}
-
 pub async fn connection_naming_model_set(
     runtime: &Runtime,
     connection_id: String,
@@ -355,11 +345,7 @@ mod tests {
         .unwrap();
         assert_eq!(model.model_id, "model");
         assert_eq!(
-            connection_naming_model_get(&runtime, "local".into())
-                .await
-                .unwrap()
-                .unwrap()
-                .provider,
+            connection_naming_model_list(&runtime).await.unwrap()[0].provider,
             "provider"
         );
         assert!(

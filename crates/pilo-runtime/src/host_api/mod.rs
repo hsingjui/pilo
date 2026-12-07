@@ -209,12 +209,6 @@ impl ImageReadError {
             Self::Failed(message) => failed(message),
         }
     }
-
-    pub(crate) fn into_message(self) -> String {
-        match self {
-            Self::TooLarge(message) | Self::Failed(message) => message,
-        }
-    }
 }
 
 impl From<String> for ImageReadError {

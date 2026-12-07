@@ -2186,7 +2186,6 @@ dependencies = [
  "pilo-ipc",
  "pilo-protocol",
  "pilo-shared",
- "regex",
  "rusqlite",
  "serde",
  "serde_json",
