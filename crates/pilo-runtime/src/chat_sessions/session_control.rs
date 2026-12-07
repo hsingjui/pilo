@@ -296,7 +296,7 @@ impl ChatSessions {
         }
         // Generate an id for callers that send none, so Pi's prompt response can
         // release the preemptive active-turn flag after a preflight rejection.
-        if command_type == "prompt"
+        if matches!(command_type.as_str(), "prompt" | "steer" | "follow_up")
             && command.is_object()
             && command.get("id").and_then(Value::as_str).is_none()
         {
@@ -414,12 +414,15 @@ impl ChatSessions {
         } else {
             None
         };
-        let result = if matches!(command_type.as_str(), "prompt" | "steer") {
+        let result = if matches!(command_type.as_str(), "prompt" | "steer" | "follow_up") {
             let mode = if command_type == "steer"
                 || (was_active && command["streamingBehavior"] == "steer")
             {
                 PromptMode::Steer
-            } else if was_active || process.compacting.load(Ordering::Acquire) {
+            } else if command_type == "follow_up"
+                || was_active
+                || process.compacting.load(Ordering::Acquire)
+            {
                 PromptMode::Queued
             } else {
                 PromptMode::Idle

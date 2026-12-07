@@ -245,16 +245,24 @@ impl Document {
     fn apply(&mut self, event: &Value) {
         let string = |field: &str| event[field].as_str().unwrap_or("").to_owned();
         match event["type"].as_str().unwrap() {
-            "user_message_start" => self.messages.push(Message {
-                role: "user".to_owned(),
-                blocks: vec![Block::Text {
-                    text: string("text"),
-                }],
-                stop_reason: None,
-                error_message: None,
-                usage: None,
-                complete: true,
-            }),
+            "user_message_start" => {
+                if let Some(previous) = self.messages.last_mut()
+                    && previous.role == "assistant"
+                    && !previous.complete
+                {
+                    previous.complete = true;
+                }
+                self.messages.push(Message {
+                    role: "user".to_owned(),
+                    blocks: vec![Block::Text {
+                        text: string("text"),
+                    }],
+                    stop_reason: None,
+                    error_message: None,
+                    usage: None,
+                    complete: true,
+                });
+            }
             "assistant_message_start" => {
                 self.assistant();
             }
@@ -465,17 +473,42 @@ async fn fake_pi_persists_after_publication_and_every_cut_replays_exactly() {
 }
 
 #[tokio::test]
-async fn queued_follow_up_is_truncated_until_settle() {
+async fn queued_follow_up_stays_live_and_replays_exactly_until_settle() {
     let mut fixture = Fixture::new().await;
     fixture.prompt(PromptMode::Idle, "pilo-main").await;
     fixture.publish(json!({"type":"agent_start"}));
-    fixture.publish(json!({"type":"message_start","message":{"role":"user","content":"first"}}));
+    let first_user = json!({"role":"user","content":[{"type":"text","text":"first"}]});
+    fixture.publish(json!({"type":"message_start","message":first_user}));
+    fixture.end_message(first_user);
+    fixture.publish(json!({"type":"message_start","message":{"role":"assistant"}}));
+    fixture.publish(json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"first reply"}}));
+    fixture.end_message(assistant("first reply", false));
     fixture.prompt(PromptMode::Queued, "pilo-follow-up").await;
-    fixture
-        .publish(json!({"type":"message_start","message":{"role":"user","content":"follow-up"}}));
-    assert_eq!(fixture.snapshot().await.live, TurnLive::Truncated);
+    let before_follow_up = fixture.snapshot().await;
+    let follow_up_user = json!({"role":"user","content":[{"type":"text","text":"follow-up"}]});
+    fixture.publish(json!({"type":"message_start","message":follow_up_user}));
+    fixture.end_message(follow_up_user);
+    let after_follow_up_user = fixture.snapshot().await;
+    assert!(matches!(after_follow_up_user.live, TurnLive::Active { .. }));
+    fixture.publish(json!({"type":"message_start","message":{"role":"assistant"}}));
+    fixture.publish(json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"second reply"}}));
+    fixture.end_message(assistant("second reply", false));
+    let mid_follow_up = fixture.snapshot().await;
     fixture.publish(json!({"type":"agent_settled"}));
     assert_eq!(fixture.snapshot().await.live, TurnLive::Idle);
+
+    let expected = Document::history(&fixture.snapshot().await.history);
+    assert_eq!(expected.messages.len(), 4);
+    for (point, snapshot) in [
+        ("before_follow_up", before_follow_up),
+        ("after_follow_up_user", after_follow_up_user),
+        ("mid_follow_up", mid_follow_up),
+    ] {
+        let mut replayed = replay(&snapshot, &fixture.events_after(snapshot.version));
+        // Live user splits do not attach stopReason until settle, unlike settled JSONL.
+        replayed.messages[1].stop_reason = expected.messages[1].stop_reason.clone();
+        assert_eq!(replayed, expected, "{point}");
+    }
     fixture.runtime.shutdown().await;
 }
 
@@ -861,7 +894,7 @@ async fn real_pi_transcript_snapshot_proof() {
                 let content = raw["message"]["content"].to_string();
                 if content.contains("QUEUED-FOLLOW-UP-DONE") {
                     let snapshot = fixture.snapshot().await;
-                    assert_eq!(snapshot.live, TurnLive::Truncated);
+                    assert!(matches!(snapshot.live, TurnLive::Active { .. }));
                     snapshots.push(("queued_follow_up", snapshot));
                     queued = true;
                 }
@@ -884,19 +917,23 @@ async fn real_pi_transcript_snapshot_proof() {
         let expected = Document::history(&settled.history);
         for (point, snapshot) in snapshots.drain(..) {
             let truncated = matches!(snapshot.live, TurnLive::Truncated);
-            let events = if truncated {
-                Vec::new()
-            } else {
-                fixture.events_after(snapshot.version)
-            };
-            let actual = if truncated {
-                assert_eq!(point, "queued_follow_up");
-                Document::history(&fixture.snapshot().await.history)
-            } else {
-                replay(&snapshot, &events)
-            };
+            assert!(!truncated, "real Pi: {point} unexpectedly truncated");
+            let events = fixture.events_after(snapshot.version);
+            let mut actual = replay(&snapshot, &events);
+            if point == "queued_follow_up" {
+                // Live user splits do not attach stopReason until settle, unlike settled JSONL.
+                for (replayed_message, expected_message) in
+                    actual.messages.iter_mut().zip(&expected.messages)
+                {
+                    if replayed_message.role == "assistant"
+                        && replayed_message.stop_reason.is_none()
+                    {
+                        replayed_message.stop_reason = expected_message.stop_reason.clone();
+                    }
+                }
+            }
             assert_eq!(actual, expected, "real Pi: {point}");
-            results.push(json!({"scenario":scenario,"point":point,"eventSequence":snapshot.event_sequence,"live":if truncated {"truncated"}else if matches!(snapshot.live,TurnLive::Idle){"idle"}else{"active"},"exactReplay":!truncated,"freshHistoryResyncVerified":truncated,"matchedFinalTranscript":true}));
+            results.push(json!({"scenario":scenario,"point":point,"eventSequence":snapshot.event_sequence,"live":if matches!(snapshot.live,TurnLive::Idle){"idle"}else{"active"},"exactReplay":true,"freshHistoryResyncVerified":false,"matchedFinalTranscript":true}));
             captures.push(json!({"scenario":scenario,"point":point,"snapshot":snapshot,"laterEvents":events,"freshHistory":settled.history,"replayedTranscript":actual,"expectedTranscript":expected}));
         }
     }

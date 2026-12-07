@@ -373,3 +373,78 @@ test("ChatTranscriptStore retries failed resyncs and falls back to snapshot read
 		["saved", "step 1", "step 2"],
 	);
 });
+
+test("ChatTranscriptStore shows a queued follow-up user message and live reply immediately from update_turn patches", async () => {
+	const { store, target, snapshots, texts } = createHarness();
+	const opened = store.open(target, true);
+	await settle();
+	snapshots[0]?.resolve(
+		makeSnapshot(10, {
+			type: "active",
+			events: [
+				{ type: "user_message_start", text: "first", generation: 1 },
+				{ type: "assistant_text_delta", delta: "first reply", generation: 1 },
+			],
+		}),
+	);
+	await opened;
+	assert.deepEqual(texts(), ["saved", "first", "first reply"]);
+
+	store.receiveSessionPatches([
+		{
+			sessionKey: "k1",
+			version: 11,
+			kind: "transcript",
+			body: {
+				ops: [
+					{
+						op: "update_turn",
+						turnId: 1,
+						fields: {
+							events: [
+								{
+									type: "user_message_start",
+									text: "queued follow-up",
+									generation: 1,
+								},
+							],
+							liveStartedAtMs: 200,
+							liveElapsedMs: 0,
+						},
+					},
+				],
+			},
+		},
+		{
+			sessionKey: "k1",
+			version: 12,
+			kind: "transcript",
+			body: {
+				ops: [
+					{
+						op: "update_turn",
+						turnId: 1,
+						fields: {
+							events: [
+								{
+									type: "assistant_text_delta",
+									delta: "second reply",
+									generation: 1,
+								},
+							],
+						},
+					},
+				],
+			},
+		},
+	]);
+
+	assert.equal(store.state().source, "snapshot");
+	assert.deepEqual(texts(), [
+		"saved",
+		"first",
+		"first reply",
+		"queued follow-up",
+		"second reply",
+	]);
+});

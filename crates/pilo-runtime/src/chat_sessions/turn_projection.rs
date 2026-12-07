@@ -25,6 +25,7 @@ use crate::{
     transcript::{TranscriptSnapshot, TranscriptWindow},
 };
 
+#[derive(Clone, Copy)]
 pub(super) enum PromptMode {
     Idle,
     Steer,
@@ -99,12 +100,13 @@ fn elapsed_ms(started_at: Option<(i64, Instant)>) -> Option<u64> {
 enum ExpectedUser {
     Initial(Option<String>),
     Steer(Option<String>),
+    FollowUp(Option<String>),
 }
 
 impl ExpectedUser {
     fn id(&self) -> Option<&str> {
         match self {
-            Self::Initial(id) | Self::Steer(id) => id.as_deref(),
+            Self::Initial(id) | Self::Steer(id) | Self::FollowUp(id) => id.as_deref(),
         }
     }
 }
@@ -183,6 +185,24 @@ impl TurnState {
         true
     }
 
+    fn take_expected_user(&mut self) -> Option<ExpectedUser> {
+        let index = self
+            .expected_users
+            .iter()
+            .position(|pending| matches!(pending, ExpectedUser::Initial(_)))
+            .or_else(|| {
+                self.expected_users
+                    .iter()
+                    .position(|pending| matches!(pending, ExpectedUser::Steer(_)))
+            })
+            .or_else(|| {
+                self.expected_users
+                    .iter()
+                    .position(|pending| matches!(pending, ExpectedUser::FollowUp(_)))
+            })?;
+        self.expected_users.remove(index)
+    }
+
     fn cancel_user(&mut self, id: Option<&str>) {
         if let Some(index) = self
             .expected_users
@@ -193,7 +213,7 @@ impl TurnState {
         }
     }
 
-    fn cancel_steers(&mut self) {
+    fn cancel_queued(&mut self) {
         self.expected_users
             .retain(|pending| matches!(pending, ExpectedUser::Initial(_)));
     }
@@ -694,6 +714,58 @@ impl SessionTurn {
         prompt_id: Option<String>,
         mode: PromptMode,
     ) {
+        self.prepare_prompt_with_base(events, generation, prompt_id, mode, || async {
+            match (path, &self.remote) {
+                _ if self.in_memory => Some(TurnBase::InMemory),
+                (Some(path), Some(reader)) => match reader.server_client() {
+                    // A slow or unavailable history probe must not block sending a prompt.
+                    Some(client) => match tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        record_remote_transcript_base(&client, path),
+                    )
+                    .await
+                    {
+                        Ok(Ok(base)) => Some(TurnBase::Remote(base)),
+                        Ok(Err(error))
+                            if self.may_be_unwritten.load(Ordering::Acquire)
+                                && unwritten_session_error(&error) =>
+                        {
+                            Some(TurnBase::Unwritten)
+                        }
+                        _ => None,
+                    },
+                    None => None,
+                },
+                (Some(path), None) => {
+                    if self.may_be_unwritten.load(Ordering::Acquire)
+                        && local_session_unwritten(&path).await
+                    {
+                        Some(TurnBase::Unwritten)
+                    } else {
+                        tokio::task::spawn_blocking(move || record_transcript_base(path))
+                            .await
+                            .ok()
+                            .flatten()
+                            .map(TurnBase::Local)
+                    }
+                }
+                (None, _) => self
+                    .may_be_unwritten
+                    .load(Ordering::Acquire)
+                    .then_some(TurnBase::Unwritten),
+            }
+        })
+        .await;
+    }
+
+    async fn prepare_prompt_with_base<F: std::future::Future<Output = Option<TurnBase>>>(
+        &self,
+        events: &RuntimeEventBus,
+        generation: u64,
+        prompt_id: Option<String>,
+        mode: PromptMode,
+        read_base: impl FnOnce() -> F,
+    ) {
         let token = events.with_publish_lock(|| {
             if self.closed.load(Ordering::Acquire) {
                 return None;
@@ -723,9 +795,16 @@ impl SessionTurn {
                     }
                     None
                 }
-                PromptMode::Queued => None,
+                PromptMode::Queued => {
+                    if state.active() {
+                        state
+                            .expected_users
+                            .push_back(ExpectedUser::FollowUp(prompt_id.clone()));
+                    }
+                    None
+                }
                 PromptMode::Idle if state.idle() && !state.running => {
-                    Some((state.generation, state.sequence, state.revision))
+                    Some((state.generation, state.history_revision))
                 }
                 PromptMode::Idle => None,
             }
@@ -733,45 +812,7 @@ impl SessionTurn {
         let Some(token) = token else {
             return;
         };
-        let base = match (path, &self.remote) {
-            _ if self.in_memory => Some(TurnBase::InMemory),
-            (Some(path), Some(reader)) => match reader.server_client() {
-                // A slow or unavailable history probe must not block sending a prompt.
-                Some(client) => match tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    record_remote_transcript_base(&client, path),
-                )
-                .await
-                {
-                    Ok(Ok(base)) => Some(TurnBase::Remote(base)),
-                    Ok(Err(error))
-                        if self.may_be_unwritten.load(Ordering::Acquire)
-                            && unwritten_session_error(&error) =>
-                    {
-                        Some(TurnBase::Unwritten)
-                    }
-                    _ => None,
-                },
-                None => None,
-            },
-            (Some(path), None) => {
-                if self.may_be_unwritten.load(Ordering::Acquire)
-                    && local_session_unwritten(&path).await
-                {
-                    Some(TurnBase::Unwritten)
-                } else {
-                    tokio::task::spawn_blocking(move || record_transcript_base(path))
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(TurnBase::Local)
-                }
-            }
-            (None, _) => self
-                .may_be_unwritten
-                .load(Ordering::Acquire)
-                .then_some(TurnBase::Unwritten),
-        };
+        let base = read_base().await;
         events.with_publish_lock(|| {
             if self.closed.load(Ordering::Acquire) {
                 return;
@@ -784,7 +825,7 @@ impl SessionTurn {
                 return;
             }
             let before = state.patch_cut();
-            if (state.generation, state.sequence, state.revision) != token {
+            if state.history_revision != token.1 || !state.idle() || state.running {
                 state.projection.truncate();
                 state.prompt_id = prompt_id;
                 self.publish_change(events, &mut state, before, None);
@@ -945,7 +986,7 @@ impl SessionTurn {
                 state.step_has_output = false;
                 state.last_text_snapshot.clear();
                 state.started_at = envelope.timestamp_ms.map(|ms| (ms, Instant::now()));
-                if state.expected_users.pop_front().is_none() {
+                if state.take_expected_user().is_none() {
                     state.projection.truncate();
                     return false;
                 }
@@ -1009,11 +1050,13 @@ impl SessionTurn {
                 return false;
             }
             RuntimeEvent::CompactionStart { .. } => {
+                state.history_revision = state.history_revision.wrapping_add(1);
                 return false;
             }
             RuntimeEvent::CompactionEnd {
                 will_retry: true, ..
             } => {
+                state.history_revision = state.history_revision.wrapping_add(1);
                 if state.active() || state.running {
                     state.projection.truncate();
                 }
@@ -1038,6 +1081,7 @@ impl SessionTurn {
                 state: PiProcessState::Failed | PiProcessState::Stopped,
                 ..
             } => {
+                state.history_revision = state.history_revision.wrapping_add(1);
                 state.started_at = None;
                 state.abort_unconfirmed = false;
                 if state.active() {
@@ -1047,7 +1091,10 @@ impl SessionTurn {
             }
             RuntimeEvent::RpcMessage { message, .. }
                 if message["type"] == "response"
-                    && (message["command"] == "prompt" || message["command"] == "steer") =>
+                    && matches!(
+                        message["command"].as_str(),
+                        Some("prompt" | "steer" | "follow_up")
+                    ) =>
             {
                 let id = message.get("id").and_then(serde_json::Value::as_str);
                 if message["success"] == false
@@ -1077,7 +1124,7 @@ impl SessionTurn {
                     && message["command"] == "clear_queue"
                     && message["success"] == true =>
             {
-                state.cancel_steers();
+                state.cancel_queued();
             }
             _ => {}
         }

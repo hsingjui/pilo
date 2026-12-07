@@ -571,6 +571,79 @@ async fn idle_events_leave_idle_and_do_not_poison_the_next_prompt() {
     assert_eq!(events.len(), 1);
 }
 
+#[tokio::test]
+async fn prepare_prompt_tolerates_non_history_events_but_truncates_on_history_changes() {
+    let file = Jsonl::new(b"{}\n");
+    {
+        let sink = sink(true);
+        sink.turn
+            .prepare_prompt_with_base(
+                &sink.events,
+                1,
+                Some("prompt-non-history".to_owned()),
+                PromptMode::Idle,
+                || async {
+                    // Non-history events advance sequence and revision while base is read.
+                    sink.send(RuntimeEvent::RpcMessage {
+                        generation: 1,
+                        message: json!({"type": "response", "command": "get_state", "success": true}),
+                    });
+                    sink.send(RuntimeEvent::RuntimeLog {
+                        generation: 1,
+                        stream: RuntimeLogStream::Stderr,
+                        message: "diagnostic".to_owned(),
+                    });
+                    sink.send(RuntimeEvent::QueueUpdate {
+                        generation: 1,
+                        steering: vec![],
+                        follow_up: vec![],
+                    });
+                    record_transcript_base(file.path()).map(TurnBase::Local)
+                },
+            )
+            .await;
+        assert!(matches!(live(&sink), TurnLive::Active { .. }));
+        agent_start(&sink);
+        sink.send(user());
+        assert!(matches!(live(&sink), TurnLive::Active { .. }));
+    }
+
+    for invalidating in [
+        RuntimeEvent::CompactionStart {
+            generation: 1,
+            reason: "manual".to_owned(),
+        },
+        RuntimeEvent::RuntimeError {
+            generation: 1,
+            code: crate::events::RuntimeErrorCode::ProcessIo,
+            message: "io failed".to_owned(),
+        },
+        RuntimeEvent::ProcessState {
+            generation: 1,
+            state: PiProcessState::Failed,
+        },
+        RuntimeEvent::ProcessState {
+            generation: 1,
+            state: PiProcessState::Stopped,
+        },
+    ] {
+        let sink = sink(true);
+        sink.turn
+            .prepare_prompt_with_base(
+                &sink.events,
+                1,
+                Some("prompt-history-changed".to_owned()),
+                PromptMode::Idle,
+                || async {
+                    sink.send(invalidating);
+                    record_transcript_base(file.path()).map(TurnBase::Local)
+                },
+            )
+            .await;
+        assert_eq!(live(&sink), TurnLive::Truncated);
+    }
+}
+
 #[test]
 fn autonomous_and_attached_turns_are_truncated() {
     for event in [
@@ -592,7 +665,7 @@ fn autonomous_and_attached_turns_are_truncated() {
 }
 
 #[tokio::test]
-async fn queued_follow_ups_and_second_agent_runs_are_not_recorded_starts() {
+async fn unexpected_user_echoes_and_second_agent_runs_truncate() {
     let file = Jsonl::new(b"{}\n");
     for raw_restart in [false, true] {
         let sink = sink(true);
@@ -602,16 +675,108 @@ async fn queued_follow_ups_and_second_agent_runs_are_not_recorded_starts() {
         if raw_restart {
             agent_start(&sink);
         } else {
-            sink.turn
-                .send_prompt(&sink.events, start(&file, PromptMode::Queued), || async {
-                    Ok(())
-                })
-                .await
-                .unwrap();
             sink.send(user());
         }
         assert_eq!(live(&sink), TurnLive::Truncated);
     }
+}
+
+#[tokio::test]
+async fn queued_follow_up_echoes_remain_in_the_recorded_turn() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    agent_start(&sink);
+    sink.send(user());
+    sink.send(text("before"));
+    let mut follow_up = start(&file, PromptMode::Queued);
+    follow_up.id = Some("follow-up-1".to_owned());
+    sink.turn
+        .send_prompt(&sink.events, follow_up, || async { Ok(()) })
+        .await
+        .unwrap();
+    sink.send(RuntimeEvent::RpcMessage {
+        generation: 1,
+        message: json!({
+            "type": "response",
+            "command": "prompt",
+            "id": "follow-up-1",
+            "success": true,
+            "data": { "disposition": "queued" }
+        }),
+    });
+    let version_before = sink
+        .events
+        .sessions()
+        .get(&sink.session_key)
+        .unwrap()
+        .version();
+    sink.send(RuntimeEvent::UserMessageStart {
+        generation: 1,
+        text: "follow-up".to_owned(),
+    });
+    sink.send(text("after"));
+    let TurnLive::Active { events } = live(&sink) else {
+        panic!("queued follow-up must stay live in the recorded turn");
+    };
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event.as_ref(), RuntimeEvent::UserMessageStart { .. }))
+            .count(),
+        2
+    );
+    let emitted = patches(&sink, version_before);
+    assert_eq!(emitted.len(), 2);
+    assert_eq!(
+        emitted[0].body["ops"][0]["fields"]["events"][0]["type"],
+        "user_message_start"
+    );
+    assert_eq!(
+        emitted[0].body["ops"][0]["fields"]["events"][0]["text"],
+        "follow-up"
+    );
+    assert_eq!(
+        emitted[1].body["ops"][0]["fields"]["events"][0]["delta"],
+        "after"
+    );
+}
+
+#[tokio::test]
+async fn steer_echoes_take_priority_over_queued_follow_ups() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    agent_start(&sink);
+    sink.send(user());
+    let mut follow_up = start(&file, PromptMode::Queued);
+    follow_up.id = Some("follow-up-1".to_owned());
+    sink.turn
+        .send_prompt(&sink.events, follow_up, || async { Ok(()) })
+        .await
+        .unwrap();
+    let mut steer = start(&file, PromptMode::Steer);
+    steer.id = Some("steer-1".to_owned());
+    sink.turn
+        .send_prompt(&sink.events, steer, || async { Ok(()) })
+        .await
+        .unwrap();
+    // Pi delivers steer before follow-up.
+    sink.send(user());
+    assert!(matches!(live(&sink), TurnLive::Active { .. }));
+    // If follow-up is then rejected, no expected user remains.
+    sink.send(RuntimeEvent::RpcMessage {
+        generation: 1,
+        message: json!({
+            "type": "response",
+            "command": "follow_up",
+            "id": "follow-up-1",
+            "success": false
+        }),
+    });
+    assert!(matches!(live(&sink), TurnLive::Active { .. }));
+    sink.send(user());
+    assert_eq!(live(&sink), TurnLive::Truncated);
 }
 
 #[tokio::test]
@@ -663,40 +828,42 @@ async fn steer_echoes_remain_in_the_recorded_turn() {
 }
 
 #[tokio::test]
-async fn clear_queue_cancels_queued_steers_so_later_follow_ups_still_truncate() {
+async fn clear_queue_cancels_queued_inputs_so_unexpected_echoes_still_truncate() {
     let file = Jsonl::new(b"{}\n");
-    let sink = sink(true);
-    prepare(&sink, &file).await;
-    agent_start(&sink);
-    sink.send(user());
-    let mut steer = start(&file, PromptMode::Steer);
-    steer.id = Some("steer-2".to_owned());
-    sink.turn
-        .send_prompt(&sink.events, steer, || async { Ok(()) })
-        .await
-        .unwrap();
-    sink.send(RuntimeEvent::RpcMessage {
-        generation: 1,
-        message: json!({
-            "type": "response",
-            "command": "prompt",
-            "id": "steer-2",
-            "success": true,
-            "data": { "disposition": "queued" }
-        }),
-    });
-    sink.send(RuntimeEvent::RpcMessage {
-        generation: 1,
-        message: json!({
-            "type": "response",
-            "command": "clear_queue",
-            "id": "clear-1",
-            "success": true
-        }),
-    });
-    assert!(matches!(live(&sink), TurnLive::Active { .. }));
-    sink.send(user());
-    assert_eq!(live(&sink), TurnLive::Truncated);
+    for mode in [PromptMode::Steer, PromptMode::Queued] {
+        let sink = sink(true);
+        prepare(&sink, &file).await;
+        agent_start(&sink);
+        sink.send(user());
+        let mut queued = start(&file, mode);
+        queued.id = Some("queued-2".to_owned());
+        sink.turn
+            .send_prompt(&sink.events, queued, || async { Ok(()) })
+            .await
+            .unwrap();
+        sink.send(RuntimeEvent::RpcMessage {
+            generation: 1,
+            message: json!({
+                "type": "response",
+                "command": "prompt",
+                "id": "queued-2",
+                "success": true,
+                "data": { "disposition": "queued" }
+            }),
+        });
+        sink.send(RuntimeEvent::RpcMessage {
+            generation: 1,
+            message: json!({
+                "type": "response",
+                "command": "clear_queue",
+                "id": "clear-1",
+                "success": true
+            }),
+        });
+        assert!(matches!(live(&sink), TurnLive::Active { .. }));
+        sink.send(user());
+        assert_eq!(live(&sink), TurnLive::Truncated);
+    }
 }
 
 #[tokio::test]
@@ -800,31 +967,36 @@ async fn empty_step_auto_retry_and_mid_turn_compaction_stay_active() {
 }
 
 #[tokio::test]
-async fn failed_or_rejected_steers_do_not_authorize_a_queued_follow_up() {
+async fn failed_or_rejected_queued_inputs_do_not_authorize_unexpected_echoes() {
     let file = Jsonl::new(b"{}\n");
-    for transport_failure in [false, true] {
-        let sink = sink(true);
-        prepare(&sink, &file).await;
-        agent_start(&sink);
-        sink.send(user());
-        let mut steer = start(&file, PromptMode::Steer);
-        steer.id = Some("steer-2".to_owned());
-        let _ = sink
-            .turn
-            .send_prompt(&sink.events, steer, || async {
-                if transport_failure {
-                    Err("write failed".to_owned())
-                } else {
-                    Ok(())
-                }
-            })
-            .await;
-        if !transport_failure {
-            sink.send(RuntimeEvent::RpcMessage { generation: 1, message: json!({"type":"response", "command":"prompt", "id":"steer-2", "success":false}) });
+    for (mode, command) in [
+        (PromptMode::Steer, "prompt"),
+        (PromptMode::Queued, "follow_up"),
+    ] {
+        for transport_failure in [false, true] {
+            let sink = sink(true);
+            prepare(&sink, &file).await;
+            agent_start(&sink);
+            sink.send(user());
+            let mut queued = start(&file, mode);
+            queued.id = Some("queued-2".to_owned());
+            let _ = sink
+                .turn
+                .send_prompt(&sink.events, queued, || async {
+                    if transport_failure {
+                        Err("write failed".to_owned())
+                    } else {
+                        Ok(())
+                    }
+                })
+                .await;
+            if !transport_failure {
+                sink.send(RuntimeEvent::RpcMessage { generation: 1, message: json!({"type":"response", "command":command, "id":"queued-2", "success":false}) });
+            }
+            assert!(matches!(live(&sink), TurnLive::Active { .. }));
+            sink.send(user());
+            assert_eq!(live(&sink), TurnLive::Truncated);
         }
-        assert!(matches!(live(&sink), TurnLive::Active { .. }));
-        sink.send(user());
-        assert_eq!(live(&sink), TurnLive::Truncated);
     }
 }
 
