@@ -622,12 +622,22 @@ async fn steer_echoes_remain_in_the_recorded_turn() {
     agent_start(&sink);
     sink.send(user());
     sink.send(text("before"));
+    let mut steer = start(&file, PromptMode::Steer);
+    steer.id = Some("steer-1".to_owned());
     sink.turn
-        .send_prompt(&sink.events, start(&file, PromptMode::Steer), || async {
-            Ok(())
-        })
+        .send_prompt(&sink.events, steer, || async { Ok(()) })
         .await
         .unwrap();
+    sink.send(RuntimeEvent::RpcMessage {
+        generation: 1,
+        message: json!({
+            "type": "response",
+            "command": "prompt",
+            "id": "steer-1",
+            "success": true,
+            "data": { "disposition": "queued" }
+        }),
+    });
     sink.send(user());
     sink.send(text("after"));
     let TurnLive::Active { events } = live(&sink) else {
@@ -650,6 +660,43 @@ async fn steer_echoes_remain_in_the_recorded_turn() {
             .base_size,
         Some(3)
     );
+}
+
+#[tokio::test]
+async fn clear_queue_cancels_queued_steers_so_later_follow_ups_still_truncate() {
+    let file = Jsonl::new(b"{}\n");
+    let sink = sink(true);
+    prepare(&sink, &file).await;
+    agent_start(&sink);
+    sink.send(user());
+    let mut steer = start(&file, PromptMode::Steer);
+    steer.id = Some("steer-2".to_owned());
+    sink.turn
+        .send_prompt(&sink.events, steer, || async { Ok(()) })
+        .await
+        .unwrap();
+    sink.send(RuntimeEvent::RpcMessage {
+        generation: 1,
+        message: json!({
+            "type": "response",
+            "command": "prompt",
+            "id": "steer-2",
+            "success": true,
+            "data": { "disposition": "queued" }
+        }),
+    });
+    sink.send(RuntimeEvent::RpcMessage {
+        generation: 1,
+        message: json!({
+            "type": "response",
+            "command": "clear_queue",
+            "id": "clear-1",
+            "success": true
+        }),
+    });
+    assert!(matches!(live(&sink), TurnLive::Active { .. }));
+    sink.send(user());
+    assert_eq!(live(&sink), TurnLive::Truncated);
 }
 
 #[tokio::test]

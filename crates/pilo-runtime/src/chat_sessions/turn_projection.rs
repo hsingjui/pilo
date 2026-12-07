@@ -95,6 +95,20 @@ fn elapsed_ms(started_at: Option<(i64, Instant)>) -> Option<u64> {
     started_at.and_then(|(_, instant)| u64::try_from(instant.elapsed().as_millis()).ok())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ExpectedUser {
+    Initial(Option<String>),
+    Steer(Option<String>),
+}
+
+impl ExpectedUser {
+    fn id(&self) -> Option<&str> {
+        match self {
+            Self::Initial(id) | Self::Steer(id) => id.as_deref(),
+        }
+    }
+}
+
 struct TurnState {
     base: Option<Arc<TurnBase>>,
     projection: TurnProjection,
@@ -109,7 +123,7 @@ struct TurnState {
     awaiting_agent_start: bool,
     step_has_output: bool,
     last_text_snapshot: String,
-    expected_users: VecDeque<Option<String>>,
+    expected_users: VecDeque<ExpectedUser>,
     prompt_id: Option<String>,
     started_draft: Option<StartedDraft>,
 }
@@ -173,10 +187,15 @@ impl TurnState {
         if let Some(index) = self
             .expected_users
             .iter()
-            .position(|pending| pending.as_deref() == id)
+            .position(|pending| pending.id() == id)
         {
             self.expected_users.remove(index);
         }
+    }
+
+    fn cancel_steers(&mut self) {
+        self.expected_users
+            .retain(|pending| matches!(pending, ExpectedUser::Initial(_)));
     }
 }
 
@@ -698,7 +717,9 @@ impl SessionTurn {
             match mode {
                 PromptMode::Steer => {
                     if state.active() {
-                        state.expected_users.push_back(prompt_id.clone());
+                        state
+                            .expected_users
+                            .push_back(ExpectedUser::Steer(prompt_id.clone()));
                     }
                     None
                 }
@@ -782,7 +803,9 @@ impl SessionTurn {
             } else {
                 state.projection.truncate();
             }
-            state.expected_users.push_back(prompt_id.clone());
+            state
+                .expected_users
+                .push_back(ExpectedUser::Initial(prompt_id.clone()));
             state.prompt_id = prompt_id;
             state.revision = state.revision.wrapping_add(1);
             self.publish_change(events, &mut state, before, None);
@@ -1043,12 +1066,18 @@ impl SessionTurn {
                 } else if message
                     .pointer("/data/disposition")
                     .is_some_and(|value| value == "queued")
+                    && id == state.prompt_id.as_deref()
                 {
-                    if id == state.prompt_id.as_deref() {
-                        state.projection.truncate();
-                    }
+                    state.projection.truncate();
                     state.cancel_user(id);
                 }
+            }
+            RuntimeEvent::RpcMessage { message, .. }
+                if message["type"] == "response"
+                    && message["command"] == "clear_queue"
+                    && message["success"] == true =>
+            {
+                state.cancel_steers();
             }
             _ => {}
         }
