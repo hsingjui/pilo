@@ -12,6 +12,7 @@ import { AppStore } from "../../app/state/app-store.ts";
 import { ChatRunConfigStore } from "../../app/state/chat-run-config.ts";
 import { ChatTranscriptStore } from "../../app/state/chat-transcript-store.ts";
 import { ModelCatalogStore } from "../../app/state/model-catalog.ts";
+import { __setLifecycleForTesting } from "../../web/src/reactive/index.ts";
 import {
 	selectDefaultExpandedProjectId,
 	selectDefaultWebProject,
@@ -257,4 +258,90 @@ test("attachWebWorkspaceLifecycle selects the first non-default project on start
 
 	assert.equal(store.state().navigation.projectId, localFirst.id);
 	assert.equal(store.state().navigation.session?.projectId, localFirst.id);
+});
+
+test("attachWebWorkspaceLifecycle resyncs the active chat when returning from background while connected", async (t) => {
+	let connected = true;
+	let resyncCalls = 0;
+	const transport: HostTransport = {
+		async call<T>(method: string): Promise<T> {
+			switch (method) {
+				case "host.bootstrap":
+					return {
+						projects: [],
+						chatSessions: [],
+						latestSequence: 0,
+						uiState: {
+							themeSettings: {
+								mode: "system",
+								family: "default",
+								customThemeName: null,
+								customThemeCss: null,
+								savedCustomThemes: [],
+								revision: 1,
+							},
+							sessionReadStates: [],
+						},
+					} as T;
+				default:
+					return null as T;
+			}
+		},
+		upload() {
+			throw new Error("Unexpected upload");
+		},
+		download() {
+			throw new Error("Unexpected download");
+		},
+		events: () => ({
+			subscribeEvents(opts) {
+				opts.onStatus(true);
+				return () => undefined;
+			},
+			subscribeSession() {
+				return () => undefined;
+			},
+			subscribeTerminal() {
+				throw new Error("Unexpected terminal subscribe");
+			},
+		}),
+		dispose() {},
+	};
+
+	const client = new HostClient(transport);
+	const chat = new ChatTranscriptStore(client, conversationContext());
+	chat.resync = async () => {
+		resyncCalls += 1;
+		return true;
+	};
+	const store = new AppStore(client, chat);
+	const catalog = new ModelCatalogStore(client);
+	const runConfig = new ChatRunConfigStore(client, catalog.state);
+	__setLifecycleForTesting("active");
+	const disposeLifecycle = attachWebWorkspaceLifecycle({
+		store,
+		chat,
+		catalog,
+		runConfig,
+		isConnected: () => connected,
+	});
+
+	t.after(() => {
+		__setLifecycleForTesting("active");
+		disposeLifecycle();
+		runConfig.close();
+		catalog.close();
+		chat.close();
+		store.stop();
+		client.dispose();
+	});
+
+	__setLifecycleForTesting("background");
+	__setLifecycleForTesting("active");
+	assert.equal(resyncCalls, 1);
+
+	connected = false;
+	__setLifecycleForTesting("background");
+	__setLifecycleForTesting("active");
+	assert.equal(resyncCalls, 1);
 });

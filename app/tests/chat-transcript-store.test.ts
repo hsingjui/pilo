@@ -742,6 +742,50 @@ test("a truncated snapshot keeps the transcript the chat showed before", async (
 	expect(texts()).toEqual(["saved", "asked", "one"]);
 });
 
+test("a live snapshot chat that truncates refreshes persisted history when the session file changes", async () => {
+	const { store, snapshots, histories, answers, texts } = fakeClient();
+	answers.runtime = busy;
+	const opened = store.open(target, true);
+	await settle();
+	snapshots[0]?.resolve(snapshot(10, turn("one")));
+	await opened;
+	expect(store.state().source).toBe("snapshot");
+
+	store.receiveSessionPatches([patch(11, { op: "truncate", turnId: 1 })]);
+	answers.history = history("saved", "asked", "one", "queued follow-up");
+	store.historyChanged();
+	await settle();
+	snapshots[1]?.resolve(snapshot(11, { type: "truncated" }));
+	await settle();
+
+	expect(histories.length).toBe(1);
+	expect(store.state().status).toBe("ready");
+	expect(store.state().source).toBe("history");
+	expect(texts()).toEqual(["saved", "asked", "one", "queued follow-up"]);
+});
+
+test("a file write observed during a foreground resync reloads history when the snapshot is truncated", async () => {
+	const { store, snapshots, histories, answers, texts } = fakeClient();
+	answers.runtime = busy;
+	const opened = store.open(target, true);
+	await settle();
+	snapshots[0]?.resolve(snapshot(10, turn("one")));
+	await opened;
+
+	answers.history = history("saved", "asked", "one", "sent while hidden");
+	const refreshed = store.refresh();
+	await settle();
+	// Simulates bootstrap updating sessionIndexes before chatTranscriptSnapshot resolves.
+	store.historyChanged();
+	snapshots[1]?.resolve(snapshot(20, { type: "truncated" }));
+	await refreshed;
+
+	expect(histories.length).toBe(1);
+	expect(store.state().status).toBe("ready");
+	expect(store.state().source).toBe("history");
+	expect(texts()).toEqual(["saved", "asked", "one", "sent while hidden"]);
+});
+
 test("a chat truncated again after its turn settled shows its settled history", async () => {
 	const { store, snapshots, histories, answers, texts } = fakeClient();
 	answers.runtime = busy;

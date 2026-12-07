@@ -145,6 +145,7 @@ export function createWorkspaceRuntime(
 		initialProjectId: () => readSavedActiveProjectId(hostId()),
 		onActiveProjectChange: (projectId) =>
 			writeSavedActiveProjectId(hostId(), projectId),
+		isConnected: () => connectionState() === "connected",
 	});
 
 	const cancelPendingCompact = (sessionKey: string) => {

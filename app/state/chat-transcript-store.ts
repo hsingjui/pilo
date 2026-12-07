@@ -269,10 +269,13 @@ export class ChatTranscriptStore {
 		reading: false,
 		syncing: false,
 	};
+	private resyncRetryTimer: ReturnType<typeof setTimeout> | undefined;
+	private resyncRetryAttempts = 0;
 	private liveTail:
 		| { turnId: number; base: ConversationState; userCount: number }
 		| undefined;
 	private waiting = false;
+	private waitingHistoryStale = false;
 	private running = false;
 	/** The unacknowledged submission for each session, regardless of navigation. */
 	private readonly localTurns = new Map<string, LocalTurn>();
@@ -369,7 +372,7 @@ export class ChatTranscriptStore {
 					sessionKey: target.sessionKey,
 					status: "ready",
 					conversation: this.external
-						? markExternalTurnLive(cached.conversation)
+						? markExternalTurnLive(cached.conversation, performance.now())
 						: cached.conversation,
 					historyPrefix: cached.historyPrefix,
 					source: "history",
@@ -452,7 +455,10 @@ export class ChatTranscriptStore {
 		) {
 			this.current.set({
 				...state,
-				conversation: markExternalTurnLive(state.conversation),
+				conversation: markExternalTurnLive(
+					state.conversation,
+					performance.now(),
+				),
 			});
 		}
 	}
@@ -465,14 +471,17 @@ export class ChatTranscriptStore {
 	 * file writes also refresh the persisted progress until the turn settles.
 	 */
 	historyChanged() {
-		if (this.running && !this.waiting) return;
 		if (this.historyRead) {
 			this.historyRead.changed = true;
 			return;
 		}
+		if (this.cursor.reading || (this.running && !this.waiting)) {
+			this.waitingHistoryStale = true;
+			return;
+		}
 		const { status, source } = this.current();
 		if (
-			(status === "ready" && source === "history") ||
+			(status === "ready" && (source === "history" || this.waiting)) ||
 			(this.waiting && status === "not_loaded")
 		) {
 			void this.read(false, false, this.waiting);
@@ -707,6 +716,7 @@ export class ChatTranscriptStore {
 
 	/** Forgets the open chat's view, and drops a read of it in flight. */
 	private reset() {
+		this.clearResyncRetry();
 		this.reads += 1;
 		this.historyRead = undefined;
 		this.older = createChatHistoryWindowStore();
@@ -719,6 +729,7 @@ export class ChatTranscriptStore {
 		this.liveTail = undefined;
 		this.abortUnconfirmed.set(false);
 		this.waiting = false;
+		this.waitingHistoryStale = false;
 		this.running = false;
 		this.external = false;
 		this.failedPageStarts.set(new Set());
@@ -806,9 +817,43 @@ export class ChatTranscriptStore {
 		return key ? [...this.temporaryKeys(), key] : this.temporaryKeys();
 	});
 
+	private clearResyncRetry() {
+		if (this.resyncRetryTimer !== undefined) {
+			clearTimeout(this.resyncRetryTimer);
+			this.resyncRetryTimer = undefined;
+		}
+		this.resyncRetryAttempts = 0;
+	}
+
+	private scheduleResyncRetry(cursor: ChatTranscriptStore["cursor"]) {
+		const retryDelaysMs = [1_000, 2_000, 4_000, 8_000] as const;
+		if (
+			this.cursor !== cursor ||
+			this.resyncRetryTimer !== undefined ||
+			this.resyncRetryAttempts >= retryDelaysMs.length
+		) {
+			return;
+		}
+		const delay = retryDelaysMs[this.resyncRetryAttempts]!;
+		this.resyncRetryAttempts += 1;
+		const timer = setTimeout(() => {
+			if (this.resyncRetryTimer !== timer) return;
+			this.resyncRetryTimer = undefined;
+			if (this.cursor !== cursor || cursor.reading || cursor.syncing) return;
+			cursor.needed = true;
+			void this.syncTarget();
+		}, delay);
+		(timer as { unref?: () => void }).unref?.();
+		this.resyncRetryTimer = timer;
+	}
+
 	private async syncTarget(): Promise<boolean> {
 		const { cursor, target } = this;
 		if (!target || cursor.reading || cursor.syncing) return false;
+		if (this.resyncRetryTimer !== undefined) {
+			clearTimeout(this.resyncRetryTimer);
+			this.resyncRetryTimer = undefined;
+		}
 		cursor.syncing = true;
 		try {
 			do {
@@ -818,6 +863,7 @@ export class ChatTranscriptStore {
 					cursor.version,
 				);
 				if (this.cursor !== cursor) return false;
+				this.resyncRetryAttempts = 0;
 				if (cursor.reading) {
 					cursor.needed = true;
 					return false;
@@ -825,18 +871,19 @@ export class ChatTranscriptStore {
 				if (result.type === "session.snapshot") {
 					if (
 						!result.snapshot.state.transcript &&
+						!this.waiting &&
 						(result.snapshot.version === cursor.version ||
 							(result.snapshot.version > cursor.version &&
 								this.current().status === "ready" &&
 								!this.running &&
-								!this.waiting &&
 								!this.liveTail))
 					) {
 						cursor.version = result.snapshot.version;
 						return true;
 					}
-					await this.read(false, false, false, true, result.snapshot.version);
+					await this.read(false, false, true, true, result.snapshot.version);
 				} else {
+					let recovered = false;
 					for (const patch of result.patches) {
 						if (patch.version <= cursor.version) continue;
 						if (cursor.reading) {
@@ -844,14 +891,29 @@ export class ChatTranscriptStore {
 							break;
 						}
 						if (!this.applyPatch(patch)) {
-							return false;
+							await this.read(false, false, true, true);
+							recovered = true;
+							break;
 						}
+					}
+					// A truncated turn still depends on history, even when patches advanced the cursor.
+					if (
+						!recovered &&
+						!cursor.reading &&
+						this.waiting &&
+						target.sessionPath
+					) {
+						await this.read(false, false, true);
 					}
 				}
 			} while (this.cursor === cursor && cursor.needed && !cursor.reading);
 			return this.cursor === cursor && this.current().status !== "failed";
 		} catch {
-			// Keep the cursor so the next notice or reconnect retries the gap.
+			// Keep the cursor and schedule a bounded retry in case no further patches arrive.
+			if (this.cursor === cursor && !cursor.reading) {
+				cursor.needed = true;
+				this.scheduleResyncRetry(cursor);
+			}
 			return false;
 		} finally {
 			cursor.syncing = false;
@@ -946,6 +1008,8 @@ export class ChatTranscriptStore {
 			if (this.waiting || refreshPages || (stopped && this.saved))
 				void this.read(true);
 			else this.fill();
+		} else if (invalidated && this.waitingHistoryStale) {
+			void this.read(false, false, true);
 		}
 		return true;
 	}
@@ -972,6 +1036,7 @@ export class ChatTranscriptStore {
 			userCount: 0,
 		};
 		this.waiting = false;
+		this.waitingHistoryStale = false;
 		this.running = true;
 		this.liveTurnSignal.set(true);
 		this.applyLiveEvents(
@@ -1254,6 +1319,7 @@ export class ChatTranscriptStore {
 		this.historyCache.delete(sessionKey);
 		const shown = this.current();
 		const cursor = this.cursor;
+		this.clearResyncRetry();
 		cursor.reading = true;
 		this.historyRead = undefined;
 		this.waiting = false;
@@ -1348,6 +1414,7 @@ export class ChatTranscriptStore {
 						});
 					}
 					this.liveTail = undefined;
+					this.waitingHistoryStale = false;
 					finish({
 						status: "ready",
 						conversation: this.withLocal(base),
@@ -1391,10 +1458,16 @@ export class ChatTranscriptStore {
 							performance.now() - snapshot.liveElapsedMs;
 					this.waiting = true;
 					this.liveTurnSignal.set(true);
-					if (shown.conversation !== null && !reloadWaitingHistory) {
+					if (
+						shown.conversation !== null &&
+						shown.source === "snapshot" &&
+						!reloadWaitingHistory &&
+						!this.waitingHistoryStale
+					) {
 						finish({ status: shown.status === "ready" ? "ready" : "loading" });
 						return;
 					}
+					this.waitingHistoryStale = false;
 					waitingFallback = true;
 				}
 			} else {
@@ -1415,6 +1488,7 @@ export class ChatTranscriptStore {
 					Pick<ChatTranscriptState, "conversation" | "historyPrefix" | "source">
 				>;
 			if (sessionPath) {
+				this.waitingHistoryStale = false;
 				let settledHistory: SessionHistoryResult;
 				if (prefetchedHistory && sessionPath === target.sessionPath) {
 					settledHistory = await prefetchedHistory;
@@ -1463,7 +1537,11 @@ export class ChatTranscriptStore {
 				}
 				const conversation = this.withLocal(
 					this.external || waitingFallback
-						? markExternalTurnLive(saved)
+						? markExternalTurnLive(
+								saved,
+								performance.now(),
+								shown.conversation?.active,
+							)
 						: saved,
 				);
 				if (

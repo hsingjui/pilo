@@ -11,7 +11,6 @@ import {
 	coalesceConversationActions,
 	reduceConversationActions,
 	replayConversationEvents,
-	replayConversationEventsBatched,
 } from "../../shared/chat/conversation-replay.ts";
 import { toConversationAction } from "../../shared/chat/conversation-runtime-adapter.ts";
 import type {
@@ -320,33 +319,6 @@ test("an in-turn user message keeps the preceding assistant segment marked as co
 	assert.equal(previousAssistant.completion, "continued");
 	assert.equal(previousAssistant.streaming, false);
 	assert.equal(state.messages[2]?.role, "user");
-});
-
-test("batched replay preserves the provided initial state", async () => {
-	const initial = createConversationState([
-		{
-			id: "existing",
-			role: "user",
-			text: "existing",
-			time: "0",
-		},
-	]);
-	const state = await replayConversationEventsBatched(
-		[
-			{
-				type: "user_message_start",
-				text: "next",
-				timestampMs: 1,
-			},
-		],
-		context(),
-		{},
-		initial,
-	);
-	assert.deepEqual(
-		state.messages.map((message) => message.text),
-		["existing", "next"],
-	);
 });
 
 test("batched assistant updates preserve sequential reducer semantics", () => {

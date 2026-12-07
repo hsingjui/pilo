@@ -148,47 +148,6 @@ export function replayConversationEvents(
 	return reduceConversationActions(initialState, events, context);
 }
 
-function yieldReplayWork(): Promise<void> {
-	const scheduler = (
-		globalThis as typeof globalThis & {
-			scheduler?: { yield?: () => Promise<void> };
-		}
-	).scheduler;
-	if (scheduler?.yield) return scheduler.yield();
-	return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-export async function replayConversationEventsBatched(
-	events: ConversationEvent[],
-	context: ConversationReducerContext,
-	options: {
-		maxEventsPerBatch?: number;
-		onBatch?: (state: ConversationState) => void;
-	} = {},
-	initialState = createConversationState(),
-): Promise<ConversationState> {
-	const batchSize = Math.max(1, options.maxEventsPerBatch ?? 400);
-
-	const replayBatch = async (
-		offset: number,
-		state: ConversationState,
-	): Promise<ConversationState> => {
-		if (offset >= events.length) return state;
-		const end = Math.min(offset + batchSize, events.length);
-		const next = reduceConversationActions(
-			state,
-			events.slice(offset, end),
-			context,
-		);
-		options.onBatch?.(next);
-		if (end >= events.length) return next;
-		await yieldReplayWork();
-		return replayBatch(end, next);
-	};
-
-	return replayBatch(0, initialState);
-}
-
 function reviveExternalActivity<
 	T extends {
 		type: string;
@@ -202,24 +161,38 @@ function reviveExternalActivity<
 }
 
 /**
- * Shows the saved history's unfinished last reply as still running, for a
- * session whose turn an external Pi is running: the reply is live, not
- * interrupted, and its tools without a result are still at work.
+ * Revives the last unfinished reply when a running turn is shown from history
+ * rather than live events. Tools without a result are still at work.
  */
 export function markExternalTurnLive(
 	state: ConversationState,
+	nowMs: number,
+	previous?: ConversationState["active"],
 ): ConversationState {
 	if (state.active) return state;
 	const index = state.messages.length - 1;
 	const message = state.messages[index];
 	if (message?.role !== "assistant" || message.completion !== "interrupted")
 		return state;
+	const turnStartedAtMs = message.workStartedAtMs ?? message.timestampMs;
+	const previousClock =
+		turnStartedAtMs !== undefined &&
+		previous?.turnStartedAtMs === turnStartedAtMs
+			? previous.workClockStartedAtMs
+			: undefined;
+	// Estimate from persisted elapsed time without moving the live clock backwards.
+	const elapsedMs = message.workDurationMs;
+	const workClockStartedAtMs =
+		elapsedMs === undefined
+			? previousClock
+			: Math.min(previousClock ?? nowMs, nowMs - elapsedMs);
 	const messages = state.messages.slice();
 	messages[index] = {
 		...message,
 		content: message.content?.map(reviveExternalActivity),
 		activity: message.activity?.map(reviveExternalActivity),
 		streaming: true,
+		workClockStartedAtMs,
 		completion: undefined,
 		errorMessage: undefined,
 	};
@@ -227,7 +200,8 @@ export function markExternalTurnLive(
 		...state,
 		messages,
 		active: {
-			turnStartedAtMs: message.workStartedAtMs ?? message.timestampMs,
+			turnStartedAtMs,
+			workClockStartedAtMs,
 			assistantUpdatedAtMs: message.timestampMs,
 			assistantMessageId: message.id,
 			firstRuntimeUserSeen: false,

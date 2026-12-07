@@ -11,7 +11,7 @@ import type { AppStore } from "../../../app/state/app-store";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
 import type { ModelCatalogStore } from "../../../app/state/model-catalog";
-import { createScope, effect, untracked } from "../reactive";
+import { createScope, effect, lifecycle, untracked } from "../reactive";
 import type { WebAppToasts } from "../shell/toasts";
 import { selectDefaultWebProject } from "./default-project";
 
@@ -30,6 +30,7 @@ export function attachWebWorkspaceLifecycle(deps: {
 	toasts?: WebAppToasts;
 	initialProjectId?: () => string | null;
 	onActiveProjectChange?: (projectId: string) => void;
+	isConnected?: () => boolean;
 }): () => void {
 	const {
 		store,
@@ -41,6 +42,7 @@ export function attachWebWorkspaceLifecycle(deps: {
 		toasts,
 		initialProjectId,
 		onActiveProjectChange,
+		isConnected,
 	} = deps;
 	let disposeScope = () => {};
 	let restoredInitialProject = false;
@@ -49,6 +51,18 @@ export function attachWebWorkspaceLifecycle(deps: {
 		if (transcripts) {
 			effect(() => transcripts.watch(chat.watchedSessions()));
 		}
+		let previousLifecycle = untracked(lifecycle);
+		effect(() => {
+			const next = lifecycle();
+			const resumed = previousLifecycle === "background" && next === "active";
+			previousLifecycle = next;
+			if (!resumed) return;
+			untracked(() => {
+				if (isConnected?.() ?? true) {
+					void chat.resync();
+				}
+			});
+		});
 		followOpenSession(store, chat);
 		followOpenSessionRead(store);
 		followRunConfig(store, runConfig, catalog, chat);
