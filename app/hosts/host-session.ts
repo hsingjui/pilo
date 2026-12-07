@@ -27,6 +27,7 @@ import {
 } from "../state/open-chat";
 import { followOpenSessionRead } from "../state/read-open-session";
 import { SessionForker } from "../state/session-fork";
+import { createTranscriptSubscriptions } from "../state/transcript-subscriptions";
 import {
 	connectSessionNotifications,
 	type SessionNotifier,
@@ -184,6 +185,11 @@ export class HostSession {
 		const { store, chat, client, toasts } = this;
 		store.isShown = context.isActive;
 		this.composer.followBackgroundSessions();
+		if (client.eventStream().subscribeSession) {
+			const transcripts = createTranscriptSubscriptions(client, chat);
+			effect(() => transcripts.watch(chat.watchedSessions()));
+			effect(() => () => transcripts.dispose());
+		}
 		followOpenSession(store, chat);
 		endLeftTemporaryChats(
 			store,
