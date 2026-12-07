@@ -3,7 +3,6 @@ import type { ComponentPropsWithoutRef } from "react";
 
 export const DropdownMenu = RadixDropdownMenu.Root;
 export const DropdownMenuTrigger = RadixDropdownMenu.Trigger;
-export const DropdownMenuGroup = RadixDropdownMenu.Group;
 
 export interface DropdownMenuContentProps extends ComponentPropsWithoutRef<
 	typeof RadixDropdownMenu.Content
@@ -73,23 +72,6 @@ export function DropdownMenuSeparator({
 	return (
 		<RadixDropdownMenu.Separator
 			className={["my-1 h-px bg-border/60", className]
-				.filter(Boolean)
-				.join(" ")}
-			{...props}
-		/>
-	);
-}
-
-export function DropdownMenuLabel({
-	className = "",
-	...props
-}: ComponentPropsWithoutRef<typeof RadixDropdownMenu.Label>) {
-	return (
-		<RadixDropdownMenu.Label
-			className={[
-				"px-2.5 py-1 text-[11px] font-medium text-muted-foreground",
-				className,
-			]
 				.filter(Boolean)
 				.join(" ")}
 			{...props}

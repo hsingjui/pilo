@@ -326,24 +326,3 @@ export function useEnterFade(
 	cleanup(() => motion.stop());
 	return motion;
 }
-
-/** Subtle error-shake motion for invalid form inputs (no-op under reduceMotion). */
-export function createShakeMotion() {
-	return createMotion();
-}
-
-export function playErrorShake(motion: ReturnType<typeof createMotion>) {
-	if (reduceMotion()) return;
-	void motion.play({
-		keyframes: [
-			{ offset: 0, translateX: 0 },
-			{ offset: 0.2, translateX: -4 },
-			{ offset: 0.45, translateX: 4 },
-			{ offset: 0.7, translateX: -2.5 },
-			{ offset: 0.88, translateX: 1.5 },
-			{ offset: 1, translateX: 0 },
-		],
-		duration: 260,
-		easing: MOTION.easing.standardTuple,
-	});
-}

@@ -263,24 +263,6 @@
 	}
 }
 
-@keyframes pilo-drawer-in {
-	from {
-		transform: translateX(-100%);
-	}
-	to {
-		transform: translateX(0);
-	}
-}
-
-@keyframes pilo-drawer-out {
-	from {
-		transform: translateX(0);
-	}
-	to {
-		transform: translateX(-100%);
-	}
-}
-
 @keyframes pilo-sheet-in {
 	from {
 		transform: translateY(100%);
@@ -502,25 +484,6 @@
 	}
 }
 
-@keyframes pilo-error-shake {
-	0%,
-	100% {
-		transform: translateX(0);
-	}
-	20% {
-		transform: translateX(-4px);
-	}
-	45% {
-		transform: translateX(4px);
-	}
-	70% {
-		transform: translateX(-2.5px);
-	}
-	88% {
-		transform: translateX(1.5px);
-	}
-}
-
 @keyframes pilo-skeleton-shimmer {
 	from {
 		transform: translateX(-130%);
@@ -595,10 +558,6 @@
 	}
 }
 
-.pilo-animate-drawer-in {
-	animation: pilo-drawer-in var(--dur-2) var(--ease) both;
-}
-
 .pilo-drawer-panel {
 	transform: translate3d(-100%, 0, 0);
 	will-change: transform;
@@ -624,14 +583,6 @@
 	:root[data-remote-webui] .pilo-mobile-swipe-surface pre {
 		touch-action: pan-x pan-y;
 	}
-}
-
-.pilo-animate-sheet-in {
-	animation: pilo-sheet-in 240ms var(--ease-spring) both;
-}
-
-.pilo-animate-fade-in {
-	animation: pilo-fade-in var(--dur-2) var(--ease) both;
 }
 
 .pilo-collapsible {
@@ -768,10 +719,6 @@
 
 .pilo-view-enter {
 	animation: pilo-view-enter 160ms var(--ease) both;
-}
-
-.pilo-error-shake {
-	animation: pilo-error-shake 260ms var(--ease) both;
 }
 
 .pilo-chevron-motion {

@@ -13,7 +13,6 @@ import {
 import { Collapsible } from "nsh/base";
 
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import { CopyStatusIcon } from "../ui/copy-status-icon";
 import { Dialog } from "../ui/dialog";
 import { DialogClose } from "../ui/dialog-close";
@@ -46,7 +45,6 @@ const LONG_ROWS = Array.from({ length: 200 }, (_, i) => ({
 mount(() => {
 	const tab = signal<"overview" | "activity" | "files">("overview");
 	const switched = signal(false);
-	const checked = signal(false);
 	const copied = signal(false);
 	const expanded = signal(false);
 	const dialogOpen = signal(false);
@@ -65,7 +63,6 @@ mount(() => {
 			const start = performance.now();
 			tab.set(i % 3 === 0 ? "overview" : i % 3 === 1 ? "activity" : "files");
 			switched.update((v) => !v);
-			checked.update((v) => !v);
 			expanded.update((v) => !v);
 			copied.update((v) => !v);
 			samples.push(performance.now() - start);
@@ -102,12 +99,6 @@ mount(() => {
 					accessibilityLabel="Toggle switch"
 					checked={switched()}
 					onChange={({ checked: next }) => switched.set(next)}
-				/>
-				<Checkbox
-					testID="motion-checkbox"
-					accessibilityLabel="Toggle checkbox"
-					checked={checked()}
-					onChange={({ checked: next }) => checked.set(next)}
 				/>
 				<Button
 					testID="motion-copy"

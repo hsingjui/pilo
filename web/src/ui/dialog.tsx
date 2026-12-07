@@ -3,9 +3,6 @@ import { X } from "lucide-react";
 import type { ComponentPropsWithoutRef } from "react";
 
 export const Dialog = RadixDialog.Root;
-export const DialogTrigger = RadixDialog.Trigger;
-export const DialogPortal = RadixDialog.Portal;
-export const DialogClose = RadixDialog.Close;
 export const DialogTitle = RadixDialog.Title;
 export const DialogDescription = RadixDialog.Description;
 

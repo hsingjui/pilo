@@ -7,7 +7,6 @@ export {
 	effect,
 	lifecycle,
 	locale,
-	openUrl,
 	platform,
 	type Signal,
 	signal,

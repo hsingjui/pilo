@@ -22,7 +22,6 @@ export type ActiveSuggestionQuery = {
 
 export type MentionTab = "file" | "session";
 
-export const DEFAULT_SUGGESTIONS: readonly ComposerSuggestion[] = [];
 export const FILE_SUGGESTION_LIMIT = 5;
 
 export function piSessionSuggestions(

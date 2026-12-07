@@ -1,16 +1,10 @@
-import {
-	type DependencyList,
-	useCallback,
-	useEffect,
-	useRef,
-	useSyncExternalStore,
-} from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import {
 	computed as preactComputed,
 	effect as preactEffect,
 } from "@preact/signals-core";
 
-import { type Accessor, createScope, untracked } from "./index";
+import { type Accessor, untracked } from "./index";
 
 /**
  * Subscribes a React component to a reactive `Accessor` (`signal`, `computed`,
@@ -46,25 +40,4 @@ export function useSignal<T>(accessor: Accessor<T>): T {
 	);
 
 	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
-
-/**
- * Runs a reactive setup function inside a scoped owner tied to React's
- * component lifecycle, disposing all nested `effect`s and `cleanup`s on unmount.
- */
-export function useReactiveScope(
-	setup: () => void,
-	deps: DependencyList = [],
-): void {
-	useEffect(() => {
-		let dispose: (() => void) | undefined;
-		createScope((stop) => {
-			dispose = stop;
-			setup();
-		});
-		return () => {
-			dispose?.();
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, deps);
 }

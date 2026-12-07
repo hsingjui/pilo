@@ -3,9 +3,7 @@ import { PILO_MARKERS } from "@shared/pilo-markers";
 import type { NextPromptRequest, NextPromptResult } from "./next-prompt-types";
 
 export type {
-	NextPromptModel,
 	NextPromptRequest,
-	NextPromptResult,
 	NextPromptSettings,
 } from "./next-prompt-types";
 

@@ -24,15 +24,6 @@ import { appLocale, setAppLocale } from "../../../app/state/i18n";
 
 export type ColorSchemePreference = "system" | "light" | "dark";
 
-export const BUILTIN_THEME_FAMILIES: readonly BuiltinThemeFamily[] = [
-	"lody",
-	"claude",
-	"grove",
-	"ocean",
-	"ember",
-	"iris",
-];
-
 const COLOR_SCHEME_STORAGE_KEY = "pilo.web.colorScheme";
 const LEGACY_COLOR_SCHEME_STORAGE_KEY = "pilo.web.color-scheme.v1";
 const FONT_SCALE_STORAGE_KEY = "pilo.web.fontScale";
@@ -373,12 +364,6 @@ export function applyDesktopPreferences(
 	}
 }
 
-export function setThemeFamily(family: BuiltinThemeFamily): void {
-	themeFamily.set(family);
-	writeStorage(THEME_FAMILY_STORAGE_KEY, family);
-	applyThemeState(family, colorSchemePreference(), true);
-}
-
 export function setColorSchemePreference(
 	preference: ColorSchemePreference,
 ): void {
@@ -387,26 +372,10 @@ export function setColorSchemePreference(
 	applyThemeState(themeFamily(), preference, true);
 }
 
-export function cycleColorSchemePreference(): ColorSchemePreference {
-	const current = colorSchemePreference();
-	const next: ColorSchemePreference =
-		current === "system" ? "light" : current === "light" ? "dark" : "system";
-	setColorSchemePreference(next);
-	return next;
-}
-
 export function setWebFontScale(scale: WebFontScalePreset): void {
 	fontScale.set(scale);
 	writeStorage(FONT_SCALE_STORAGE_KEY, scale);
 	applyFontScale(scale);
-}
-
-export function cycleWebFontScale(): WebFontScalePreset {
-	const current = fontScale();
-	const next: WebFontScalePreset =
-		current === "small" ? "default" : current === "default" ? "large" : "small";
-	setWebFontScale(next);
-	return next;
 }
 
 export function initWebThemeController(): () => void {

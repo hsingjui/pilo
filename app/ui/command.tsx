@@ -10,13 +10,7 @@ import { Icon } from "./icon";
 import { tactileTransition } from "./motion";
 import { selectItemSpacing } from "./select";
 
-export type {
-	CommandEntry,
-	CommandGroup,
-	CommandItem,
-	CommandProps,
-	CommandRef,
-} from "nsh/base";
+export type { CommandEntry, CommandProps } from "nsh/base";
 
 function renderItem(item: CommandEntry) {
 	return (

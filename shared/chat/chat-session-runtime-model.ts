@@ -88,23 +88,6 @@ export function runtimeSessionPathKey(path: string): string {
 		: path;
 }
 
-export function findReusableChatRuntime(
-	states: readonly ChatSessionRuntimeState[],
-	projectId: string,
-	sessionPath: string,
-): ChatSessionRuntimeState | null {
-	const pathKey = runtimeSessionPathKey(sessionPath);
-	return (
-		states.find(
-			(state) =>
-				state.projectId === projectId &&
-				typeof state.sessionPath === "string" &&
-				runtimeSessionPathKey(state.sessionPath) === pathKey &&
-				chatRuntimeProcessLive(state),
-		) ?? null
-	);
-}
-
 export function runtimeSessionIdFromKey(
 	sessionKey: string,
 	projectId: string,

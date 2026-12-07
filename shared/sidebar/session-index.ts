@@ -46,18 +46,3 @@ export function reuseSessionEntries(
 		? previous
 		: reused;
 }
-
-/** Replaces one project's sessions in `current`, keeping unchanged entries. */
-export function mergeProjectSessions(
-	current: SessionIndexEntry[],
-	projectId: string,
-	sessions: SessionIndexEntry[],
-) {
-	const others = current.filter((session) => session.projectId !== projectId);
-	const previous = current.filter((session) => session.projectId === projectId);
-	const merged = [...others, ...reuseSessionEntries(previous, sessions)];
-	return merged.length === current.length &&
-		merged.every((session, index) => session === current[index])
-		? current
-		: merged;
-}

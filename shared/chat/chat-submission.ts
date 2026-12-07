@@ -1,7 +1,5 @@
 import type { ChatConversationImage } from "./conversation-types";
 
-export type { ChatConversationImage } from "./conversation-types";
-
 export const MAX_CHAT_IMAGE_COUNT = 8;
 export const MAX_CHAT_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_CHAT_IMAGE_TOTAL_BYTES = 20 * 1024 * 1024;

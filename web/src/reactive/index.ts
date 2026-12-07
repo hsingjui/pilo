@@ -291,12 +291,6 @@ export const platform = {
 	idiom: "web" as const,
 };
 
-export async function openUrl(url: string): Promise<void> {
-	if (typeof window !== "undefined" && typeof window.open === "function") {
-		window.open(url, "_blank", "noopener,noreferrer");
-	}
-}
-
 const memoryStorage = new Map<string, string>();
 
 function browserLocalStorage(): {

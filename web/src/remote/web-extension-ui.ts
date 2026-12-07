@@ -36,8 +36,6 @@ export interface PendingExtensionDialog {
 	timer?: ReturnType<typeof setTimeout>;
 }
 
-export type { ExtensionNotification } from "@shared/chat/extension-notifications";
-
 export interface WebExtensionUiStoreOptions {
 	showPluginNotifications?: () => boolean;
 }

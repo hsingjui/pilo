@@ -9,8 +9,8 @@ import {
 	chatRuntimeHasOpenTurn,
 	chatRuntimeProcessLive,
 	chatRuntimeShowsActivity,
-	findReusableChatRuntime,
 	runtimeSessionIdFromKey,
+	runtimeSessionPathKey,
 } from "../../shared/chat/chat-session-runtime-model.ts";
 
 function runtime(
@@ -34,32 +34,13 @@ function runtime(
 	};
 }
 
-test("reuses the Host runtime that already owns an indexed session path", () => {
-	const draftRuntime = runtime(
-		JSON.stringify(["project-1", "draft-runtime-id"]),
-		"/sessions/real-session.jsonl",
-	);
-	const reusable = findReusableChatRuntime(
-		[draftRuntime],
-		"project-1",
-		"/sessions/real-session.jsonl",
-	);
-	assert.equal(reusable?.sessionKey, draftRuntime.sessionKey);
+test("extracts session ids only for keys belonging to the same project", () => {
 	assert.equal(
-		runtimeSessionIdFromKey(reusable!.sessionKey, "project-1"),
+		runtimeSessionIdFromKey(
+			JSON.stringify(["project-1", "draft-runtime-id"]),
+			"project-1",
+		),
 		"draft-runtime-id",
-	);
-});
-
-test("does not reuse stopped runtimes or keys from another project", () => {
-	const stopped = runtime(
-		JSON.stringify(["project-1", "stopped-id"]),
-		"/sessions/a.jsonl",
-		"stopped",
-	);
-	assert.equal(
-		findReusableChatRuntime([stopped], "project-1", "/sessions/a.jsonl"),
-		null,
 	);
 	assert.equal(
 		runtimeSessionIdFromKey(
@@ -71,15 +52,13 @@ test("does not reuse stopped runtimes or keys from another project", () => {
 });
 
 test("matches Windows session spellings without folding POSIX case", () => {
-	const windows = runtime("windows", "//?/D:/Sessions/Chat.jsonl");
 	assert.equal(
-		findReusableChatRuntime([windows], "project-1", "d:\\sessions\\chat.jsonl"),
-		windows,
+		runtimeSessionPathKey("//?/D:/Sessions/Chat.jsonl"),
+		runtimeSessionPathKey("d:\\sessions\\chat.jsonl"),
 	);
-	const posix = runtime("posix", "/sessions/Chat.jsonl");
-	assert.equal(
-		findReusableChatRuntime([posix], "project-1", "/sessions/chat.jsonl"),
-		null,
+	assert.notEqual(
+		runtimeSessionPathKey("/sessions/Chat.jsonl"),
+		runtimeSessionPathKey("/sessions/chat.jsonl"),
 	);
 });
 

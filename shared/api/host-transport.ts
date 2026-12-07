@@ -9,7 +9,6 @@ import type {
 } from "@shared/api/pilo-client";
 
 export type {
-	AbortSignalLike,
 	CursorStore,
 	FetchLike,
 	FetchRequestInitLike,
@@ -20,20 +19,14 @@ export type {
 	HostHelloMessage,
 	HostTransport,
 	HostTransportConnectionState,
-	HttpTransportOptions,
 	NetworkSignals,
 	SchedulerLike,
 	SessionStreamMessage,
 	TerminalSubscriptionAck,
-	TokenStore,
 	WebSocketFactory,
 	WebSocketLike,
 } from "./host-transport-support";
-export {
-	MemoryCursorStore,
-	isCompatibleProtocolVersion,
-	parseMajorVersion,
-} from "./host-transport-support";
+export { MemoryCursorStore } from "./host-transport-support";
 
 import {
 	type AbortControllerLike,

@@ -1,11 +1,6 @@
 import type { PiModel } from "@shared/api/pi-runtime-types";
 import type { PromptEnhancementModel } from "@shared/prompt-enhancement-types";
 
-export type {
-	PromptEnhancementModel,
-	PromptEnhancementSettings,
-} from "@shared/prompt-enhancement-types";
-
 /** Normalize a chat model selection into the Host's enhancement model shape. */
 export function promptEnhancementModel(
 	model: Pick<PiModel, "provider" | "id"> | null | undefined,

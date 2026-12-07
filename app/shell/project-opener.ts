@@ -63,17 +63,6 @@ export function projectOpeners(
 	});
 }
 
-/** Whether the app opens a folder rather than the file itself. */
-export function opensDirectory(opener: ProjectOpenerId) {
-	return (
-		opener === "explorer" ||
-		opener === "finder" ||
-		opener === "powershell" ||
-		opener === "ghostty" ||
-		opener === "rex"
-	);
-}
-
 const chosen = signal<ProjectOpenerId | null>(null);
 let loading: Promise<void> | undefined;
 

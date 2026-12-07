@@ -5,14 +5,9 @@ import { useSignal } from "../reactive/react";
 import {
 	type MarkdownImagePreview,
 	MarkdownMediaContext,
-	type MarkdownMediaScope,
 } from "./markdown-context";
 
-export {
-	MarkdownMediaContext,
-	type MarkdownImagePreview,
-	type MarkdownMediaScope,
-};
+export { MarkdownMediaContext, type MarkdownImagePreview };
 
 export type MarkdownRendererStatus = "idle" | "loading" | "ready" | "error";
 

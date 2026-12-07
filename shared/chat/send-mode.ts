@@ -8,7 +8,3 @@ export function isPersistedComposerSendMode(
 ): value is PersistedComposerSendMode {
 	return value === "steer" || value === "follow_up";
 }
-
-export function isComposerSendMode(value: unknown): value is ComposerSendMode {
-	return isPersistedComposerSendMode(value) || value === "send_now";
-}

@@ -7,9 +7,6 @@ export const CACHE_KEEP_ALIVE_SUPPORTED_APIS = [
 	"openai-completions",
 ] as const;
 
-export type CacheKeepAliveSupportedApi =
-	(typeof CACHE_KEEP_ALIVE_SUPPORTED_APIS)[number];
-
 /** 仅扩展实际支持重放的 API 才允许启用缓存保活；未知（旧版目录未带 api 字段）时保守放行。 */
 export function isCacheKeepAliveSupportedApi(
 	api: string | null | undefined,

@@ -10,8 +10,6 @@ import { popupMotionStyles, tactileTransition } from "./motion";
 import { SelectTrigger } from "./select-trigger";
 import { styleVar } from "./theme-style";
 
-export type { SelectItem } from "nsh/base";
-
 /** Default maximum height of a dropdown list (~8-9 compact rows) before scrolling. */
 export const SELECT_LIST_MAX_HEIGHT = 288;
 

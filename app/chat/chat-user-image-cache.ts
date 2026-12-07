@@ -163,10 +163,3 @@ export function createChatUserImageReader(
 	return (image: ChatConversationImage) =>
 		readChatUserImage(image, image.source === "local" ? null : history());
 }
-
-/** Clears cached image URLs; intended for tests. */
-export function clearChatUserImageCacheForTests() {
-	historyImageUrls.clear();
-	historyCachedBytes = 0;
-	localImageUrls.clear();
-}
