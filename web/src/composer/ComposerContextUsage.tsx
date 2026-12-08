@@ -25,6 +25,9 @@ export interface ComposerContextUsageProps {
 	onCancelPendingCompact?: () => void;
 }
 
+const compactActionSize =
+	"min-h-10 px-2 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0 lg:pointer-fine:-mr-1.5 lg:pointer-fine:-my-1 lg:pointer-fine:px-1.5 lg:pointer-fine:text-2xs";
+
 function ContextRing({
 	percent,
 	spinning,
@@ -199,9 +202,9 @@ export function ComposerContextUsage({
 				onOpenAutoFocus={(e) => e.preventDefault()}
 				className="scrollbar-pro max-h-[55dvh] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-(--pilo-ui-context-details-radius) p-0 text-xs"
 			>
-				<div className="space-y-2 px-3 py-2.5">
+				<div className="space-y-2.5 px-3 py-2.5">
 					<div className="flex items-center justify-between gap-2">
-						<span className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+						<span className="text-2xs font-medium uppercase leading-none tracking-[0.06em] text-muted-foreground">
 							{t("chat.contextSection")}
 						</span>
 						{pendingCompact && onCancelPendingCompact ? (
@@ -209,7 +212,7 @@ export function ComposerContextUsage({
 								type="button"
 								data-testid="composer-context-cancel-compact"
 								onClick={onCancelPendingCompact}
-								className="inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-md bg-muted px-2 text-xs text-foreground transition-colors hover:bg-hover lg:min-h-8"
+								className={`inline-flex cursor-pointer items-center gap-1 rounded-md bg-muted/60 text-foreground transition-colors hover:bg-hover ${compactActionSize}`}
 							>
 								<span className="truncate">{t("chat.compactPending")}</span>
 								<X className="size-3 shrink-0" />
@@ -219,12 +222,12 @@ export function ComposerContextUsage({
 								type="button"
 								disabled={compacting || compactDisabled}
 								onClick={() => void handleCompact()}
-								className="inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-45 lg:min-h-8"
+								className={`inline-flex cursor-pointer items-center gap-1 rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-45 ${compactActionSize}`}
 							>
 								{compacting ? (
-									<Loader2 className="size-3.5 animate-spin" />
+									<Loader2 className="size-3 animate-spin" />
 								) : (
-									<Minimize2 className="size-3.5" />
+									<Minimize2 className="size-3" />
 								)}
 								<span>
 									{compacting ? t("chat.compacting") : t("chat.compactContext")}
@@ -233,23 +236,25 @@ export function ComposerContextUsage({
 						) : null}
 					</div>
 
-					<div className="flex items-baseline justify-between gap-3">
-						<span className="text-sm font-semibold tabular-nums text-popover-foreground">
-							{formatPercent(percent)}
-						</span>
-						<span className="font-mono text-2xs tabular-nums text-muted-foreground">
-							{formatCompactTokens(context.contextTokens)} /{" "}
-							{formatCompactTokens(context.contextWindow)}
-						</span>
-					</div>
+					<div className="space-y-1.5">
+						<div className="flex items-baseline justify-between gap-2">
+							<span className="text-base font-semibold leading-none tracking-tight tabular-nums text-popover-foreground">
+								{formatPercent(percent)}
+							</span>
+							<span className="font-mono text-2xs leading-none tabular-nums text-muted-foreground">
+								{formatCompactTokens(context.contextTokens)} /{" "}
+								{formatCompactTokens(context.contextWindow)}
+							</span>
+						</div>
 
-					<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-						<div
-							className={`h-full rounded-full transition-[width] duration-[var(--dur-2)] ease-[var(--ease)] ${barFillClass}`}
-							style={{
-								width: `${Math.min(100, Math.max(0, percent ?? 0))}%`,
-							}}
-						/>
+						<div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+							<div
+								className={`h-full rounded-full transition-[width] duration-[var(--dur-2)] ease-[var(--ease)] ${barFillClass}`}
+								style={{
+									width: `${Math.min(100, Math.max(0, percent ?? 0))}%`,
+								}}
+							/>
+						</div>
 					</div>
 
 					{percent === undefined ? (
@@ -264,36 +269,38 @@ export function ComposerContextUsage({
 				</div>
 
 				{breakdown.length > 0 ? (
-					<div className="space-y-1.5 border-t border-border/60 px-3 py-2.5">
-						<div className="text-2xs font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+					<div className="space-y-1.5 border-t border-border/50 px-3 py-2.5">
+						<div className="text-2xs font-medium uppercase leading-none tracking-[0.06em] text-muted-foreground">
 							{t("chat.tokensSection")}
 						</div>
-						{breakdown.map(([rowLabel, value]) => (
-							<div
-								key={rowLabel}
-								className="flex items-center justify-between gap-3"
-							>
-								<span className="text-muted-foreground">{rowLabel}</span>
-								<span className="font-mono text-2xs tabular-nums text-popover-foreground">
-									{formatCompactTokens(value)}
-								</span>
-							</div>
-						))}
-						{cacheHitRate !== undefined ? (
-							<div className="flex items-center justify-between gap-3">
-								<span className="text-muted-foreground">
-									{t("chat.cacheHitRate")}
-								</span>
-								<span className="font-mono text-2xs tabular-nums text-popover-foreground">
-									{formatPercent(cacheHitRate)}
-								</span>
-							</div>
-						) : null}
-						<div className="flex items-center justify-between gap-3 border-t border-border/60 pt-1.5">
+						<div className="space-y-1">
+							{breakdown.map(([rowLabel, value]) => (
+								<div
+									key={rowLabel}
+									className="flex items-center justify-between gap-3"
+								>
+									<span className="text-muted-foreground">{rowLabel}</span>
+									<span className="font-mono text-2xs tabular-nums text-popover-foreground">
+										{formatCompactTokens(value)}
+									</span>
+								</div>
+							))}
+							{cacheHitRate !== undefined ? (
+								<div className="flex items-center justify-between gap-3">
+									<span className="text-muted-foreground">
+										{t("chat.cacheHitRate")}
+									</span>
+									<span className="font-mono text-2xs tabular-nums text-popover-foreground">
+										{formatPercent(cacheHitRate)}
+									</span>
+								</div>
+							) : null}
+						</div>
+						<div className="mt-0.5 flex items-center justify-between gap-3 border-t border-border/50 pt-1.5">
 							<span className="text-muted-foreground">
 								{t("chat.tokensTotal")}
 							</span>
-							<span className="font-mono text-2xs font-medium tabular-nums text-popover-foreground">
+							<span className="font-mono text-2xs font-medium tabular-nums text-foreground">
 								{formatCompactTokens(
 									breakdown.reduce((sum, [, val]) => sum + val, 0),
 								)}
@@ -303,7 +310,7 @@ export function ComposerContextUsage({
 				) : null}
 
 				{cost !== undefined ? (
-					<div className="flex items-center justify-between gap-3 border-t border-border/60 bg-muted/45 px-3 py-2">
+					<div className="flex items-center justify-between gap-3 border-t border-border/50 bg-muted/45 px-3 py-2">
 						<span className="text-muted-foreground">{t("chat.totalCost")}</span>
 						<span className="font-mono text-2xs font-medium tabular-nums text-foreground">
 							{formatCost(cost)}

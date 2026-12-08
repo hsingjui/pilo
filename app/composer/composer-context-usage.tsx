@@ -64,11 +64,16 @@ function ContextRing(props: {
 }
 
 const sectionTitle =
-	"font-sans text-[11px] font-semibold uppercase leading-tight tracking-[0.6px] text-muted-foreground";
+	"font-sans text-[11px] font-medium uppercase leading-none tracking-[0.6px] text-muted-foreground";
 const rowLabel = "font-sans text-xs text-muted-foreground";
 const rowValue = "font-mono text-[11px] tabular-nums text-popover-foreground";
 
-function DetailRow(props: { label: string; value: string; class?: string }) {
+function DetailRow(props: {
+	label: string;
+	value: string;
+	class?: string;
+	valueClass?: string;
+}) {
 	return (
 		<View
 			class={classNames(
@@ -77,7 +82,7 @@ function DetailRow(props: { label: string; value: string; class?: string }) {
 			)}
 		>
 			<Text class={rowLabel}>{props.label}</Text>
-			<Text class={rowValue}>{props.value}</Text>
+			<Text class={classNames(rowValue, props.valueClass)}>{props.value}</Text>
 		</View>
 	);
 }
@@ -216,7 +221,7 @@ export function ComposerContextUsage(props: {
 	);
 	const details = (
 		<View testID="composer-context-usage-details" class="w-full">
-			<View class="w-full gap-2 px-2.5 py-2.5">
+			<View class="w-full gap-2.5 px-3 py-2.5">
 				<View class="flex-row flex-wrap items-center gap-x-2">
 					<Text class={sectionTitle}>{() => t("chat.contextSection")}</Text>
 					{() =>
@@ -226,22 +231,22 @@ export function ComposerContextUsage(props: {
 										testID="composer-context-compact"
 										variant="ghost"
 										size="sm"
-										class="ml-auto h-6 gap-1.5 px-1.5"
+										class="ml-auto -mr-1.5 -my-1 h-6 gap-1 px-1.5"
 										disabled={compacting() || props.compactDisabled?.()}
 										onPress={props.onCompact}
 									>
 										{() =>
 											compacting() ? (
-												<Spinner size={13} color={token("muted-foreground")} />
+												<Spinner size={12} color={token("muted-foreground")} />
 											) : (
 												<Icon
 													name="Minimize2"
-													size={13}
+													size={12}
 													color={token("muted-foreground")}
 												/>
 											)
 										}
-										<Text class="font-sans text-xs text-muted-foreground">
+										<Text class="font-sans text-[11px] text-muted-foreground">
 											{() =>
 												compacting()
 													? t("chat.compacting")
@@ -253,25 +258,27 @@ export function ComposerContextUsage(props: {
 							: null
 					}
 				</View>
-				<View class="flex-row items-baseline justify-between gap-3">
-					<Text class="font-sans text-sm font-semibold tabular-nums text-popover-foreground">
-						{() => formatPercent(percent())}
-					</Text>
-					<Text class="font-mono text-[11px] tabular-nums text-muted-foreground">
-						{() => {
-							const { contextTokens, contextWindow } = context();
-							return `${formatCompactTokens(contextTokens)} / ${formatCompactTokens(contextWindow)}`;
-						}}
-					</Text>
-				</View>
-				<View class="w-full overflow-hidden rounded-full bg-muted h-1.5">
-					<View
-						class={barFillClass()}
-						style={{
-							transformOrigin: "left center",
-							transform: [{ scaleX: animatedRatio }],
-						}}
-					/>
+				<View class="gap-1.5">
+					<View class="flex-row items-baseline justify-between gap-2">
+						<Text class="font-sans text-base font-semibold leading-none tracking-tight tabular-nums text-popover-foreground">
+							{() => formatPercent(percent())}
+						</Text>
+						<Text class="font-mono text-[11px] leading-none tabular-nums text-muted-foreground">
+							{() => {
+								const { contextTokens, contextWindow } = context();
+								return `${formatCompactTokens(contextTokens)} / ${formatCompactTokens(contextWindow)}`;
+							}}
+						</Text>
+					</View>
+					<View class="h-1 w-full overflow-hidden rounded-full bg-muted">
+						<View
+							class={barFillClass()}
+							style={{
+								transformOrigin: "left center",
+								transform: [{ scaleX: animatedRatio }],
+							}}
+						/>
+					</View>
 				</View>
 				{() => {
 					const note = contextNote();
@@ -298,14 +305,14 @@ export function ComposerContextUsage(props: {
 									testID="composer-context-cancel-compact"
 									variant="ghost"
 									size="sm"
-									class="w-full justify-between px-1.5"
+									class="h-7 w-full justify-between bg-muted/60 px-2 hover:bg-hover"
 									accessibilityLabel={t("chat.cancelCompactPending")}
 									onPress={props.onCancelPendingCompact}
 								>
-									<Text class="font-sans text-xs text-muted-foreground">
+									<Text class="font-sans text-[11px] text-foreground">
 										{() => t("chat.compactPending")}
 									</Text>
-									<Icon name="X" size={13} color={token("muted-foreground")} />
+									<Icon name="X" size={12} color={token("muted-foreground")} />
 								</Button>
 							))
 						: null
@@ -313,21 +320,22 @@ export function ComposerContextUsage(props: {
 			</View>
 			{() =>
 				breakdown().length > 0 ? (
-					<View class="w-full gap-2 border-t border-border/60 px-2.5 py-2">
+					<View class="w-full gap-1.5 border-t border-border/50 px-3 py-2.5">
 						<Text class={sectionTitle}>{() => t("chat.tokensSection")}</Text>
-						<View class="gap-1.5">
+						<View class="gap-1">
 							{breakdown().map(([label, value]) => (
 								<DetailRow label={label} value={formatCompactTokens(value)} />
 							))}
+							{cacheHitRate() !== undefined ? (
+								<DetailRow
+									label={t("chat.cacheHitRate")}
+									value={formatPercent(cacheHitRate())}
+								/>
+							) : null}
 						</View>
-						{cacheHitRate() !== undefined ? (
-							<DetailRow
-								label={t("chat.cacheHitRate")}
-								value={formatPercent(cacheHitRate())}
-							/>
-						) : null}
 						<DetailRow
-							class="border-t border-border/60 pt-1.5"
+							class="mt-0.5 border-t border-border/50 pt-1.5"
+							valueClass="font-medium text-foreground"
 							label={t("chat.tokensTotal")}
 							value={formatCompactTokens(
 								breakdown().reduce((sum, [, value]) => sum + value, 0),
@@ -339,9 +347,9 @@ export function ComposerContextUsage(props: {
 			{() =>
 				hasCost()
 					? untracked(() => (
-							<View class="w-full flex-row items-center justify-between gap-3 border-t border-border/60 bg-muted/45 px-2.5 py-2">
+							<View class="w-full flex-row items-center justify-between gap-3 border-t border-border/50 bg-muted/45 px-3 py-2">
 								<Text class={rowLabel}>{() => t("chat.totalCost")}</Text>
-								<Text class="font-mono text-[11px] tabular-nums text-foreground">
+								<Text class="font-mono text-[11px] font-medium tabular-nums text-foreground">
 									{() => formatCost(cost())}
 								</Text>
 							</View>
@@ -357,7 +365,7 @@ export function ComposerContextUsage(props: {
 			placement="top"
 			align="end"
 			offset={8}
-			popupClass="w-[304px] overflow-hidden rounded-(--pilo-context-details-radius) p-0"
+			popupClass="w-60 overflow-hidden rounded-(--pilo-context-details-radius) p-0"
 			trigger={trigger}
 		>
 			{details}
