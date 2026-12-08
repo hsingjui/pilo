@@ -1,6 +1,7 @@
 import {
 	computed,
 	effect,
+	platform,
 	Scroll,
 	signal,
 	Text,
@@ -301,35 +302,36 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 	) => {
 		const checked = () => projectScopeDraftHasModel(draft(), provider, modelId);
 		const detail = `${provider}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`;
-		return (
+		const select = () => toggle(provider, modelId);
+		const windows = platform.os === "windows";
+		const row = (
 			<MenuItem
 				testID={`run-config-scope:${provider}:${modelId}`}
-				role="menuitemcheckbox"
 				checked={checked()}
 				closeOnSelect={false}
 				disabled={props.saving()}
-				indicatorClass="hidden"
-				class={ROW_CLASS}
+				class={classNames(
+					ROW_CLASS,
+					windows && "group-hover:bg-hover group-hover:text-hover-foreground",
+				)}
+				indicatorClass="size-4 shrink-0 items-center justify-center rounded-[4px] border border-input-border opacity-100 checked:border-primary checked:bg-primary"
+				indicatorStyle={{ boxShadow: styleVar("pilo-shadow-xs") }}
+				indicator={
+					<>
+						{() =>
+							checked() ? (
+								<Icon
+									name="Check"
+									size={12}
+									color={token("primary-foreground")}
+								/>
+							) : null
+						}
+					</>
+				}
 				accessibilityLabel={`${name || modelId} · ${provider} · ${modelId}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`}
-				onSelect={() => toggle(provider, modelId)}
+				onSelect={select}
 			>
-				<View
-					class={classNames(
-						"size-4 shrink-0 items-center justify-center rounded-[4px] border",
-						checked() ? "border-primary bg-primary" : "border-input-border",
-					)}
-					style={{ boxShadow: styleVar("pilo-shadow-xs") }}
-				>
-					{() =>
-						checked() ? (
-							<Icon
-								name="Check"
-								size={12}
-								color={token("primary-foreground")}
-							/>
-						) : null
-					}
-				</View>
 				<Text class="min-w-0 flex-1 truncate font-sans text-sm">
 					{name || modelId}
 				</Text>
@@ -337,6 +339,21 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					{detail}
 				</Text>
 			</MenuItem>
+		);
+		if (!windows) return row;
+
+		// Keep the row in keyboard navigation, but keep pointer motion from focusing and scrolling it.
+		return (
+			<View class="relative group">
+				{row}
+				<View
+					class="absolute inset-0"
+					focusable={false}
+					accessibilityElementsHidden
+					disabled={props.saving()}
+					onPress={select}
+				/>
+			</View>
 		);
 	};
 
