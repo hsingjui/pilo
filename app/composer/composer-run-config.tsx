@@ -125,6 +125,7 @@ export function ComposerRunConfig(
 		toolbarWidth: () => number;
 	},
 ) {
+	const menuOpen = signal(false);
 	const menuBounds = signal<Bounds | null>(null);
 	const sidePopup = useSidePopup;
 	const selected = () => props.config()?.model ?? null;
@@ -149,6 +150,8 @@ export function ComposerRunConfig(
 	const triggerStyle = () => composerRunConfigStyle(props.toolbarWidth());
 	return (
 		<Menu
+			open={menuOpen()}
+			onOpenChange={({ open }) => menuOpen.set(open)}
 			placement="top"
 			align="start"
 			offset={8}
@@ -268,7 +271,10 @@ export function ComposerRunConfig(
 						error={props.error}
 						saving={props.savingScope}
 						disabled={() => !props.config()?.ready}
-						onSelect={props.onModel}
+						onSelect={(model) => {
+							props.onModel(model);
+							menuOpen.set(false);
+						}}
 						onRefresh={props.onRefresh}
 						onSaveScope={props.onSaveScope}
 					/>

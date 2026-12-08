@@ -22,6 +22,7 @@
 
 - `desktop/ui/menu.tsx` 的 `menuPopupClass` 默认最小宽度为 220 pt。只加 `popupClass="w-…"` 不会清掉这个下限。短操作菜单需要按内容收宽时，不另设固定宽度，用 `popupStyle={{ minWidth: 0 }}` 覆盖下限；带路径、描述或搜索框的菜单按内容需要保留宽度。
 - 普通操作不需要勾选位时，在 `MenuItem` 上设置 `indicatorClass="hidden"`。默认的 `opacity-0` 只让勾选图标不可见，仍会占位；单选、多选项保留勾选状态和可见标记。
+- 模型选择器的浏览列表和编辑列表都使用 `app/composer/composer-model-picker.tsx` 的 `ModelMenuItem`。nsh `MenuItem` 在鼠标移动时会获得焦点，原生滚动区可能把半露出的行拉进视野。让不可聚焦的外层用 `pointerEvents: "box-only"` 接收鼠标并显示悬停高亮，内层 `MenuItem` 继续负责键盘和读屏。复核长列表时，鼠标扫过两端的半露行不应改变滚动位置，滚轮和方向键仍应分别滚动和导航。
 - nsh 的弹层内部有自己的滚动容器；在弹层 `popupClass` 或 `popupStyle` 上设 `gap` 不会给选项行留缝。`app/ui/menu.tsx` 的 `Menu` 已默认用 `menuListSpacing()`（`Math.max(3, token("pilo-menu-item-gap"))`）包裹子项，`web/mobile-dropdown-menu.tsx` 也共用该间距；直接使用 `nsh/base` `ContextMenu` 或自定义 `Submenu` 弹层时，仍需把 `menuListSpacing()` 或 `gap-1` 放在直接承载菜单项的 `View` 上（如 `app/shell/sidebar-session-row.tsx`、`app/composer/composer-run-config.tsx`）。
 - 在原生窗口复核：短标签不应留下空勾选槽，最长标签（含确认态）不应换行或裁切，相邻行高亮不应相接。仅检查类名不能确认实际宽度或间距。
 

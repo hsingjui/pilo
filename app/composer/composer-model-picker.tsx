@@ -1,9 +1,9 @@
 import {
 	computed,
 	effect,
-	platform,
 	Scroll,
 	signal,
+	split,
 	Text,
 	token,
 	untracked,
@@ -30,10 +30,11 @@ import type {
 import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
+import { insetFocusOutline } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { MenuCheck } from "../ui/menu-check";
-import { MenuItem } from "../ui/menu-item";
+import { MenuItem, type MenuItemProps } from "../ui/menu-item";
 import { tactileTransition } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Spinner } from "../ui/spinner";
@@ -67,7 +68,36 @@ function identity(provider: string, id: string) {
 	return JSON.stringify([provider, id]);
 }
 
-const ROW_CLASS = "px-2";
+function ModelMenuItem(props: MenuItemProps & { containerClass?: string }) {
+	const [local, rest] = split(props, ["class", "containerClass"]);
+	return (
+		// Let the wrapper take pointer events so hovering a clipped row cannot focus and reveal it.
+		<View
+			class={classNames("group", local.containerClass)}
+			style={{ pointerEvents: "box-only" }}
+			focusable={false}
+			accessible={false}
+			disabled={props.disabled}
+			onPress={props.onSelect}
+		>
+			<MenuItem
+				{...rest}
+				closeOnSelect={false}
+				focusStyle={{
+					...insetFocusOutline(token("ring")),
+					backgroundColor: props.checked
+						? token("pilo-menu-checked-background")
+						: "transparent",
+				}}
+				class={classNames(
+					// Hover fill must win over both checked and keyboard-focus backgrounds.
+					"px-2 enabled:group-hover:bg-hover! group-hover:text-hover-foreground",
+					local.class,
+				)}
+			/>
+		</View>
+	);
+}
 
 /**
  * The run-config menu's model panel, as the React composer's compact
@@ -248,13 +278,14 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 		const name = model.name || model.id;
 		return (
 			<View class="group relative flex-row items-center">
-				<MenuItem
+				<ModelMenuItem
 					testID={`run-config-model:${model.provider}:${model.id}`}
 					role="menuitemradio"
 					checked={selected()}
 					disabled={props.disabled()}
 					indicatorClass="hidden"
-					class={classNames("min-w-0 flex-1", ROW_CLASS, showStar && "pr-9")}
+					containerClass="min-w-0 flex-1"
+					class={showStar ? "pr-9" : undefined}
 					accessibilityLabel={`${name} · ${model.provider} · ${model.id}${isDefault() ? ` · ${t("chat.scopeDefaultModel")}` : ""}${selected() ? ` · ${t("chat.currentModel")}` : ""}`}
 					onSelect={() => props.onSelect(model)}
 				>
@@ -263,7 +294,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 						{model.provider}
 					</Text>
 					<MenuCheck checked={selected} />
-				</MenuItem>
+				</ModelMenuItem>
 				{showStar ? (
 					<Button
 						testID={`run-config-default:${model.provider}:${model.id}`}
@@ -302,35 +333,24 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 	) => {
 		const checked = () => projectScopeDraftHasModel(draft(), provider, modelId);
 		const detail = `${provider}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`;
-		const select = () => toggle(provider, modelId);
-		const windows = platform.os === "windows";
-		const row = (
-			<MenuItem
+		return (
+			<ModelMenuItem
 				testID={`run-config-scope:${provider}:${modelId}`}
 				checked={checked()}
-				closeOnSelect={false}
 				disabled={props.saving()}
-				class={classNames(
-					ROW_CLASS,
-					windows && "group-hover:bg-hover group-hover:text-hover-foreground",
-				)}
-				indicatorClass="size-4 shrink-0 items-center justify-center rounded-[4px] border border-input-border opacity-100 checked:border-primary checked:bg-primary"
-				indicatorStyle={{ boxShadow: styleVar("pilo-shadow-xs") }}
+				indicatorClass="size-4 shrink-0 items-center justify-center rounded-[4px] border border-input-border checked:border-primary checked:bg-primary"
+				indicatorStyle={{ boxShadow: styleVar("pilo-shadow-xs"), opacity: 1 }}
 				indicator={
-					<>
-						{() =>
-							checked() ? (
-								<Icon
-									name="Check"
-									size={12}
-									color={token("primary-foreground")}
-								/>
-							) : null
-						}
-					</>
+					// Keep the indicator slot mounted; hide only the checkmark.
+					<Icon
+						name="Check"
+						size={12}
+						color={token("primary-foreground")}
+						style={{ opacity: checked() ? 1 : 0 }}
+					/>
 				}
 				accessibilityLabel={`${name || modelId} · ${provider} · ${modelId}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`}
-				onSelect={select}
+				onSelect={() => toggle(provider, modelId)}
 			>
 				<Text class="min-w-0 flex-1 truncate font-sans text-sm">
 					{name || modelId}
@@ -338,22 +358,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 				<Text class="max-w-32 shrink-0 truncate font-sans text-xs text-muted-foreground">
 					{detail}
 				</Text>
-			</MenuItem>
-		);
-		if (!windows) return row;
-
-		// Keep the row in keyboard navigation, but keep pointer motion from focusing and scrolling it.
-		return (
-			<View class="relative group">
-				{row}
-				<View
-					class="absolute inset-0"
-					focusable={false}
-					accessibilityElementsHidden
-					disabled={props.saving()}
-					onPress={select}
-				/>
-			</View>
+			</ModelMenuItem>
 		);
 	};
 
