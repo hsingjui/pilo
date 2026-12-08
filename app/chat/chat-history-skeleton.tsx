@@ -1,6 +1,7 @@
-import { View } from "nsh";
+import { cleanup, createMotion, reduceMotion, View } from "nsh";
 
 import { t } from "../state/i18n";
+import { MOTION } from "../ui/motion";
 import { Skeleton } from "../ui/skeleton";
 import {
 	ConversationColumn,
@@ -48,12 +49,23 @@ export function ChatHistorySkeleton() {
 	const layout = ConversationColumnLayout();
 	const width = (value: Width) => value[layout().narrow ? 1 : 0];
 	const turnPadding = () => (layout().narrow ? "py-2" : "py-3");
+	const enter = reduceMotion()
+		? null
+		: createMotion({
+				enter: {
+					keyframes: { opacity: [0, 1] },
+					duration: MOTION.duration.view,
+					easing: MOTION.easing.standardTuple,
+				},
+			});
+	if (enter) cleanup(() => enter.stop());
 	return (
 		<View
 			testID="chat-history-loading"
 			class={`min-h-0 flex-1 justify-end overflow-hidden ${
 				layout().narrow ? "pt-4 pb-8" : "pt-6 pb-10"
 			}`}
+			style={enter?.style}
 			accessibilityLabel={t("chat.historyLoading")}
 		>
 			<ConversationColumn class="shrink-0">

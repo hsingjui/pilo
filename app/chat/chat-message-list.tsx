@@ -1,4 +1,13 @@
-import { computed, type JSX, type ListSlot, Text, untracked, View } from "nsh";
+import {
+	computed,
+	effect,
+	type JSX,
+	type ListSlot,
+	signal,
+	Text,
+	untracked,
+	View,
+} from "nsh";
 
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import { t } from "../state/i18n";
@@ -65,6 +74,8 @@ export interface ChatMessageListProps {
 }
 
 const noMessages: readonly ChatMessage[] = [];
+/** Wait briefly before showing the skeleton so fast local switches do not flash. */
+const SKELETON_DELAY_MS = 150;
 
 /**
  * The messages of the open chat. Each chat gets a list of its own, so one
@@ -151,6 +162,18 @@ export function ChatMessageList(props: ChatMessageListProps) {
 			(current.conversation?.messages.length ?? 0);
 		return chatListView(current, count);
 	});
+	const showLoadingSkeleton = signal(false);
+	effect(() => {
+		const currentView = view();
+		// Track session switches so switching between loading chats restarts the delay.
+		sessionKey();
+		showLoadingSkeleton.set(false);
+		if (currentView !== "loading") return;
+		const timer = setTimeout(() => {
+			showLoadingSkeleton.set(true);
+		}, SKELETON_DELAY_MS);
+		return () => clearTimeout(timer);
+	});
 	return (
 		<View testID="chat-message-list" class="min-h-0 min-w-0 flex-1">
 			{() => {
@@ -158,7 +181,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
 					case "closed":
 						return null;
 					case "loading":
-						return <ChatHistorySkeleton />;
+						return showLoadingSkeleton() ? <ChatHistorySkeleton /> : null;
 					case "failed":
 						return (
 							<ChatLoadFailure
