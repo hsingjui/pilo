@@ -22,11 +22,12 @@ import { t } from "../state/i18n";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
 import { Button } from "../ui/button";
 import { classNames } from "../ui/class-names";
-import { focusRingStyle } from "../ui/focus-ring-style";
+import { insetFocusOutline } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { chevronRotateStyle, MOTION, tactileTransition } from "../ui/motion";
 import { Popover } from "../ui/popover";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
+import { styleVar } from "../ui/theme-style";
 import { ChatTodoList } from "./chat-todo-list";
 
 type TodoSnapshot = {
@@ -84,14 +85,19 @@ export function ChatTodoCapsule(props: {
 		<If when={visible()}>
 			{(todo) => {
 				const expanded = signal(false);
-				const triggerWidth = signal<number | undefined>(undefined);
+				const capsuleWidth = signal<number | undefined>(undefined);
+				const popupWidth = () => {
+					const width = capsuleWidth();
+					if (width === undefined) return undefined;
+					return Math.min(width, Math.max(0, windowSize().width - 16));
+				};
 				const progress = () => todo().progress;
 				const complete = () => progress().complete;
 				const statusIcon = computed(() => {
 					if (complete())
 						return { name: "CircleCheck", color: "status-success" } as const;
 					if (progress().counts.inProgress > 0)
-						return { name: "CircleDot", color: "foreground" } as const;
+						return { name: "CircleDot", color: "primary" } as const;
 					return { name: "ListTodo", color: "muted-foreground" } as const;
 				});
 				const count = () =>
@@ -117,37 +123,41 @@ export function ChatTodoCapsule(props: {
 				return (
 					<View
 						testID="chat-todo-capsule"
+						onLayout={({ bounds }) => capsuleWidth.set(bounds.size.width)}
 						class={classNames(
-							"mb-1 w-full min-w-0 shrink-0 overflow-hidden rounded-xl border bg-muted",
-							complete() ? "border-status-success/30" : "border-border/70",
+							"mb-1.5 w-full min-w-0 shrink-0 overflow-hidden rounded-xl border bg-muted",
+							complete() ? "border-status-success/30" : "border-border/60",
 						)}
 						style={[enterMotion.style, tactileTransition("border-color")]}
 					>
-						<View class="min-w-0 flex-row items-center gap-2 py-1 pl-3 pr-1">
+						<View class="min-h-10 min-w-0 flex-row items-center">
 							<Popover
 								class="min-w-0 flex-1"
 								open={expanded()}
 								onOpenChange={({ open }) => expanded.set(open)}
 								placement="top"
-								offset={12}
+								align="start"
+								offset={6}
+								margin={8}
 								popupClass={classNames(
-									"overflow-hidden p-0",
+									"min-w-0 overflow-hidden rounded-xl bg-(--pilo-menu-background) p-0",
 									complete() ? "border-status-success/30" : "border-border/70",
 								)}
-								popupStyle={{ width: triggerWidth() }}
+								popupStyle={{
+									boxShadow: styleVar("pilo-menu-shadow"),
+									width: popupWidth(),
+								}}
+								popupStartingStyle={
+									reduceMotion()
+										? undefined
+										: { transform: [{ scale: 0.98 }, { translateY: 4 }] }
+								}
 								trigger={
 									<View
 										role="button"
-										class="min-w-0 flex-row items-center gap-2 rounded-md py-1"
-										onLayout={({ bounds }) =>
-											triggerWidth.set(bounds.size.width)
-										}
-										focusVisibleStyle={focusRingStyle(
-											token("ring"),
-											undefined,
-											undefined,
-											{ width: 2 },
-										)}
+										class="min-h-10 min-w-0 flex-row items-center gap-2 rounded-l-xl py-1.5 pl-3 pr-1.5 hover:bg-hover/60"
+										style={tactileTransition("background-color")}
+										focusVisibleStyle={insetFocusOutline(token("ring"))}
 										accessibilityLabel={t(
 											expanded() ? "chat.todoCollapse" : "chat.todoExpand",
 										)}
@@ -155,20 +165,21 @@ export function ChatTodoCapsule(props: {
 									>
 										<Icon
 											name={statusIcon().name}
+											size={14}
 											color={token(statusIcon().color)}
 										/>
 										<View
 											class={classNames(
-												"shrink-0 rounded px-1.5 py-0.5",
+												"shrink-0 rounded-full px-1.5 py-0.5",
 												complete()
 													? "bg-status-success/15"
-													: "bg-background/80",
+													: "bg-background/60",
 											)}
 											style={tactileTransition("background-color")}
 										>
 											<Text
 												class={classNames(
-													"font-sans text-[11px] font-medium tabular-nums",
+													"font-mono text-[11px] font-medium tabular-nums",
 													complete()
 														? "text-status-success"
 														: "text-muted-foreground",
@@ -177,14 +188,7 @@ export function ChatTodoCapsule(props: {
 												{count}
 											</Text>
 										</View>
-										<Text
-											class={classNames(
-												"min-w-0 flex-1 truncate font-sans text-xs font-medium",
-												complete()
-													? "text-status-success"
-													: "text-foreground/90",
-											)}
-										>
+										<Text class="min-w-0 flex-1 truncate font-sans text-xs font-medium text-foreground/90">
 											{current}
 										</Text>
 										<View
@@ -201,9 +205,15 @@ export function ChatTodoCapsule(props: {
 								}
 							>
 								<Scroll
+									testID="chat-todo-popover"
 									class="min-h-0"
-									contentClass="px-3 py-2"
-									style={{ maxHeight: Math.min(240, windowSize().height / 4) }}
+									contentClass="px-3 py-2.5"
+									style={{
+										maxHeight: Math.min(
+											280,
+											Math.round(windowSize().height * 0.4),
+										),
+									}}
 									bounces={false}
 									scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 								>
@@ -213,9 +223,12 @@ export function ChatTodoCapsule(props: {
 							<Button
 								variant="ghost"
 								size="icon"
-								class="shrink-0"
+								class="mr-1 size-8 shrink-0"
 								accessibilityLabel={t("chat.todoDismiss")}
-								onPress={() => dismissed.set(todo().fingerprint)}
+								onPress={() => {
+									expanded.set(false);
+									dismissed.set(todo().fingerprint);
+								}}
 							>
 								<Icon name="X" size={14} color={token("muted-foreground")} />
 							</Button>
