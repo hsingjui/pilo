@@ -2105,7 +2105,7 @@ dependencies = [
 
 [[package]]
 name = "pilo-desktop"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2139,7 +2139,7 @@ dependencies = [
 
 [[package]]
 name = "pilo-domain"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "getrandom 0.3.4",
  "regex",
@@ -2149,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "pilo-ipc"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "libc",
  "serde",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "pilo-protocol"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "prost",
  "prost-build",
@@ -2172,7 +2172,7 @@ dependencies = [
 
 [[package]]
 name = "pilo-runtime"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "pilo-shared"
-version = "0.6.2"
+version = "0.6.3"
 
 [[package]]
 name = "pin-project-lite"
