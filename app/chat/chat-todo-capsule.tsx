@@ -10,7 +10,6 @@ import {
 	View,
 	windowSize,
 } from "nsh";
-import { Collapsible } from "nsh/base";
 
 import {
 	buildChatTodoProgress,
@@ -26,6 +25,7 @@ import { classNames } from "../ui/class-names";
 import { focusRingStyle } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { chevronRotateStyle, MOTION, tactileTransition } from "../ui/motion";
+import { Popover } from "../ui/popover";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { ChatTodoList } from "./chat-todo-list";
 
@@ -41,7 +41,6 @@ export function ChatTodoCapsule(props: {
 	transcript: () => ChatTranscriptState;
 	running: () => boolean;
 }) {
-	const expanded = signal(false);
 	const dismissed = signal<string | null>(null);
 	const snapshot = computed<TodoSnapshot | null>((previous) => {
 		const { sessionKey, status, conversation, historyPrefix } =
@@ -84,6 +83,8 @@ export function ChatTodoCapsule(props: {
 	return (
 		<If when={visible()}>
 			{(todo) => {
+				const expanded = signal(false);
+				const triggerWidth = signal<number | undefined>(undefined);
 				const progress = () => todo().progress;
 				const complete = () => progress().complete;
 				const statusIcon = computed(() => {
@@ -123,64 +124,92 @@ export function ChatTodoCapsule(props: {
 						style={[enterMotion.style, tactileTransition("border-color")]}
 					>
 						<View class="min-w-0 flex-row items-center gap-2 py-1 pl-3 pr-1">
-							{/* React's plain toggle: no hover background, unlike a work row. */}
-							<View
-								role="button"
-								class="min-w-0 flex-1 flex-row items-center gap-2 rounded-md py-1"
-								accessibilityState={{ expanded: expanded() }}
-								focusVisibleStyle={focusRingStyle(
-									token("ring"),
-									undefined,
-									undefined,
-									{ width: 2 },
+							<Popover
+								class="min-w-0 flex-1"
+								open={expanded()}
+								onOpenChange={({ open }) => expanded.set(open)}
+								placement="top"
+								offset={12}
+								popupClass={classNames(
+									"overflow-hidden p-0",
+									complete() ? "border-status-success/30" : "border-border/70",
 								)}
-								accessibilityLabel={t(
-									expanded() ? "chat.todoCollapse" : "chat.todoExpand",
-								)}
-								accessibilityValue={{ text: `${count()} · ${current()}` }}
-								onPress={() => expanded.update((value) => !value)}
-							>
-								<Icon
-									name={statusIcon().name}
-									color={token(statusIcon().color)}
-								/>
-								<View
-									class={classNames(
-										"shrink-0 rounded px-1.5 py-0.5",
-										complete() ? "bg-status-success/15" : "bg-background/80",
-									)}
-									style={tactileTransition("background-color")}
-								>
-									<Text
-										class={classNames(
-											"font-sans text-[11px] font-medium tabular-nums",
-											complete()
-												? "text-status-success"
-												: "text-muted-foreground",
+								popupStyle={{ width: triggerWidth() }}
+								trigger={
+									<View
+										role="button"
+										class="min-w-0 flex-row items-center gap-2 rounded-md py-1"
+										onLayout={({ bounds }) =>
+											triggerWidth.set(bounds.size.width)
+										}
+										focusVisibleStyle={focusRingStyle(
+											token("ring"),
+											undefined,
+											undefined,
+											{ width: 2 },
 										)}
+										accessibilityLabel={t(
+											expanded() ? "chat.todoCollapse" : "chat.todoExpand",
+										)}
+										accessibilityValue={{ text: `${count()} · ${current()}` }}
 									>
-										{count}
-									</Text>
-								</View>
-								<Text
-									class={classNames(
-										"min-w-0 flex-1 truncate font-sans text-xs font-medium",
-										complete() ? "text-status-success" : "text-foreground/90",
-									)}
+										<Icon
+											name={statusIcon().name}
+											color={token(statusIcon().color)}
+										/>
+										<View
+											class={classNames(
+												"shrink-0 rounded px-1.5 py-0.5",
+												complete()
+													? "bg-status-success/15"
+													: "bg-background/80",
+											)}
+											style={tactileTransition("background-color")}
+										>
+											<Text
+												class={classNames(
+													"font-sans text-[11px] font-medium tabular-nums",
+													complete()
+														? "text-status-success"
+														: "text-muted-foreground",
+												)}
+											>
+												{count}
+											</Text>
+										</View>
+										<Text
+											class={classNames(
+												"min-w-0 flex-1 truncate font-sans text-xs font-medium",
+												complete()
+													? "text-status-success"
+													: "text-foreground/90",
+											)}
+										>
+											{current}
+										</Text>
+										<View
+											class="shrink-0 items-center justify-center"
+											style={chevronRotateStyle(expanded(), 0, 180)}
+										>
+											<Icon
+												name="ChevronUp"
+												size={14}
+												color={token("muted-foreground")}
+											/>
+										</View>
+									</View>
+								}
+							>
+								<Scroll
+									class="min-h-0"
+									contentClass="px-3 py-2"
+									style={{ maxHeight: Math.min(240, windowSize().height / 4) }}
+									bounces={false}
+									scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 								>
-									{current}
-								</Text>
-								<View
-									class="shrink-0 items-center justify-center"
-									style={chevronRotateStyle(expanded(), 0, 180)}
-								>
-									<Icon
-										name="ChevronUp"
-										size={14}
-										color={token("muted-foreground")}
-									/>
-								</View>
-							</View>
+									<ChatTodoList items={() => progress().items} />
+								</Scroll>
+							</Popover>
 							<Button
 								variant="ghost"
 								size="icon"
@@ -191,21 +220,6 @@ export function ChatTodoCapsule(props: {
 								<Icon name="X" size={14} color={token("muted-foreground")} />
 							</Button>
 						</View>
-						{/* Resize the chat viewport in the same commit as its bottom anchor. */}
-						<Collapsible
-							open={expanded()}
-							content={
-								<Scroll
-									class="min-h-0 border-t border-border/60"
-									contentClass="px-3 py-2"
-									style={{ maxHeight: Math.min(240, windowSize().height / 4) }}
-									bounces={false}
-									scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
-								>
-									<ChatTodoList items={() => progress().items} />
-								</Scroll>
-							}
-						/>
 					</View>
 				);
 			}}
