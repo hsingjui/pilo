@@ -432,13 +432,13 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 				downloadedBytes.set(event.received);
 				downloadTotalBytes.set(event.total ?? null);
 			});
+			status.set("installing");
 			// 有活跃对话或终端时不强杀进程：先暂存为退出时安装，让用户决定何时立即重启。
 			if (hasActiveWork()) {
 				await updater.installOnQuit?.();
 				status.set("ready_to_restart");
 				return;
 			}
-			status.set("installing");
 			await updater.installAndRestart();
 		} catch (caught) {
 			error.set(formatUpdateError(caught));
@@ -651,6 +651,7 @@ export function createDesktopUpdate(options: DesktopUpdateOptions = {}) {
 				);
 			}
 			// nsh cannot undo staging once it starts. A later disconnect only blocks restart.
+			status.set("installing");
 			await updater.installOnQuit?.();
 			status.set("ready_to_restart");
 			if (!(await isCurrent())) {
