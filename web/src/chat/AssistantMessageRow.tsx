@@ -5,10 +5,11 @@ import {
 	getAssistantStreamingState,
 	splitAssistantContentForDisplay,
 } from "@shared/chat/chat-activity-state";
+import type { ChatMessageEntrance } from "@shared/chat/chat-message-entrance";
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { AlertCircle, GitFork, Loader2 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { t } from "../../../app/state/i18n";
 import {
@@ -33,6 +34,8 @@ const STALLED_PREFIX = "PILO_STREAM_STALLED:";
 
 export const AssistantMessageRow = memo(function AssistantMessageRow({
 	message,
+	entrance = null,
+	onEntranceConsumed,
 	isDesktop,
 	preferences,
 	canFork = true,
@@ -43,6 +46,8 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
 	onOpenFile,
 }: {
 	message: Extract<ChatMessage, { role: "assistant" }>;
+	entrance?: ChatMessageEntrance | null;
+	onEntranceConsumed?: (messageId: string) => void;
 	isDesktop: boolean;
 	preferences: ChatWorkPreferences;
 	canFork?: boolean;
@@ -52,6 +57,13 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
 	onPreviewImage?: (src: string, alt: string) => void;
 	onOpenFile?: (path: string, lineRange?: WorkspaceLineRange) => void;
 }) {
+	const [initialEntrance] = useState(() => entrance);
+	useEffect(() => {
+		if (!initialEntrance || !onEntranceConsumed) return;
+		const frame = requestAnimationFrame(() => onEntranceConsumed(message.id));
+		return () => cancelAnimationFrame(frame);
+	}, [initialEntrance, message.id, onEntranceConsumed]);
+
 	const items = useMemo(() => getAssistantMessageContent(message), [message]);
 	const activities = useMemo(() => getAssistantActivities(items), [items]);
 
@@ -174,11 +186,17 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
 		preferences.showWorkDuration || activities.length > 0;
 	const hasCompactLiveBody = activities.length > 0 || hasVisibleFinalText;
 
+	const entranceClass = initialEntrance
+		? initialEntrance.staggered
+			? " chat-assistant-message-enter-staggered"
+			: " chat-assistant-message-enter"
+		: "";
+
 	return (
 		<article
 			className={`group flex flex-col ${
 				isDesktop && showFooter ? "pt-3 pb-0" : "py-3"
-			}`}
+			}${entranceClass}`}
 		>
 			<div className="min-w-0">
 				{workLayout === "compact" ? (

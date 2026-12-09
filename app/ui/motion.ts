@@ -31,10 +31,13 @@ export const MOTION = {
 		modalOut: 130,
 		view: 140,
 		calm: 200,
+		messageIn: 240,
+		messageStagger: 60,
 	},
 	easing: {
 		standard: "cubic-bezier(0.2, 0, 0, 1)" as const,
 		standardTuple: [0.2, 0, 0, 1] as [number, number, number, number],
+		springOutTuple: [0.22, 1, 0.36, 1] as [number, number, number, number],
 		exit: "cubic-bezier(0.4, 0, 1, 1)" as const,
 		exitTuple: [0.4, 0, 1, 1] as [number, number, number, number],
 		springCrispCss: "spring(480, 36)" as const,

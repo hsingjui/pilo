@@ -3,6 +3,10 @@ import { computed, Text, View } from "nsh";
 import { t } from "../state/i18n";
 import { createHover } from "../ui/hover";
 import { ChatCopyButton } from "./chat-copy-button";
+import {
+	type ConsumeChatMessageEntrance,
+	useChatMessageEntrance,
+} from "./chat-message-motion";
 import type { ChatMessageBody, UserChatMessage } from "./chat-message-types";
 import { ConversationColumn } from "./conversation-column";
 import { chatMetadataText, chatPx } from "./layout";
@@ -15,10 +19,17 @@ import {
 /** A prompt the user sent: a bubble at the end of the column. */
 export function ChatUserMessage(props: {
 	message: () => UserChatMessage;
+	index?: () => number;
+	consumeEntrance?: ConsumeChatMessageEntrance;
 	body?: ChatMessageBody<UserChatMessage>;
 }) {
 	const { message } = props;
 	const hover = createHover();
+	const enterStyle = useChatMessageEntrance({
+		index: props.index,
+		kind: "user",
+		consume: props.consumeEntrance,
+	});
 	const reveal = () => hover.hovered();
 	const hasText = () => Boolean(message().text.trim());
 	const images = () => message().images ?? [];
@@ -34,7 +45,15 @@ export function ChatUserMessage(props: {
 		<ConversationColumn
 			class={showFooter() ? "items-end pt-3 pb-0" : "items-end py-3"}
 		>
-			<View class="max-w-[70%] items-end gap-1.5" {...hover.props}>
+			<View
+				class="max-w-[70%] items-end gap-1.5"
+				style={
+					enterStyle
+						? [enterStyle, { transformOrigin: "100% 100%" }]
+						: undefined
+				}
+				{...hover.props}
+			>
 				{() =>
 					message().queued ? (
 						<Text class="font-sans text-xs text-muted-foreground">

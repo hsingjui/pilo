@@ -1,6 +1,7 @@
 import type { HostClient } from "@shared/api/host-client";
 import type { Project } from "@shared/api/projects-types";
 import type { ChatFileLink } from "@shared/chat/chat-markdown-links";
+import { createChatMessageEntranceTracker } from "@shared/chat/chat-message-entrance";
 import type { SessionMention } from "@shared/chat/session-mentions";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { AlertCircle, ArrowDown, Loader2, RefreshCw } from "lucide-react";
@@ -103,6 +104,20 @@ export function ChatConversationView({
 		size?: number;
 	} | null>(null);
 	const expansionMapRef = useRef<Map<string, WebChatExpansion>>(new Map());
+	const entranceTrackerRef = useRef<ReturnType<
+		typeof createChatMessageEntranceTracker
+	> | null>(null);
+	if (entranceTrackerRef.current === null) {
+		entranceTrackerRef.current = createChatMessageEntranceTracker();
+	}
+	const entranceTracker = entranceTrackerRef.current;
+
+	const handleEntranceConsumed = useCallback(
+		(messageId: string) => {
+			entranceTracker.consumeById(messageId);
+		},
+		[entranceTracker],
+	);
 
 	const expansion = useMemo(() => {
 		const key = sessionKey ?? "__draft__";
@@ -140,13 +155,25 @@ export function ChatConversationView({
 		],
 	);
 
+	const liveMessages = transcript.conversation?.messages;
 	const visibleMessages = useMemo(() => {
-		const live = transcript.conversation?.messages ?? [];
+		const live = liveMessages ?? [];
 		const prefix = transcript.historyPrefix.filter(
 			(m) => !m.historyPlaceholder,
 		);
 		return [...prefix, ...live];
-	}, [transcript.historyPrefix, transcript.conversation]);
+	}, [transcript.historyPrefix, liveMessages]);
+
+	entranceTracker.sync({
+		sessionKey,
+		ready: transcript.status === "ready",
+		replayRevision: transcript.replayRevision,
+		totalCount: transcript.historyPrefix.length + (liveMessages?.length ?? 0),
+		historyPrefixLength: transcript.historyPrefix.length,
+		liveMessages: liveMessages ?? [],
+		lastSubmission:
+			lastSubmission?.sessionKey === sessionKey ? lastSubmission : null,
+	});
 
 	const waitingForReply = transcript.waitingForReply === true;
 	const waitingClockStartedAtMs = workPreferences.showWorkDuration
@@ -283,6 +310,8 @@ export function ChatConversationView({
 							{message.role === "user" ? (
 								<UserMessageRow
 									message={message}
+									entrance={entranceTracker.peekById(message.id, "user")}
+									onEntranceConsumed={handleEntranceConsumed}
 									isDesktop={isDesktop}
 									client={client}
 									projectId={projectId}
@@ -300,6 +329,8 @@ export function ChatConversationView({
 							) : (
 								<AssistantMessageRow
 									message={message}
+									entrance={entranceTracker.peekById(message.id, "assistant")}
+									onEntranceConsumed={handleEntranceConsumed}
 									isDesktop={isDesktop}
 									preferences={workPreferences}
 									canFork={canFork}

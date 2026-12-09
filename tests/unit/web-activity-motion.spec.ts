@@ -8,7 +8,13 @@ import { toolEditDiff, toolPreview } from "@shared/chat/chat-tool-result";
 import { parseChatTodos } from "@shared/chat/chat-todos";
 
 import { t } from "../../app/state/i18n.ts";
-import { ToolDetailContent } from "../../web/src/chat/ChatConversationView.tsx";
+import {
+	AssistantMessageRow,
+	ToolDetailContent,
+	WaitingReplyFooterRow,
+} from "../../web/src/chat/ChatConversationView.tsx";
+import { UserMessageRow } from "../../web/src/chat/UserMessageRow.tsx";
+import { DEFAULT_WORK_PREFERENCES } from "../../web/src/chat/chat-types.ts";
 import { WebAppToasts } from "../../web/src/shell/toasts.tsx";
 import { Collapsible } from "../../web/src/ui/collapsible.tsx";
 
@@ -192,4 +198,76 @@ test("WebAppToasts marks dismissed toast as closing before removing it", async (
 	await new Promise((resolve) => setTimeout(resolve, 200));
 	assert.equal(toasts.items().length, 0);
 	toasts.dispose();
+});
+
+test("UserMessageRow, AssistantMessageRow, and WaitingReplyFooterRow apply entrance classes only when requested", () => {
+	const dummyClient = {} as never;
+	const userMessage = {
+		id: "u-enter",
+		role: "user" as const,
+		text: "Animate me",
+		time: "10:00",
+	};
+	const staticUserHtml = renderToStaticMarkup(
+		React.createElement(UserMessageRow, {
+			message: userMessage,
+			isDesktop: false,
+			client: dummyClient,
+			projectId: null,
+			sessionPath: null,
+			sessionKey: "s1",
+			onPreviewImage: () => {},
+		}),
+	);
+	assert.doesNotMatch(staticUserHtml, /chat-user-message-enter/);
+
+	const enteringUserHtml = renderToStaticMarkup(
+		React.createElement(UserMessageRow, {
+			message: userMessage,
+			entrance: { kind: "user", staggered: false },
+			isDesktop: false,
+			client: dummyClient,
+			projectId: null,
+			sessionPath: null,
+			sessionKey: "s1",
+			onPreviewImage: () => {},
+		}),
+	);
+	assert.match(enteringUserHtml, /chat-user-message-enter/);
+
+	const assistantMessage = {
+		id: "a-enter",
+		role: "assistant" as const,
+		text: "",
+		time: "10:00",
+		streaming: true,
+	};
+	const staticAssistantHtml = renderToStaticMarkup(
+		React.createElement(AssistantMessageRow, {
+			message: assistantMessage,
+			isDesktop: false,
+			preferences: DEFAULT_WORK_PREFERENCES,
+		}),
+	);
+	assert.doesNotMatch(staticAssistantHtml, /chat-assistant-message-enter/);
+
+	const staggeredAssistantHtml = renderToStaticMarkup(
+		React.createElement(AssistantMessageRow, {
+			message: assistantMessage,
+			entrance: { kind: "assistant", staggered: true },
+			isDesktop: false,
+			preferences: DEFAULT_WORK_PREFERENCES,
+		}),
+	);
+	assert.match(
+		staggeredAssistantHtml,
+		/chat-assistant-message-enter-staggered/,
+	);
+
+	const waitingHtml = renderToStaticMarkup(
+		React.createElement(WaitingReplyFooterRow, {
+			preferences: DEFAULT_WORK_PREFERENCES,
+		}),
+	);
+	assert.match(waitingHtml, /chat-assistant-message-enter/);
 });

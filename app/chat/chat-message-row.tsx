@@ -5,6 +5,7 @@ import { ChatAssistantMessage } from "./chat-assistant-message";
 import { ChatCompactionMarker } from "./chat-compaction-marker";
 import type { ChatExpansion } from "./chat-expansion";
 import { ChatHistoryPlaceholder } from "./chat-history-placeholder";
+import type { ConsumeChatMessageEntrance } from "./chat-message-motion";
 import type {
 	AssistantChatMessage,
 	ChatMessageBody,
@@ -23,6 +24,7 @@ export interface ChatMessageRowProps {
 	userBody?: ChatMessageBody<UserChatMessage>;
 	assistantBody?: ChatMessageBody<AssistantChatMessage>;
 	assistantText?: ChatTextBody;
+	consumeEntrance?: ConsumeChatMessageEntrance;
 	expansion?: ChatExpansion;
 	preferences?: () => ChatWorkPreferences | undefined;
 	/** Forks the session at an assistant message; absent where forking is off. */
@@ -66,6 +68,8 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
 				return (
 					<ChatUserMessage
 						message={message as () => UserChatMessage}
+						index={props.index}
+						consumeEntrance={props.consumeEntrance}
 						body={props.userBody}
 					/>
 				);
@@ -73,6 +77,8 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
 				return (
 					<ChatAssistantMessage
 						message={message as () => AssistantChatMessage}
+						index={props.index}
+						consumeEntrance={props.consumeEntrance}
 						body={props.assistantBody}
 						text={props.assistantText}
 						expansion={props.expansion}

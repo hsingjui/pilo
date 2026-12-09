@@ -3,12 +3,13 @@ import {
 	fileMentionName,
 	readChatMentionDraft,
 } from "@shared/chat/chat-mentions";
+import type { ChatMessageEntrance } from "@shared/chat/chat-message-entrance";
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import type { SessionMention } from "@shared/chat/session-mentions";
 import { parseSkillInvocation } from "@shared/chat/skill-invocation";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { ChevronDown, FileCode2, MessageSquare, Sparkles } from "lucide-react";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { t } from "../../../app/state/i18n";
 import { Collapsible } from "../ui";
@@ -179,6 +180,8 @@ function UserMessageBody({
 
 export const UserMessageRow = memo(function UserMessageRow({
 	message,
+	entrance = null,
+	onEntranceConsumed,
 	isDesktop,
 	client,
 	projectId,
@@ -190,6 +193,8 @@ export const UserMessageRow = memo(function UserMessageRow({
 	onPreviewImage,
 }: {
 	message: Extract<ChatMessage, { role: "user" }>;
+	entrance?: ChatMessageEntrance | null;
+	onEntranceConsumed?: (messageId: string) => void;
 	isDesktop: boolean;
 	client: HostClient;
 	projectId: string | null;
@@ -200,6 +205,13 @@ export const UserMessageRow = memo(function UserMessageRow({
 	resolveLocalImageUrl?: (imageId: string) => string | undefined;
 	onPreviewImage: (src: string, alt: string, size?: number) => void;
 }) {
+	const [animateEnter] = useState(() => entrance !== null);
+	useEffect(() => {
+		if (!animateEnter || !onEntranceConsumed) return;
+		const frame = requestAnimationFrame(() => onEntranceConsumed(message.id));
+		return () => cancelAnimationFrame(frame);
+	}, [animateEnter, message.id, onEntranceConsumed]);
+
 	const hasText = Boolean(message.text?.trim());
 	const hasImages = Boolean(message.images && message.images.length > 0);
 	const showBubble = hasText || !hasImages;
@@ -208,7 +220,11 @@ export const UserMessageRow = memo(function UserMessageRow({
 	return (
 		<article className={isDesktop && showFooter ? "pt-3 pb-0" : "py-3"}>
 			<div className="flex w-full justify-end">
-				<div className="group flex min-w-0 max-w-[70%] flex-col items-end gap-1.5">
+				<div
+					className={`group flex min-w-0 max-w-[70%] flex-col items-end gap-1.5${
+						animateEnter ? " chat-user-message-enter" : ""
+					}`}
+				>
 					{message.queued ? (
 						<div className="text-xs tabular-nums text-muted-foreground">
 							{message.queued === "steer" ? t("chat.adjust") : t("chat.queued")}

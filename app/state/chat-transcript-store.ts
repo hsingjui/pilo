@@ -126,6 +126,8 @@ export type ChatTranscriptState = {
 	 * when it has settled.
 	 */
 	source: "snapshot" | "history" | null;
+	/** Changes when catch-up changes the message count without a history reload. */
+	replayRevision?: number;
 	/** Pi is working, but the restored transcript has no live reply to render. */
 	waitingForReply?: boolean;
 	/** Client monotonic start, restored when the live reply could not be replayed. */
@@ -163,6 +165,7 @@ const closed: ChatTranscriptState = {
  */
 export class ChatTranscriptStore {
 	private readonly current = signal(closed);
+	private replayRevision = 0;
 	// A temporary chat has no file to replay. Keep its reader and event cursor
 	// alive until the shell commits cleanup, even while another chat is visible.
 	private readonly temporary = new Map<string, ChatTranscriptStore>();
@@ -1016,13 +1019,19 @@ export class ChatTranscriptStore {
 
 	private showConversation(conversation: ConversationState) {
 		const state = this.current();
-		if (state.status !== "ready" || state.conversation !== conversation)
+		if (state.status !== "ready" || state.conversation !== conversation) {
+			// Recovery can publish replayed patches without leaving the ready state.
+			const replayed =
+				this.cursor.syncing &&
+				state.conversation?.messages.length !== conversation.messages.length;
 			this.current.set({
 				...state,
 				status: "ready",
 				conversation,
 				source: "snapshot",
+				...(replayed && { replayRevision: ++this.replayRevision }),
 			});
+		}
 	}
 
 	private startTurn(turn: TranscriptTurn) {

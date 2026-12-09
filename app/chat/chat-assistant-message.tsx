@@ -19,6 +19,10 @@ import { ChatCopyButton } from "./chat-copy-button";
 import { ChatExpansion } from "./chat-expansion";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatMessageAction } from "./chat-message-action";
+import {
+	type ConsumeChatMessageEntrance,
+	useChatMessageEntrance,
+} from "./chat-message-motion";
 import { ChatReplyTime } from "./chat-reply-time";
 import type {
 	AssistantChatMessage,
@@ -59,6 +63,8 @@ function FooterSeparator() {
 /** A reply: its texts and work, then what became of the turn. */
 export function ChatAssistantMessage(props: {
 	message: () => AssistantChatMessage;
+	index?: () => number;
+	consumeEntrance?: ConsumeChatMessageEntrance;
 	/** Draws the whole reply instead of its texts and work. */
 	body?: ChatMessageBody<AssistantChatMessage>;
 	/** Draws each text of the reply; Markdown without it. */
@@ -81,6 +87,11 @@ export function ChatAssistantMessage(props: {
 	// The action row under a finished reply shows on hover or keyboard focus,
 	// like the WebUI message footer.
 	const hover = createHover();
+	const enterStyle = useChatMessageEntrance({
+		index: props.index,
+		kind: "assistant",
+		consume: props.consumeEntrance,
+	});
 	const error = computed(() => {
 		const text = message().errorMessage;
 		return text?.startsWith(stalled) ? t("chat.modelStreamStalled") : text;
@@ -203,6 +214,7 @@ export function ChatAssistantMessage(props: {
 	return (
 		<ConversationColumn
 			class={showFooter() ? "pt-3 pb-0" : "py-3"}
+			style={enterStyle}
 			{...hover.props}
 		>
 			{props.body ? (

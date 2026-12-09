@@ -1,17 +1,25 @@
 import {
+	cleanup,
 	computed,
+	createMotion,
 	effect,
 	type JSX,
 	type ListSlot,
+	reduceMotion,
 	signal,
 	Text,
 	untracked,
 	View,
 } from "nsh";
 
+import {
+	createChatMessageEntranceTracker,
+	type ChatMessageEntranceKind,
+} from "@shared/chat/chat-message-entrance";
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import { t } from "../state/i18n";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
+import { MOTION } from "../ui/motion";
 import { ChatAgentActivityIndicator } from "./chat-agent-activity";
 import { defaultChatWorkPreferences } from "./chat-assistant-message";
 import { ChatCompactWorkHeader } from "./chat-compact-activity";
@@ -105,6 +113,17 @@ export function ChatMessageList(props: ChatMessageListProps) {
 	});
 	const renderWaitingReply = () => {
 		if (!waitingForReply()) return null;
+		const enterMotion = reduceMotion()
+			? null
+			: createMotion({
+					initial: { opacity: 0, translateY: 6 },
+					enter: {
+						keyframes: { opacity: [0, 1], translateY: [6, 0] },
+						duration: MOTION.duration.calm,
+						easing: MOTION.easing.springOutTuple,
+					},
+				});
+		if (enterMotion) cleanup(() => enterMotion.stop());
 		const status = (
 			<ChatAgentActivityIndicator
 				testID="chat-reply-streaming"
@@ -113,13 +132,16 @@ export function ChatMessageList(props: ChatMessageListProps) {
 		);
 		if (!compactOutput()) {
 			return (
-				<ConversationColumn class="flex-row flex-wrap items-center gap-2 py-3">
+				<ConversationColumn
+					class="flex-row flex-wrap items-center gap-2 py-3"
+					style={enterMotion?.style}
+				>
 					{status}
 				</ConversationColumn>
 			);
 		}
 		return (
-			<ConversationColumn class="py-3">
+			<ConversationColumn class="py-3" style={enterMotion?.style}>
 				{() =>
 					waitingClockStartedAtMs() === undefined ? null : (
 						<View class="mt-0.5 mb-0.5 w-full">
@@ -155,7 +177,30 @@ export function ChatMessageList(props: ChatMessageListProps) {
 		}
 		return expansion;
 	};
+	const entranceTracker = createChatMessageEntranceTracker();
+	const syncEntrance = () => {
+		const current = transcript();
+		const explicit = props.messages?.();
+		const live = explicit ?? current.conversation?.messages ?? noMessages;
+		const historyPrefixLength = explicit ? 0 : current.historyPrefix.length;
+		const submission = props.lastSubmission?.();
+		entranceTracker.sync({
+			sessionKey: current.sessionKey,
+			ready: current.status === "ready",
+			replayRevision: current.replayRevision,
+			totalCount: historyPrefixLength + live.length,
+			historyPrefixLength,
+			liveMessages: live,
+			lastSubmission:
+				submission?.sessionKey === current.sessionKey ? submission : null,
+		});
+	};
+	const consumeEntrance = (index: number, kind: ChatMessageEntranceKind) => {
+		untracked(syncEntrance);
+		return entranceTracker.consumeByIndex(index, kind);
+	};
 	const view = computed(() => {
+		syncEntrance();
 		const current = transcript();
 		const count =
 			current.historyPrefix.length +
@@ -223,6 +268,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
 								userBody={props.userBody}
 								assistantBody={props.assistantBody}
 								assistantText={props.assistantText}
+								consumeEntrance={consumeEntrance}
 								expansion={expansionFor()}
 								preferences={props.preferences}
 								onForkAssistant={props.onForkAssistant}

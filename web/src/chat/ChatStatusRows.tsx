@@ -114,7 +114,7 @@ export function WaitingReplyFooterRow({
 	if (!preferences.compactOutput) {
 		return (
 			<div className="px-3 sm:px-4">
-				<div className="mx-auto w-full max-w-[var(--conversation-max-width)] py-3">
+				<div className="chat-assistant-message-enter mx-auto w-full max-w-[var(--conversation-max-width)] py-3">
 					<AgentActivityIndicator label={t("chat.waitingResponse")} />
 				</div>
 			</div>
@@ -122,7 +122,7 @@ export function WaitingReplyFooterRow({
 	}
 	return (
 		<div className="px-3 sm:px-4">
-			<div className="mx-auto w-full max-w-[var(--conversation-max-width)] py-3">
+			<div className="chat-assistant-message-enter mx-auto w-full max-w-[var(--conversation-max-width)] py-3">
 				{clockStartedAtMs !== undefined ? (
 					<div className="mt-0.5 mb-0.5 w-full">
 						<CompactWorkHeader

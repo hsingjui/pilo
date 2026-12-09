@@ -35,6 +35,7 @@ import { MOTION, tactileTransition } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
 import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
+import type { ConsumeChatMessageEntrance } from "./chat-message-motion";
 import { ChatMessageRow } from "./chat-message-row";
 import { ConversationOutlineRail } from "./conversation-outline-rail";
 import type {
@@ -82,6 +83,8 @@ export interface ChatMessagesProps {
 	userBody?: ChatMessageBody<UserChatMessage>;
 	assistantBody?: ChatMessageBody<AssistantChatMessage>;
 	assistantText?: ChatTextBody;
+	/** Consumes a one-shot entrance motion ticket for newly appended rows. */
+	consumeEntrance?: ConsumeChatMessageEntrance;
 	/** What the user opened and closed in this chat. */
 	expansion?: ChatExpansion;
 	preferences?: () => ChatWorkPreferences | undefined;
@@ -336,6 +339,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 								userBody={props.userBody}
 								assistantBody={props.assistantBody}
 								assistantText={props.assistantText}
+								consumeEntrance={props.consumeEntrance}
 								expansion={props.expansion}
 								preferences={props.preferences}
 								onForkAssistant={props.onForkAssistant}
