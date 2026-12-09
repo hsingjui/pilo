@@ -9,6 +9,7 @@ import {
 	type ListRef,
 	type ListSlot,
 	platform,
+	type ReadonlyListSource,
 	reduceMotion,
 	type ScrollEvent,
 	signal,
@@ -59,6 +60,23 @@ const fadeAfter = 16;
  * place does, and a row kept by it stays measured and in place across reads.
  */
 const rowKey = (_: ChatMessage | number, index: number) => String(index);
+
+function createRowIndexSource(length: number): ReadonlyListSource<number> {
+	return {
+		length,
+		at(index) {
+			return index;
+		},
+		spliceFrom(previous) {
+			const previousLength = previous.length;
+			if (length === previousLength) return [0, 0, 0];
+			if (length > previousLength) {
+				return [previousLength, 0, length - previousLength];
+			}
+			return [length, previousLength - length, 0];
+		},
+	};
+}
 
 /** Where a chat was read to: the row at the viewport's start and how far
  * past its start, as the list's `measureScrollPosition` gives them. */
@@ -150,9 +168,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 			? props.historyPrefix().length + liveMessages().length
 			: fallbackMessages().length,
 	);
-	const rows = computed(() =>
-		Array.from({ length: rowCount() }, (_, index) => index),
-	);
+	const rows = computed(() => createRowIndexSource(rowCount()));
 	const disclose = (update: () => void) => {
 		// Let details grow below the trigger instead of following the new end.
 		batch(() => {
