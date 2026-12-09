@@ -807,6 +807,10 @@
 	animation: chat-assistant-message-enter 200ms var(--ease-spring) 60ms both;
 }
 
+.chat-pending-item-enter {
+	animation: chat-assistant-message-enter 180ms var(--ease-spring) both;
+}
+
 .chat-copy-success-icon {
 	animation: chat-copy-success-pop var(--dur-2) var(--ease) both;
 }
@@ -846,7 +850,8 @@
 @media (prefers-reduced-motion: reduce) {
 	.chat-user-message-enter,
 	.chat-assistant-message-enter,
-	.chat-assistant-message-enter-staggered {
+	.chat-assistant-message-enter-staggered,
+	.chat-pending-item-enter {
 		animation: none;
 	}
 

@@ -159,6 +159,7 @@ export function WorkspaceComposerDock({
 
 					{activeSessionKey ? (
 						<PendingQueuePanel
+							key={activeSessionKey}
 							entries={queueEntries}
 							disabled={
 								connState !== "connected" || activeReadOnly || activeCompacting

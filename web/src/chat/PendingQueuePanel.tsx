@@ -6,7 +6,7 @@ import {
 	X,
 	Zap,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ChatQueueEntry } from "@shared/api/host-methods";
 
@@ -55,6 +55,43 @@ export function PendingQueuePanel({
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editText, setEditText] = useState("");
 	const [expandedId, setExpandedId] = useState<string | null>(null);
+	const seenEntryIdsRef = useRef<Set<string> | null>(null);
+	const animatedEntryIdsRef = useRef<Set<string>>(new Set());
+	const hadEntriesRef = useRef(entries.length > 0);
+	const animatePanelRef = useRef(entries.length === 0);
+	if (seenEntryIdsRef.current === null) {
+		seenEntryIdsRef.current = new Set(entries.map((entry) => entry.id));
+	}
+	const seenEntryIds = seenEntryIdsRef.current;
+	const animatedEntryIds = animatedEntryIdsRef.current;
+	if (hadEntriesRef.current) {
+		for (const entry of entries) {
+			if (!seenEntryIds.has(entry.id)) {
+				animatedEntryIds.add(entry.id);
+			}
+		}
+	}
+
+	useEffect(() => {
+		if (entries.length === 0) {
+			seenEntryIds.clear();
+			animatedEntryIds.clear();
+			hadEntriesRef.current = false;
+			animatePanelRef.current = true;
+			return;
+		}
+		hadEntriesRef.current = true;
+		const activeIds = new Set<string>();
+		for (const entry of entries) {
+			seenEntryIds.add(entry.id);
+			activeIds.add(entry.id);
+		}
+		for (const id of animatedEntryIds) {
+			if (!activeIds.has(id)) {
+				animatedEntryIds.delete(id);
+			}
+		}
+	}, [entries, seenEntryIds, animatedEntryIds]);
 
 	if (entries.length === 0) return null;
 
@@ -79,7 +116,7 @@ export function PendingQueuePanel({
 	return (
 		<div
 			data-testid="chat-pending-queue"
-			className="pilo-panel-enter mb-1.5 w-full min-w-0"
+			className={`mb-1.5 w-full min-w-0${animatePanelRef.current ? " pilo-panel-enter" : ""}`}
 		>
 			<div className="overflow-hidden rounded-xl border border-border/60 bg-muted text-xs">
 				<div className="flex items-center justify-between gap-2 border-b border-border/40 px-3 py-1.5">
@@ -117,7 +154,11 @@ export function PendingQueuePanel({
 							<div
 								key={entry.id}
 								data-testid={`chat-pending-item-${index}`}
-								className="flex min-w-0 items-center gap-2 px-3 py-2"
+								className={`flex min-w-0 items-center gap-2 px-3 py-2${
+									animatedEntryIds.has(entry.id)
+										? " chat-pending-item-enter"
+										: ""
+								}`}
 							>
 								<span className="shrink-0 font-sans text-2xs text-muted-foreground">
 									{kindLabel}
