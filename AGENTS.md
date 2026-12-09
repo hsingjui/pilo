@@ -49,7 +49,7 @@ resources/              pilo-server 各平台产物（不入库）
 
 ### UI (Desktop & Remote WebUI)
 
-- Desktop：nsh 0.8.1（TSX 界面，原生宿主）
+- Desktop：nsh 0.9.0（TSX 界面，原生宿主）
 - Remote WebUI：React 19 / Vite / Tailwind CSS（`pnpm build:web`）
 - TypeScript / oxfmt / oxlint
 
