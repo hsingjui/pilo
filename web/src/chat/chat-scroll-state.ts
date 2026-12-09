@@ -24,6 +24,7 @@ export interface ChatScrollDisclosureCollapseResult extends ChatScrollSnapshot {
 export interface ChatScrollState {
 	snapshot(): ChatScrollSnapshot;
 	canAutoFollow(): boolean;
+	isSmoothScrollingToEnd(): boolean;
 	resetForSession(initiallyFollowing?: boolean): ChatScrollSnapshot;
 	startProgrammaticScrollToEnd(smooth?: boolean): ChatScrollSnapshot;
 	syncScrollTop(scrollTop: number): void;
@@ -124,6 +125,10 @@ export function createChatScrollState(
 			if (hiddenSuspended || touchActive) return false;
 			if (Date.now() < keyboardPinUntilMs) return true;
 			return following;
+		},
+
+		isSmoothScrollingToEnd() {
+			return smoothProgrammaticScroll;
 		},
 
 		resetForSession(nextFollowing = true) {
@@ -304,9 +309,9 @@ export function createChatScrollState(
 			}
 
 			if (programmaticScrollToEnd && !touchActive && !scrolledUp) {
-				if (isWithinHideThreshold(metrics)) {
+				// Let scroll end reconcile a target that grew during the smooth scroll.
+				if (!smoothProgrammaticScroll && isWithinHideThreshold(metrics)) {
 					programmaticScrollToEnd = false;
-					smoothProgrammaticScroll = false;
 				}
 				following = true;
 				showScrollToLatest = false;
@@ -433,10 +438,7 @@ export function createChatScrollState(
 
 			if (following && !touchActive) {
 				showScrollToLatest = false;
-				const allowPin =
-					!smoothProgrammaticScroll ||
-					viewportShrank ||
-					Date.now() < keyboardPinUntilMs;
+				const allowPin = !smoothProgrammaticScroll || viewportShrank;
 				const shouldPinToEnd =
 					allowPin && maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
 				if (shouldPinToEnd) {

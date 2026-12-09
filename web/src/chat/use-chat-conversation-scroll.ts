@@ -273,20 +273,7 @@ export function useChatConversationScroll({
 	);
 
 	const prevSubmissionRef = useRef(lastSubmission);
-	useEffect(() => {
-		const prevSubmission = prevSubmissionRef.current;
-		if (lastSubmission === prevSubmission) return;
-		prevSubmissionRef.current = lastSubmission;
-		if (!lastSubmission || lastSubmission.sessionKey !== sessionKey) return;
-		openDisclosureAnchorsRef.current.clear();
-		clearCollapseSpacer();
-		const next = scrollStateRef.current.startProgrammaticScrollToEnd();
-		setShowScrollToLatest(next.showScrollToLatest);
-		const frame = requestAnimationFrame(() => {
-			if (scrollStateRef.current.canAutoFollow()) jumpListToEnd();
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [lastSubmission, sessionKey, jumpListToEnd, clearCollapseSpacer]);
+	const pendingSubmitScrollRef = useRef<"smooth" | "instant" | null>(null);
 
 	const prevSessionKeyRef = useRef(sessionKey);
 	const prevHasMessagesRef = useRef(false);
@@ -303,6 +290,7 @@ export function useChatConversationScroll({
 				);
 			}
 			prevSessionKeyRef.current = sessionKey;
+			pendingSubmitScrollRef.current = null;
 			prevHasMessagesRef.current = false;
 			prevItemCountRef.current = 0;
 			loadingEarlierRef.current = false;
@@ -317,7 +305,24 @@ export function useChatConversationScroll({
 			setShowScrollToLatest(next.showScrollToLatest);
 		}
 
+		const submitted =
+			lastSubmission &&
+			lastSubmission !== prevSubmissionRef.current &&
+			lastSubmission.sessionKey === sessionKey;
+		prevSubmissionRef.current = lastSubmission;
+		if (submitted) {
+			clearPinRetryFrames();
+			openDisclosureAnchorsRef.current.clear();
+			clearCollapseSpacer();
+			const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)")
+				.matches;
+			pendingSubmitScrollRef.current = smooth ? "smooth" : "instant";
+			const next = scrollStateRef.current.startProgrammaticScrollToEnd(smooth);
+			setShowScrollToLatest(next.showScrollToLatest);
+		}
+
 		if (!hasMessages) {
+			pendingSubmitScrollRef.current = null;
 			prevHasMessagesRef.current = false;
 			prevItemCountRef.current = 0;
 			return;
@@ -328,7 +333,7 @@ export function useChatConversationScroll({
 		prevHasMessagesRef.current = true;
 		prevItemCountRef.current = totalListItems;
 
-		if (becameReady) {
+		if (becameReady && pendingSubmitScrollRef.current === null) {
 			const savedOffset = sessionKey
 				? sessionScrollAnchorsRef.current.get(sessionKey)
 				: null;
@@ -356,9 +361,24 @@ export function useChatConversationScroll({
 		if (!scrollStateRef.current.canAutoFollow()) return;
 
 		const frame = requestAnimationFrame(() => {
-			if (!scrollStateRef.current.canAutoFollow()) return;
-			if (itemCountChanged) {
-				scrollStateRef.current.startProgrammaticScrollToEnd();
+			const submitScroll = pendingSubmitScrollRef.current;
+			pendingSubmitScrollRef.current = null;
+			const state = scrollStateRef.current;
+			if (!state.canAutoFollow()) return;
+			if (submitScroll === "smooth") {
+				const viewport = activeScrollRef.current;
+				if (viewport) {
+					const top = getChatScrollMaxOffset(viewport);
+					if (top - viewport.scrollTop > 1) {
+						state.startProgrammaticScrollToEnd(true);
+						viewport.scrollTo({ top, behavior: "smooth" });
+						return;
+					}
+				}
+			}
+			if (submitScroll === null && state.isSmoothScrollingToEnd()) return;
+			if (submitScroll !== null || itemCountChanged) {
+				state.startProgrammaticScrollToEnd();
 				jumpListToEnd();
 			} else {
 				pinViewportToEnd();
@@ -371,6 +391,7 @@ export function useChatConversationScroll({
 		visibleMessages,
 		waitingForReply,
 		sessionKey,
+		lastSubmission,
 		jumpListToEnd,
 		pinViewportToEnd,
 		readScrollMetrics,
@@ -532,6 +553,7 @@ export function useChatConversationScroll({
 
 	const handleScrollEnd = useCallback(() => {
 		if (
+			pendingSubmitScrollRef.current !== null ||
 			collapseScrollActiveRef.current ||
 			(!userInterruptedCollapseRef.current &&
 				activeCollapseCountRef.current > 0)
@@ -584,6 +606,7 @@ export function useChatConversationScroll({
 				cancelCollapseScrollAnimation();
 			}
 			clearPinRetryFrames();
+			pendingSubmitScrollRef.current = null;
 			touchStartYRef.current = event.touches[0]?.clientY ?? null;
 			scrollStateRef.current.onTouchStart(activeScrollRef.current?.scrollTop);
 		},
@@ -657,6 +680,7 @@ export function useChatConversationScroll({
 			}
 			if (event.deltaY < 0) {
 				clearPinRetryFrames();
+				pendingSubmitScrollRef.current = null;
 			}
 			const next = scrollStateRef.current.onWheel(event.deltaY, metrics);
 			setShowScrollToLatest(next.showScrollToLatest);

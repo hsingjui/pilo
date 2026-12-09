@@ -287,8 +287,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 		if (submission === lastSubmission) return;
 		lastSubmission = submission;
 		if (!submission) return;
-		// Let the newly submitted rows reach the list before jumping.
-		const frame = requestAnimationFrame(() => jumpToLatest(false));
+		// Let the newly submitted rows reach the list before scrolling to them.
+		const frame = requestAnimationFrame(() => jumpToLatest(!reduceMotion()));
 		return () => cancelAnimationFrame(frame);
 	});
 	return (
