@@ -145,15 +145,12 @@ jobs:
           - platform: windows
             runner: windows-2022
             arch: x64
-            nsh_asset: nsh-windows-x86_64.zip
           - platform: macos
             runner: macos-15
             arch: arm64
-            nsh_asset: nsh-macos-arm64.tar.gz
           - platform: linux
             runner: ubuntu-24.04
             arch: x64
-            nsh_asset: nsh-linux-x86_64.tar.gz
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -202,10 +199,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
 
       - name: Setup nsh
-        uses: ./.github/actions/setup-nsh
+        uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_VERSION }}
-          asset: ${{ matrix.nsh_asset }}
 
       - name: Download server runtimes
         uses: actions/download-artifact@v8
@@ -487,7 +483,7 @@ jobs:
           done
 
       - name: Setup nsh manifest signer
-        uses: ./.github/actions/setup-nsh
+        uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_VERSION }}
 
