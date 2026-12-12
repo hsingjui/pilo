@@ -130,6 +130,7 @@ export function ChatThinkingActivity(props: {
 										text={() => activity().text.slice(0, visibleEnd())}
 										textKey={activityId}
 										streaming={running}
+										flushKey={revealed}
 									/>
 									{() =>
 										hasHiddenText() ? (

@@ -305,3 +305,67 @@ test("incremental streaming parser handles blockquote/list ref defs, nested deta
 		);
 	}
 });
+
+function readLayoutCount(texts: readonly string[]): number {
+	const entry = texts.find((text) => text.startsWith("layouts:"));
+	return Number(entry?.slice("layouts:".length) ?? "0");
+}
+
+async function openSmoothChat(reducedMotion = false) {
+	const app = await open("./chat-markdown-fixture.tsx", {
+		...desktop,
+		reducedMotion,
+		storage: { "fixture.scenario": "smooth" },
+	});
+	await app.waitFor("text:Start.");
+	return app;
+}
+
+test("smooth streaming paces bursty deltas across layouts", async () => {
+	const app = await openSmoothChat();
+	const beforeBurst = readLayoutCount(app.texts());
+
+	await app.press("id:burst");
+	await app.waitFor("text:TAIL_END");
+	expect(readLayoutCount(app.texts()) - beforeBurst).toBeGreaterThan(2);
+});
+
+test("settling flushes a still-buffered streaming tail immediately", async () => {
+	const app = await openSmoothChat();
+	await app.press("id:burst");
+	expect(app.shows("text:TAIL_END")).toBe(false);
+
+	await app.press("id:settle");
+	expect(app.shows("text:TAIL_END")).toBe(true);
+});
+
+test("recycling a streaming row replaces a still-buffered tail", async () => {
+	const app = await openSmoothChat();
+	await app.press("id:burst");
+	expect(app.shows("text:SHARED_END")).toBe(false);
+
+	await app.press("id:recycle");
+	expect(app.shows("text:RECYCLED_END")).toBe(true);
+	await app.wait(50);
+	expect(app.shows("text:RECYCLED_END")).toBe(true);
+	expect(app.shows("text:TAIL_END")).toBe(false);
+});
+
+test("manual reveal flushes once without disabling smoothing for later deltas", async () => {
+	const app = await openSmoothChat();
+	await app.press("id:reveal");
+	expect(app.shows("text:REVEALED_END")).toBe(true);
+
+	await app.press("id:burst");
+	expect(app.shows("text:TAIL_END")).toBe(false);
+	await app.waitFor("text:TAIL_END");
+});
+
+test("smooth streaming bypasses buffering when reduced motion is enabled", async () => {
+	const app = await openSmoothChat(true);
+	const beforeBurst = readLayoutCount(app.texts());
+
+	await app.press("id:burst");
+	expect(app.shows("text:TAIL_END")).toBe(true);
+	expect(readLayoutCount(app.texts()) - beforeBurst).toBeLessThanOrEqual(2);
+});

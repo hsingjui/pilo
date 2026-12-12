@@ -1,10 +1,14 @@
 import {
+	cleanup,
 	computed,
+	effect,
 	Image,
 	openUrl,
+	reduceMotion,
 	signal,
 	Text,
 	token,
+	untracked,
 	View,
 	type Signal,
 } from "nsh";
@@ -32,6 +36,7 @@ import {
 import { fileBasename } from "@shared/chat/chat-tool-result";
 import { DEFAULT_MATH_FONT_SCALE } from "@shared/font-settings";
 import { createStreamingMarkdownParser } from "@shared/chat/streaming-markdown-parser";
+import { createStreamingTextBuffer } from "@shared/chat/streaming-text-buffer";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 
 import { AppToaster } from "../ui/app-toasts";
@@ -52,6 +57,8 @@ export interface ChatMarkdownProps {
 	textKey?: () => string;
 	/** Whether the text is currently streaming in. */
 	streaming?: () => boolean;
+	/** Changing this key shows the current text immediately, e.g. on manual reveal. */
+	flushKey?: () => number;
 	/**
 	 * The project the chat belongs to: project-relative file links and
 	 * images resolve against its path; without it they render but cannot
@@ -261,6 +268,53 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 	);
 	const textKey = computed(() => props.textKey?.());
 	const isStreaming = computed(() => props.streaming?.() ?? false);
+	const smoothBuffer = createStreamingTextBuffer();
+	const displayedText = signal(
+		smoothBuffer.sync({
+			text: untracked(props.text),
+			streaming: untracked(isStreaming),
+			key: untracked(textKey),
+			enabled: !untracked(reduceMotion),
+		}).text,
+	);
+	let smoothFrame: number | undefined;
+	let disposed = false;
+	const cancelSmoothFrame = () => {
+		if (smoothFrame === undefined) return;
+		cancelAnimationFrame(smoothFrame);
+		smoothFrame = undefined;
+	};
+	const scheduleSmoothFrame = () => {
+		if (disposed || smoothFrame !== undefined) return;
+		smoothFrame = requestAnimationFrame((now) => {
+			smoothFrame = undefined;
+			if (disposed) return;
+			const next = smoothBuffer.step(now);
+			displayedText.set(next.text);
+			if (next.pending) scheduleSmoothFrame();
+		});
+	};
+	let lastFlushKey = untracked(() => props.flushKey?.());
+	effect(() => {
+		const flushKey = props.flushKey?.();
+		const next = smoothBuffer.sync({
+			text: props.text(),
+			streaming: isStreaming(),
+			key: textKey(),
+			enabled: !reduceMotion() && flushKey === lastFlushKey,
+		});
+		lastFlushKey = flushKey;
+		displayedText.set(next.text);
+		if (next.pending) {
+			scheduleSmoothFrame();
+		} else {
+			cancelSmoothFrame();
+		}
+	});
+	cleanup(() => {
+		disposed = true;
+		cancelSmoothFrame();
+	});
 	const activeProject = computed(
 		() => props.project?.() ?? media.project?.() ?? null,
 	);
@@ -274,7 +328,7 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 		});
 	const document = computed<TextViewDocument>(() =>
 		parseStreamingDocument({
-			text: props.text(),
+			text: displayedText(),
 			streaming: isStreaming(),
 			key: textKey(),
 			annotate: Boolean(fileLinkHandler()),
