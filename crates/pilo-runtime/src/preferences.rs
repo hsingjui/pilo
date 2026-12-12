@@ -29,6 +29,7 @@ pub(crate) fn defaults() -> Map<String, Value> {
         "showWorkDuration": true, "showSessionTime": false,
         "showPluginNotifications": false, "desktopNotifications": false, "developerMode": false,
         "pageFontFamily": "system-sans", "uiFontSize": 15, "readingFontFamily": "system-sans", "readingFontSize": 16,
+        "mathFontScale": 120,
         "codeFontFamily": "system-mono", "codeFontSize": 14,
         "terminalFontFamily": "system-mono", "terminalFontSize": 14
     }).as_object().cloned().unwrap_or_default()
@@ -46,6 +47,7 @@ pub(crate) fn validate(patch: &Map<String, Value>) -> Result<(), String> {
             "uiFontSize" | "readingFontSize" | "codeFontSize" | "terminalFontSize" => value
                 .as_f64()
                 .is_some_and(|size| size.is_finite() && size > 0.0),
+            "mathFontScale" => matches!(value.as_u64(), Some(100 | 120 | 144 | 173)),
             "defaultWorkspaceVisibility" => value.as_object().is_some_and(|connections| {
                 connections.len() <= 1024
                     && connections.iter().all(|(id, shown)| {
@@ -161,6 +163,27 @@ mod runtime_tests {
         host_paths::HostPaths,
         next_prompt, prompt_enhancement,
     };
+
+    #[tokio::test]
+    async fn math_font_scale_has_a_default_and_accepts_only_supported_presets() {
+        let runtime = Runtime::in_memory_for_test();
+        assert_eq!(
+            preferences_get(&runtime).await.unwrap().values["mathFontScale"],
+            120
+        );
+        let patch = |scale| Map::from_iter([("mathFontScale".to_owned(), json!(scale))]);
+        preferences_patch(&runtime, patch(144), None).await.unwrap();
+        assert_eq!(
+            preferences_patch(&runtime, patch(150), None)
+                .await
+                .unwrap_err(),
+            "invalid preference 'mathFontScale'"
+        );
+        assert_eq!(
+            preferences_get(&runtime).await.unwrap().values["mathFontScale"],
+            144
+        );
+    }
 
     #[tokio::test]
     async fn runtime_settings_functions_persist_and_validate_without_a_shell() {

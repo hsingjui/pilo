@@ -14,6 +14,7 @@ import type {
 	TextViewDocument,
 	TextViewImage,
 	TextViewLinkPressEvent,
+	TextViewMath,
 	TextViewStyles,
 } from "nsh/base";
 
@@ -29,6 +30,7 @@ import {
 	resolveChatImageMimeType,
 } from "@shared/chat/chat-submission";
 import { fileBasename } from "@shared/chat/chat-tool-result";
+import { DEFAULT_MATH_FONT_SCALE } from "@shared/font-settings";
 import { createStreamingMarkdownParser } from "@shared/chat/streaming-markdown-parser";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 
@@ -127,6 +129,47 @@ function markdownStyles(
 
 const INLINE_CODE_CLASS =
 	"font-mono px-1.5 py-0.5 rounded-(--pilo-radius-sm) bg-foreground/[0.06] dark:bg-foreground/[0.09]";
+
+const MATH_SIZE_COMMANDS: Record<number, string> = {
+	100: "",
+	[DEFAULT_MATH_FONT_SCALE]: "\\large",
+	144: "\\Large",
+	173: "\\LARGE",
+};
+
+function ChatMarkdownMath(props: {
+	formula: TextViewMath;
+	scale: () => number;
+	textClass?: string;
+}) {
+	const document = computed<TextViewDocument>(() => {
+		const { tex, display } = props.formula;
+		const command =
+			MATH_SIZE_COMMANDS[props.scale()] ??
+			MATH_SIZE_COMMANDS[DEFAULT_MATH_FONT_SCALE];
+		// nsh 0.9 typesets at fixed sizes regardless of the TextView part style.
+		const math = {
+			type: "math" as const,
+			tex: command ? `${command} ${tex}` : tex,
+		};
+		return {
+			blocks: [display ? math : { type: "paragraph", content: [math] }],
+		};
+	});
+	return (
+		<View
+			class={props.formula.display ? "min-w-0" : "flex-none"}
+			accessibilityLabel={props.formula.tex}
+			copyText={props.formula.display ? undefined : `$${props.formula.tex}$`}
+		>
+			<TextView
+				class={props.textClass}
+				document={document()}
+				selectable={props.formula.display}
+			/>
+		</View>
+	);
+}
 
 type ProjectImageState =
 	| { type: "loading" }
@@ -416,6 +459,13 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 			onImagePress={(event) => pressImage(event.image)}
 			onCodeBlockAction={handleCodeBlockAction}
 			renderImage={renderImage}
+			renderMath={(formula) => (
+				<ChatMarkdownMath
+					formula={formula}
+					scale={() => readingFont().mathFontScale}
+					textClass={props.class}
+				/>
+			)}
 		/>
 	);
 }

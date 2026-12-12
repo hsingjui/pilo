@@ -1,6 +1,7 @@
 import { type Accessor, context, signal } from "nsh";
 
 import {
+	DEFAULT_MATH_FONT_SCALE,
 	DEFAULT_READING_FONT_FAMILY,
 	DEFAULT_READING_FONT_SIZE,
 	getPageFontFamilyStack,
@@ -15,16 +16,19 @@ import {
 export interface ChatReadingFont {
 	fontSize: number;
 	fontFamily: string;
+	mathFontScale: number;
 }
 
 export function chatReadingFont(
 	values?: {
 		readingFontSize?: number;
 		readingFontFamily?: PageFontFamily;
+		mathFontScale?: number;
 	} | null,
 ): ChatReadingFont {
 	return {
 		fontSize: values?.readingFontSize ?? DEFAULT_READING_FONT_SIZE,
+		mathFontScale: values?.mathFontScale ?? DEFAULT_MATH_FONT_SCALE,
 		fontFamily: getPageFontFamilyStack(
 			values?.readingFontFamily ?? DEFAULT_READING_FONT_FAMILY,
 		),

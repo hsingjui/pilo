@@ -5,6 +5,7 @@ import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { initializeI18n } from "../state/i18n";
 import { ChatMarkdown, type ChatMarkdownFileLink } from "../chat/chat-markdown";
 import { ChatMessageList } from "../chat/chat-message-list";
+import { ChatReadingFont, chatReadingFont } from "../chat/chat-reading-font";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
 import { context, turn } from "./chat-conversation-fixture";
 
@@ -65,6 +66,33 @@ function pngBytes(): Uint8Array {
 async function run() {
 	await initializeI18n();
 	const scenario = (await Storage.getItem("fixture.scenario")) ?? "reply";
+	if (scenario === "math") {
+		const scale = signal<number | undefined>(undefined);
+		mount(() => (
+			<ChatReadingFont.Provider
+				value={() => chatReadingFont({ mathFontScale: scale() })}
+			>
+				<View class="items-start">
+					<View testID="inline-math">
+						<ChatMarkdown text={() => "Inline $\\frac{a}{b}$ formula."} />
+					</View>
+					<View testID="display-math">
+						<ChatMarkdown text={() => "$$\n\\frac{a}{b}\n$$"} />
+					</View>
+					<View testID="plain-markdown">
+						<ChatMarkdown text={() => "Plain text stays the same."} />
+					</View>
+					<View testID="smaller-formulas" onPress={() => scale.set(100)}>
+						<Text>Smaller formulas</Text>
+					</View>
+					<View testID="larger-formulas" onPress={() => scale.set(144)}>
+						<Text>Larger formulas</Text>
+					</View>
+				</View>
+			</ChatReadingFont.Provider>
+		));
+		return;
+	}
 	const events =
 		scenario === "streaming"
 			? turn(0, "Show me Markdown.", doc).slice(0, 3)

@@ -278,10 +278,14 @@ export function AppShell(props: AppShellProps) {
 	const readingFontFamily = computed(
 		() => store.state().preferences?.values.readingFontFamily,
 	);
+	const mathFontScale = computed(
+		() => store.state().preferences?.values.mathFontScale,
+	);
 	const readingFont = computed(() =>
 		chatReadingFont({
 			readingFontSize: readingFontSize(),
 			readingFontFamily: readingFontFamily(),
+			mathFontScale: mathFontScale(),
 		}),
 	);
 	effect(() => {

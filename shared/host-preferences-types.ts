@@ -28,6 +28,8 @@ export type PiloPreferences = {
 	uiFontSize: UiFontSize;
 	readingFontFamily: PageFontFamily;
 	readingFontSize: ReadingFontSize;
+	/** Desktop formula size as a percentage of the native default; older Hosts omit it. */
+	mathFontScale?: number;
 	codeFontFamily: MonospaceFontFamily;
 	codeFontSize: CodeFontSize;
 	terminalFontFamily: MonospaceFontFamily;

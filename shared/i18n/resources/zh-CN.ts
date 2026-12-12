@@ -419,6 +419,8 @@ const zhCN = {
 		pageFont: "界面字体",
 		readingFont: "阅读字体",
 		readingFontDescription: "调整正文、思考内容、工具标题和输入框字体",
+		mathFontScale: "数学公式缩放",
+		mathFontScaleDescription: "仅缩放行内和独立公式",
 		fontPreview: "字体预览",
 		fontPreviewText: "你好，Pilo。 Make ideas happen. 0123456789",
 		fontPreviewHeading: "看着更舒服",

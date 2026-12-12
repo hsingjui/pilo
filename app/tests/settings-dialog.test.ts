@@ -80,6 +80,21 @@ test("a preferences switch saves through the client", async () => {
 	);
 });
 
+test("the Fonts pane saves and resets the formula scale", async () => {
+	const app = await openApp();
+	await app.press("id:sidebar-settings");
+	await app.press("id:settings-nav-fonts");
+	const scale = "id:settings-math-font-scale";
+	await app.waitFor(`${scale} >> text:120%`);
+	await app.press(scale);
+	await app.press("text:144%");
+	await app.waitFor(`${scale} >> text:144%`);
+
+	await app.press("id:settings-fonts-reset");
+	await app.press("id:settings-fonts-reset-sizes");
+	await app.waitFor(`${scale} >> text:120%`);
+});
+
 test("the nav moves between panes", async () => {
 	const app = await openApp();
 	await app.press("id:sidebar-settings");

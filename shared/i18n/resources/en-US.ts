@@ -442,6 +442,9 @@ const enUS = {
 		readingFont: "Reading font",
 		readingFontDescription:
 			"Chat text, thinking, tool headings and composer; interface sizes stay unchanged.",
+		mathFontScale: "Math formula scale",
+		mathFontScaleDescription:
+			"Changes inline and display formulas without resizing chat text.",
 		fontPreview: "Font preview",
 		fontPreviewText: "你好，Pilo。 Make ideas happen. 0123456789",
 		fontPreviewHeading: "Make reading comfortable",

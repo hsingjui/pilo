@@ -88,6 +88,8 @@ export const DEFAULT_PAGE_FONT_FAMILY: PageFontFamily = "system-sans";
 export const DEFAULT_READING_FONT_SIZE: ReadingFontSize = 16;
 export const DEFAULT_READING_FONT_FAMILY: PageFontFamily =
 	DEFAULT_PAGE_FONT_FAMILY;
+export const DEFAULT_MATH_FONT_SCALE = 120;
+export const MATH_FONT_SCALES = [100, DEFAULT_MATH_FONT_SCALE, 144, 173];
 export const DEFAULT_CODE_FONT_FAMILY: MonospaceFontFamily = "system-mono";
 export const DEFAULT_CODE_FONT_SIZE: CodeFontSize = 14;
 export const DEFAULT_TERMINAL_FONT_FAMILY: MonospaceFontFamily = "system-mono";

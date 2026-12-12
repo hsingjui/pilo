@@ -40,6 +40,33 @@ test("a reply still coming renders the Markdown it has so far", async () => {
 	expect(app.shows("text:Below the image")).toBe(true);
 });
 
+test("formula scale changes inline and display math without changing prose", async () => {
+	const app = await openChat("math");
+	await app.waitFor("id:display-math");
+	const inlineWidth = () => app.layout("id:inline-math")?.width ?? 0;
+	const displayHeight = () => app.layout("id:display-math")?.height ?? 0;
+	const defaultInline = inlineWidth();
+	const defaultDisplay = displayHeight();
+	const plain = app.layout("id:plain-markdown");
+	// The headless runner has no native math feature; it shows TeX as text.
+	const typeset = !app.texts().some((text) => text.includes("\\frac"));
+
+	await app.press("id:smaller-formulas");
+	if (typeset) {
+		expect(inlineWidth()).toBeLessThan(defaultInline);
+		expect(displayHeight()).toBeLessThan(defaultDisplay);
+	}
+
+	await app.press("id:larger-formulas");
+	if (typeset) {
+		expect(inlineWidth()).toBeGreaterThan(defaultInline);
+		expect(displayHeight()).toBeGreaterThan(defaultDisplay);
+	}
+	expect(app.shows("id:inline-math >> label:\\frac{a}{b}")).toBe(true);
+	expect(app.layout("id:plain-markdown")?.height).toBe(plain?.height);
+	expect(app.layout("id:plain-markdown")?.width).toBe(plain?.width);
+});
+
 test("the default body also renders Markdown", async () => {
 	const app = await openChat("plain");
 	await app.waitFor("text:Reply heading");

@@ -12,12 +12,14 @@ import { userErrorMessage } from "@shared/app-error";
 import {
 	DEFAULT_CODE_FONT_FAMILY,
 	DEFAULT_CODE_FONT_SIZE,
+	DEFAULT_MATH_FONT_SCALE,
 	DEFAULT_PAGE_FONT_FAMILY,
 	DEFAULT_READING_FONT_FAMILY,
 	DEFAULT_READING_FONT_SIZE,
 	DEFAULT_TERMINAL_FONT_FAMILY,
 	DEFAULT_TERMINAL_FONT_SIZE,
 	DEFAULT_UI_FONT_SIZE,
+	MATH_FONT_SCALES,
 	MONOSPACE_FONT_BUILTIN_OPTIONS,
 	PAGE_FONT_BUILTIN_OPTIONS,
 	getMonospaceFontFamilyStack,
@@ -53,6 +55,11 @@ const MONO_FONT_SIZE_ITEMS = Array.from({ length: 24 - 11 + 1 }, (_, index) => {
 	const size = 11 + index;
 	return { value: String(size), title: `${size} px` };
 });
+
+const MATH_FONT_SCALE_ITEMS = MATH_FONT_SCALES.map((scale) => ({
+	value: String(scale),
+	title: `${scale}%`,
+}));
 
 /** One enumeration per app run; a failed one is retried when the pane opens again. */
 let systemFonts: Promise<SystemFontFamily[]> | undefined;
@@ -205,6 +212,7 @@ export function FontsPane(props: {
 									save({
 										uiFontSize: DEFAULT_UI_FONT_SIZE,
 										readingFontSize: DEFAULT_READING_FONT_SIZE,
+										mathFontScale: DEFAULT_MATH_FONT_SCALE,
 										codeFontSize: DEFAULT_CODE_FONT_SIZE,
 										terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
 									})
@@ -260,6 +268,24 @@ export function FontsPane(props: {
 							(next) => save({ readingFontSize: next }),
 						)
 					}
+				</SettingsRow>
+				<SettingsRow
+					label={t("settings.mathFontScale")}
+					helper={t("settings.mathFontScaleDescription")}
+				>
+					{() => (
+						<Select
+							testID="settings-math-font-scale"
+							size="sm"
+							class="w-28"
+							accessibilityLabel={t("settings.mathFontScale")}
+							items={MATH_FONT_SCALE_ITEMS}
+							value={String(values()?.mathFontScale ?? DEFAULT_MATH_FONT_SCALE)}
+							onChange={({ value }) => {
+								if (value !== null) save({ mathFontScale: Number(value) });
+							}}
+						/>
+					)}
 				</SettingsRow>
 				<SettingsRow label={t("settings.codeFont")}>
 					{() =>

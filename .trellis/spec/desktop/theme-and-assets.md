@@ -36,6 +36,16 @@ pnpm desktop:generate:icons --check
 
 nsh 0.6.1 解析 `cssVars` 中的字体 token 时只保留第一项；`system-ui` 不产生可读的 token，由宿主使用系统字体。需要回退栈的桌面标题使用 `app/shell/appearance.ts` 的 `displayFontFamily()` 作为 inline `fontFamily`，不要用 `token("font-display")` 读取回退栈。
 
+### 桌面数学公式缩放
+
+- 范围：桌面 `ChatMarkdown` 的行内和独立公式；不修改正文字号、原始 Markdown 或 WebUI 的 KaTeX 排版。
+- 接口：现有 Host 偏好读写接口中的 `mathFontScale?: number`，单位为原生公式字号的百分比。
+- 契约：缺省为 `120`，与「重置字号」一致；`100` 为原生大小。UI 选项与 Runtime 校验都为 `100`、`120`、`144`、`173`。
+- 校验：其它值返回 `invalid preference 'mathFontScale'`，不覆盖已保存的设置。
+- 示例：选 `144%` 立即放大已有公式；旧快照没有此字段也按 `120%` 渲染；拒绝 `150`，不自动取整。
+- 验证：设置测试覆盖选择和重置，Runtime 测试覆盖持久化和拒绝无效值；公式尺寸须在启用 `math` 的原生宿主验证，headless 只显示 TeX。
+- 实现：nsh 0.9 的 `styles.math` 和 `styles.mathBlock` 不会改变已排版公式的尺寸。`renderMath` 只给内部 `TextView` 加 TeX 尺寸命令，行内 `copyText` 保留原公式。
+
 ### 已知问题：macOS 上 nsh 文字比 Tauri/WebUI 粗
 
 这是 nsh 的渲染行为，不是字体选错或字重解析错误（2026-11-20 确认，nsh 0.6.1）。
