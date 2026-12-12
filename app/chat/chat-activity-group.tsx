@@ -123,6 +123,7 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 				testID="chat-activity-toggle"
 				class="min-h-7"
 				expanded={open()}
+				disclosureKey={groupKey()}
 				onPress={() => {
 					const wasOpen = open();
 					expansion.setOpen(groupKey(), !wasOpen);

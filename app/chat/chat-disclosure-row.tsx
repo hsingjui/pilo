@@ -10,6 +10,8 @@ import { ChatDisclosureAction } from "./chat-expansion";
 export interface ChatDisclosureRowProps extends Omit<ViewProps, "onPress"> {
 	/** Whether what it discloses shows; `undefined` for a row with nothing to disclose. */
 	expanded?: boolean;
+	/** Expansion key in `ChatExpansion`, used to resume bottom-following on collapse. */
+	disclosureKey?: string;
 	/** The row's text and icons color: muted, or destructive for a failure. */
 	tone?: "muted" | "destructive";
 	previewText?: () => string | null;
@@ -27,6 +29,7 @@ export interface ChatDisclosureRowProps extends Omit<ViewProps, "onPress"> {
 export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 	const [local, rest] = split(props, [
 		"expanded",
+		"disclosureKey",
 		"tone",
 		"previewText",
 		"class",
@@ -58,7 +61,11 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 			})}
 			onPress={() => {
 				const onPress = local.onPress;
-				if (onPress) disclose(onPress);
+				if (!onPress) return;
+				disclose(onPress, {
+					expanding: local.expanded !== true,
+					key: local.disclosureKey,
+				});
 			}}
 		>
 			{local.children}

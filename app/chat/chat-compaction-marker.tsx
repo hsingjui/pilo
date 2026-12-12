@@ -41,6 +41,7 @@ export function ChatCompactionMarker(props: {
 					class="min-w-0 shrink"
 					accessibilityLabel={label()}
 					expanded={hasSummary() ? open() : undefined}
+					disclosureKey={key()}
 					disabled={!hasSummary()}
 					onPress={() => expansion.setOpen(key(), !open())}
 				>

@@ -1,4 +1,4 @@
-import { signal, type Signal } from "@pilo-reactive";
+import { signal, type Signal, untracked } from "@pilo-reactive";
 import type { AssistantContentItem } from "@shared/chat/chat-activity-state";
 
 /** The key of a tool call's details. */
@@ -35,6 +35,11 @@ export class ChatExpansion {
 
 	hasChoice(key: string): boolean {
 		return this.choice(key)() !== undefined;
+	}
+
+	/** Whether `key` is currently explicitly open, without tracking reads. */
+	isChosenOpen(key: string): boolean {
+		return untracked(() => this.chosen.get(key)?.() === true);
 	}
 
 	/** Whether the disclosure at `key` is open: the user's choice, else `initial`. */

@@ -20,6 +20,7 @@ import {
 	type ViewToken,
 } from "nsh";
 
+import { createChatDisclosureFollow } from "@shared/chat/chat-disclosure-follow";
 import {
 	CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
 	CHAT_TOP_FADE_DISTANCE_PX,
@@ -37,7 +38,11 @@ import { Icon } from "../ui/icon";
 import { MOTION } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
-import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
+import {
+	ChatDisclosureAction,
+	type ChatDisclosureActionOptions,
+	type ChatExpansion,
+} from "./chat-expansion";
 import type { ConsumeChatMessageEntrance } from "./chat-message-motion";
 import { ChatMessageRow } from "./chat-message-row";
 import { ConversationOutlineRail } from "./conversation-outline-rail";
@@ -170,6 +175,13 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const firstVisibleIndex = signal(restore?.index ?? 0);
 	const atEnd = signal(restore === null);
 	const followPaused = signal(false);
+	const disclosureFollow = createChatDisclosureFollow();
+	let resumeFollowFrame: number | undefined;
+	const cancelResumeFollow = () => {
+		if (resumeFollowFrame === undefined) return;
+		cancelAnimationFrame(resumeFollowFrame);
+		resumeFollowFrame = undefined;
+	};
 	const followsEnd = () => !restoring && atEnd() && !followPaused();
 	let suspendedFollowing: boolean | undefined;
 	// Stable positional indices keep `List.each` identical while a reply streams
@@ -180,23 +192,66 @@ export function ChatMessages(props: ChatMessagesProps) {
 			: fallbackMessages().length,
 	);
 	const rows = computed(() => createRowIndexSource(rowCount()));
-	const disclose = (update: () => void) => {
-		// Let details grow below the trigger instead of following the new end.
+	const disclose = (
+		update: () => void,
+		options?: ChatDisclosureActionOptions,
+	) => {
+		const expanding = options?.expanding ?? true;
+		if (expanding) {
+			// Let details grow below the trigger instead of following the new end.
+			cancelResumeFollow();
+			disclosureFollow.onExpand(
+				untracked(followsEnd),
+				untracked(atEnd),
+				options?.key,
+			);
+			batch(() => {
+				followPaused.set(disclosureFollow.isPaused());
+				update();
+			});
+			keepPosition();
+			return;
+		}
 		batch(() => {
-			followPaused.set(true);
 			update();
 		});
+		const expansion = props.expansion;
+		const result = disclosureFollow.onCollapse(
+			options?.key,
+			expansion ? (key) => expansion.isChosenOpen(key) : undefined,
+		);
+		batch(() => {
+			followPaused.set(result.followPaused);
+			if (result.shouldCatchUpToEnd) {
+				atEnd.set(true);
+				away.set(false);
+			}
+		});
 		keepPosition();
+		if (result.shouldCatchUpToEnd) {
+			cancelResumeFollow();
+			resumeFollowFrame = requestAnimationFrame(() => {
+				resumeFollowFrame = undefined;
+				if (stopped || untracked(followPaused)) return;
+				list?.scrollToEnd({ animated: !reduceMotion() });
+			});
+		}
 	};
 	const activeOutline = computed(() =>
 		getOutlineIndexForVisibleRange(outline(), firstVisibleIndex(), atEnd()),
 	);
 	const follow = ({ offset, contentSize, size }: ScrollEvent) => {
 		if (suspendedFollowing !== undefined) return;
-		const isAtEnd =
-			contentSize.height - (offset.y + size.height) <= followThreshold;
+		const maxOffset = Math.max(0, contentSize.height - size.height);
+		const isAtEnd = maxOffset - offset.y <= followThreshold;
+		const scrollResult = disclosureFollow.onScroll({
+			offsetY: offset.y,
+			maxOffset,
+			isAtEnd,
+		});
+		if (scrollResult.cancelPendingResume) cancelResumeFollow();
 		atEnd.set(isAtEnd);
-		if (isAtEnd) followPaused.set(false);
+		followPaused.set(scrollResult.followPaused);
 		away.set(
 			shouldShowChatScrollToLatest(
 				{
@@ -248,6 +303,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	cleanup(() => {
 		stopped = true;
+		cancelResumeFollow();
 	});
 	let visible: { start: number; end: number } | undefined;
 	const reportVisible = (info: {
@@ -279,6 +335,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const jumpToOutline = (index: number) => {
 		const entry = untracked(outline)[index];
 		if (!entry) return;
+		cancelResumeFollow();
+		disclosureFollow.onJumpAway();
 		list?.scrollToIndex({
 			index: entry.messageIndex,
 			viewPosition: 0,
@@ -287,6 +345,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	const jumpToLatest = (animated: boolean) => {
 		restoring = false;
+		cancelResumeFollow();
+		disclosureFollow.onJumpToLatest();
 		followPaused.set(false);
 		list?.scrollToEnd({ animated });
 	};

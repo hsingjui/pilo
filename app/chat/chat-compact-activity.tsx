@@ -278,6 +278,7 @@ export function ChatCompactActivityGroup(props: {
 					testID="chat-compact-activity-toggle"
 					class={open() ? "bg-hover" : undefined}
 					expanded={open()}
+					disclosureKey={groupKey()}
 					onPress={toggleOpen}
 				>
 					{() => {
@@ -310,6 +311,7 @@ export function ChatCompactActivityGroup(props: {
 							testID="chat-compact-thought-preview"
 							class={open() ? "bg-hover" : undefined}
 							expanded={open()}
+							disclosureKey={groupKey()}
 							previewText={() => {
 								const text = latestThought()?.text;
 								return text ? trimBlankEdgeLines(text) || null : null;
@@ -338,6 +340,7 @@ export function ChatCompactActivityGroup(props: {
 							tone={liveFailed() ? "destructive" : "muted"}
 							class={open() && !hasThought() ? "bg-hover" : undefined}
 							expanded={open()}
+							disclosureKey={groupKey()}
 							previewText={livePreviewText}
 							onPress={toggleOpen}
 						>

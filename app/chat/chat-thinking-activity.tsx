@@ -87,6 +87,7 @@ export function ChatThinkingActivity(props: {
 			<ChatDisclosureRow
 				testID="chat-thinking"
 				expanded={hasDetails() ? open() : undefined}
+				disclosureKey={props.expansionKey()}
 				disabled={!hasDetails()}
 				class={open() ? "bg-hover" : undefined}
 				previewText={() =>
@@ -136,10 +137,12 @@ export function ChatThinkingActivity(props: {
 												variant="ghost"
 												size="sm"
 												onPress={() =>
-													disclose(() =>
-														revealed.update(
-															(value) => value + THINKING_REVEAL_CHARS,
-														),
+													disclose(
+														() =>
+															revealed.update(
+																(value) => value + THINKING_REVEAL_CHARS,
+															),
+														{ expanding: true, key: props.expansionKey() },
 													)
 												}
 											>

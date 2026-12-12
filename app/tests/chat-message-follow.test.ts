@@ -285,3 +285,42 @@ test("opening a tool disclosure at the bottom pauses bottom-following and expand
 	expect(after.y).toBe(before.y);
 	expect(after.end).toBeGreaterThan(before.end);
 });
+
+test("collapsing a tool disclosure opened at the bottom resumes bottom-following after streaming", async () => {
+	const app = await openChat(40, 0, true);
+	await app.waitFor("id:chat-messages >> text:Answer 20");
+	const follows = await drawn(app);
+
+	await app.press("id:tool");
+	await app.waitFor("id:chat-messages >> text:Run a long command");
+	await app.waitFor("id:chat-tool");
+	const before = await measure(app);
+
+	// Expand tool disclosure at the bottom: viewport stays anchored while streaming grows below.
+	await app.press("id:chat-tool");
+	await app.waitUntil(() =>
+		app.texts().some((text) => text.includes("Command output line 1")),
+	);
+	await app.press("id:prompt");
+	await stream(app, 30);
+	const grown = before.end + 30 * 20;
+	const whileExpanded = await measureOnce(app, (at) => at.end > grown);
+	expect(whileExpanded.prompt).toBe(before.prompt);
+	expect(whileExpanded.y).toBe(before.y);
+
+	// Collapse the tool disclosure: list catches up to the bottom and keeps following new output.
+	await app.press("id:chat-tool");
+	await app.waitUntil(
+		() => !app.texts().some((text) => text.includes("Command output line 1")),
+	);
+	await replyShows(app, 30);
+	let at = await measureOnce(app, (next) => next.end < next.height);
+	expect(at.end).toBeLessThan(at.height);
+	expect(app.shows("id:chat-scroll-latest")).toBe(false);
+
+	await stream(app, 60);
+	await replyShows(app, 60);
+	at = await measure(app);
+	if (follows) expect(at.end).toBeLessThan(at.height);
+	expect(app.shows("id:chat-scroll-latest")).toBe(false);
+});

@@ -125,7 +125,12 @@ export function ChatToolActivity(props: {
 	);
 	const toggleDetails = () => {
 		if (!hasDetails()) return;
-		disclose(() => props.expansion.setOpen(props.expansionKey(), !open()));
+		const key = props.expansionKey();
+		const nextOpen = !open();
+		disclose(() => props.expansion.setOpen(key, nextOpen), {
+			expanding: nextOpen,
+			key,
+		});
 	};
 	const openPath = () => {
 		const path = openablePath();
@@ -252,6 +257,7 @@ export function ChatToolActivity(props: {
 						testID="chat-tool"
 						tone={failed() ? "destructive" : "muted"}
 						expanded={hasDetails() ? open() : undefined}
+						disclosureKey={props.expansionKey()}
 						disabled={!hasDetails()}
 						class={open() ? "bg-hover" : undefined}
 						accessibilityLabel={
