@@ -2,6 +2,7 @@ import {
 	batch,
 	cleanup,
 	computed,
+	createAnimatedValue,
 	createMotion,
 	effect,
 	lifecycle,
@@ -21,6 +22,7 @@ import {
 
 import {
 	CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
+	CHAT_TOP_FADE_DISTANCE_PX,
 	shouldShowChatScrollToLatest,
 } from "@shared/chat/chat-scroll-to-latest";
 import {
@@ -32,7 +34,7 @@ import type { ChatMessage } from "@shared/chat/conversation-types";
 import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
-import { MOTION, tactileTransition } from "../ui/motion";
+import { MOTION } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
 import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
@@ -51,8 +53,6 @@ import { ConversationColumn } from "./conversation-column";
 // How close to its end the list still counts as at the end, in points.
 const followThreshold = CHAT_FOLLOW_BOTTOM_THRESHOLD_PX;
 const followEnd = { autoscrollToBottomThreshold: followThreshold };
-// How far the list is scrolled before its top edge fades, in points.
-const fadeAfter = 16;
 
 /**
  * A row is its message's place in the chat. The reducer names a reply anew
@@ -133,11 +133,22 @@ export interface ChatMessagesProps {
 export function ChatMessages(props: ChatMessagesProps) {
 	let list: ListRef | undefined;
 	const away = signal(false);
-	const scrolled = signal(false);
 	// A chat opened before comes back where it was read to: the row, from
 	// `initialScrollIndex`, and its offset, from the first viewable report.
 	const restore = props.restorePosition ?? null;
 	let restoring = restore !== null;
+	const scrollOffset = createAnimatedValue(
+		restore !== null
+			? restore.index > 0
+				? CHAT_TOP_FADE_DISTANCE_PX
+				: Math.max(0, restore.offset)
+			: 0,
+	);
+	const topFadeOpacity = scrollOffset.interpolate({
+		inputRange: [0, CHAT_TOP_FADE_DISTANCE_PX],
+		outputRange: [0, 1],
+		extrapolate: "clamp",
+	});
 	const updateOutline = createConversationOutline();
 	const updateSegmentedOutline = createSegmentedConversationOutline();
 	const liveMessages = props.liveMessages;
@@ -196,7 +207,6 @@ export function ChatMessages(props: ChatMessagesProps) {
 				untracked(away),
 			),
 		);
-		scrolled.set(offset.y > fadeAfter);
 		keepPosition();
 	};
 	let measuring = false;
@@ -329,6 +339,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 					smoothWheel
 					wheelLineHeight={platform.os === "windows" ? 20 : undefined}
 					scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
+					scrollValue={scrollOffset}
 					footer={props.footer}
 					onScroll={follow}
 					onScrollEnd={keepPosition}
@@ -367,11 +378,9 @@ export function ChatMessages(props: ChatMessagesProps) {
 					}}
 				</List>
 				<View
+					testID="chat-top-fade"
 					class="pointer-events-none absolute inset-x-0 top-0 h-12 bg-linear-to-b from-background to-transparent"
-					style={[
-						tactileTransition("opacity"),
-						{ opacity: scrolled() ? 1 : 0 },
-					]}
+					style={{ opacity: topFadeOpacity }}
 				/>
 				{() =>
 					showOutline() ? (

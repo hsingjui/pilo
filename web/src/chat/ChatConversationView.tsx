@@ -198,7 +198,7 @@ export function ChatConversationView({
 		collapseSpacerRef,
 		virtualPadding,
 		showScrollToLatest,
-		showTopFade,
+		topFadeRef,
 		loadingEarlier,
 		handleLoadEarlier,
 		handleScroll,
@@ -433,10 +433,9 @@ export function ChatConversationView({
 					{/* Top scroll fade mask */}
 					{hasMessages ? (
 						<div
+							ref={topFadeRef}
 							aria-hidden="true"
-							className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-gradient-to-b from-background to-transparent transition-opacity duration-200 ${
-								showTopFade ? "opacity-100" : "opacity-0"
-							}`}
+							className="pointer-events-none absolute inset-x-0 top-0 z-10 h-12 bg-gradient-to-b from-background to-transparent"
 						/>
 					) : null}
 

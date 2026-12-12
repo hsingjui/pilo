@@ -2,6 +2,7 @@ import { effect } from "@pilo-reactive";
 import {
 	type ChatScrollElementLike,
 	getChatScrollMaxOffset,
+	getChatTopFadeOpacity,
 } from "@shared/chat/chat-scroll-to-latest";
 import type { ChatMessage } from "@shared/chat/conversation-types";
 import {
@@ -84,7 +85,21 @@ export function useChatConversationScroll({
 	const virtualPadding = useChatVirtualPadding();
 	const scrollStateRef = useRef(createChatScrollState(true));
 	const [showScrollToLatest, setShowScrollToLatest] = useState(false);
-	const [showTopFade, setShowTopFade] = useState(false);
+	const topFadeElRef = useRef<HTMLDivElement | null>(null);
+	const topFadeOpacityRef = useRef(0);
+	const syncTopFade = useCallback((scrollTop: number) => {
+		const next = getChatTopFadeOpacity(scrollTop);
+		topFadeOpacityRef.current = next;
+		if (topFadeElRef.current) {
+			topFadeElRef.current.style.opacity = String(next);
+		}
+	}, []);
+	const topFadeRef = useCallback((node: HTMLDivElement | null) => {
+		topFadeElRef.current = node;
+		if (node) {
+			node.style.opacity = String(topFadeOpacityRef.current);
+		}
+	}, []);
 	const [loadingEarlier, setLoadingEarlier] = useState(false);
 	const sessionScrollAnchorsRef = useRef<Map<string, number | null>>(new Map());
 	const nestedTouchScrollRef = useRef(false);
@@ -234,7 +249,8 @@ export function useChatConversationScroll({
 			viewport.scrollTop = maxOffset;
 			scrollStateRef.current.syncScrollTop(maxOffset);
 		}
-	}, [activeScrollRef]);
+		syncTopFade(viewport.scrollTop);
+	}, [activeScrollRef, syncTopFade]);
 
 	const schedulePinRetry = useCallback(
 		(frames: 1 | 2 = 1) => {
@@ -265,11 +281,22 @@ export function useChatConversationScroll({
 					offset: virtualPadding.end,
 					smooth,
 				});
+				if (!smooth) {
+					syncTopFade(
+						activeScrollRef.current?.scrollTop ?? handle.scrollOffset,
+					);
+				}
 				return;
 			}
 			pinViewportToEnd();
 		},
-		[pinViewportToEnd, totalListItems, virtualPadding.end],
+		[
+			activeScrollRef,
+			pinViewportToEnd,
+			syncTopFade,
+			totalListItems,
+			virtualPadding.end,
+		],
 	);
 
 	const prevSubmissionRef = useRef(lastSubmission);
@@ -325,6 +352,7 @@ export function useChatConversationScroll({
 			pendingSubmitScrollRef.current = null;
 			prevHasMessagesRef.current = false;
 			prevItemCountRef.current = 0;
+			syncTopFade(0);
 			return;
 		}
 
@@ -340,18 +368,20 @@ export function useChatConversationScroll({
 			if (typeof savedOffset === "number" && savedOffset >= 0) {
 				const next = scrollStateRef.current.resetForSession(false);
 				setShowScrollToLatest(next.showScrollToLatest);
+				syncTopFade(savedOffset);
 				const frame = requestAnimationFrame(() => {
 					const viewport = activeScrollRef.current;
 					if (viewport) {
 						viewport.scrollTop = savedOffset;
 						scrollStateRef.current.syncScrollTop(savedOffset);
-						setShowTopFade(savedOffset > 16);
+						syncTopFade(viewport.scrollTop);
 					}
 				});
 				return () => cancelAnimationFrame(frame);
 			}
 			const next = scrollStateRef.current.resetForSession(true);
 			setShowScrollToLatest(next.showScrollToLatest);
+			syncTopFade(readScrollMetrics()?.scrollTop ?? 0);
 			const frame = requestAnimationFrame(() => {
 				jumpListToEnd();
 			});
@@ -398,6 +428,7 @@ export function useChatConversationScroll({
 		activeScrollRef,
 		clearCollapseSpacer,
 		clearPinRetryFrames,
+		syncTopFade,
 	]);
 
 	// Suspend bottom-following across tab switches and keep bottom pinned when
@@ -535,7 +566,7 @@ export function useChatConversationScroll({
 		reconcileSpacer();
 		const metrics = readScrollMetrics();
 		if (!metrics) return;
-		setShowTopFade(metrics.scrollTop > 16);
+		syncTopFade(metrics.scrollTop);
 		const wasFollowing = scrollStateRef.current.snapshot().following;
 		const next = scrollStateRef.current.onScroll(metrics);
 		if (!wasFollowing && next.following) {
@@ -549,7 +580,13 @@ export function useChatConversationScroll({
 		) {
 			handleLoadEarlier();
 		}
-	}, [reconcileSpacer, readScrollMetrics, hasPlaceholders, handleLoadEarlier]);
+	}, [
+		reconcileSpacer,
+		readScrollMetrics,
+		syncTopFade,
+		hasPlaceholders,
+		handleLoadEarlier,
+	]);
 
 	const handleScrollEnd = useCallback(() => {
 		if (
@@ -582,13 +619,20 @@ export function useChatConversationScroll({
 		reconcileSpacer();
 		const metrics = readScrollMetrics();
 		if (!metrics) return;
+		syncTopFade(metrics.scrollTop);
 		const next = scrollStateRef.current.onResize(metrics);
 		if (next.shouldPinToEnd) {
 			pinViewportToEnd();
 			schedulePinRetry(1);
 		}
 		setShowScrollToLatest(next.showScrollToLatest);
-	}, [reconcileSpacer, pinViewportToEnd, schedulePinRetry, readScrollMetrics]);
+	}, [
+		reconcileSpacer,
+		pinViewportToEnd,
+		schedulePinRetry,
+		readScrollMetrics,
+		syncTopFade,
+	]);
 
 	const handleTouchStart = useCallback(
 		(event: TouchEvent<HTMLDivElement>) => {
@@ -813,7 +857,7 @@ export function useChatConversationScroll({
 					viewport.scrollTop = plan.targetScrollTop;
 					applyCollapseSpacer(0, false);
 					scrollStateRef.current.syncScrollTop(plan.targetScrollTop);
-					setShowTopFade(plan.targetScrollTop > 16);
+					syncTopFade(plan.targetScrollTop);
 				} else {
 					applyCollapseSpacer(plan.initialSpacer, false);
 					collapseScrollActiveRef.current = true;
@@ -898,7 +942,7 @@ export function useChatConversationScroll({
 						el.scrollTop = frame.scrollTop;
 						applyCollapseSpacer(frame.spacer, false);
 						scrollStateRef.current.syncScrollTop(frame.scrollTop);
-						setShowTopFade(frame.scrollTop > 16);
+						syncTopFade(frame.scrollTop);
 
 						if (done) {
 							collapseScrollRafRef.current = null;
@@ -943,6 +987,7 @@ export function useChatConversationScroll({
 			clearSpacerTimers,
 			reconcileSpacer,
 			resumeAfterCollapseSettled,
+			syncTopFade,
 		],
 	);
 
@@ -1018,7 +1063,7 @@ export function useChatConversationScroll({
 		collapseSpacerRef,
 		virtualPadding,
 		showScrollToLatest,
-		showTopFade,
+		topFadeRef,
 		loadingEarlier,
 		handleLoadEarlier,
 		handleScroll,
