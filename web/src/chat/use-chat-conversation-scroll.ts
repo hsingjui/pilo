@@ -543,12 +543,16 @@ export function useChatConversationScroll({
 			setShowScrollToLatest(next.showScrollToLatest);
 			return;
 		}
-		const next = scrollStateRef.current.resumeAfterDisclosureCollapse(metrics);
+		const reduced =
+			typeof window !== "undefined" &&
+			typeof window.matchMedia === "function" &&
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		const next = scrollStateRef.current.resumeAfterDisclosureCollapse(
+			metrics,
+			!reduced,
+		);
 		setShowScrollToLatest(next.showScrollToLatest);
 		if (next.shouldCatchUpSmooth) {
-			const reduced =
-				typeof window !== "undefined" &&
-				window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 			requestAnimationFrame(() => {
 				if (scrollStateRef.current.canAutoFollow()) jumpListToEnd(!reduced);
 			});
@@ -821,141 +825,145 @@ export function useChatConversationScroll({
 			const collapseHeight = measureRemainingCollapseHeight(
 				options?.collapsibleEl,
 			);
-			if (collapseHeight <= 0.5) return;
+			if (collapseHeight > 0.5) {
+				const currentSpacer = readCurrentSpacerPx();
+				const viewportTop = viewport.getBoundingClientRect().top;
+				const anchorTopInViewport = options?.anchorEl
+					? options.anchorEl.getBoundingClientRect().top - viewportTop
+					: null;
 
-			const currentSpacer = readCurrentSpacerPx();
-			const viewportTop = viewport.getBoundingClientRect().top;
-			const anchorTopInViewport = options?.anchorEl
-				? options.anchorEl.getBoundingClientRect().top - viewportTop
-				: null;
+				const plan = computeCollapseAnchorPlan({
+					metrics,
+					currentSpacer,
+					collapseHeight,
+					anchorTopInViewport,
+					collapseAboveTrigger: options?.collapseAboveTrigger,
+				});
 
-			const plan = computeCollapseAnchorPlan({
-				metrics,
-				currentSpacer,
-				collapseHeight,
-				anchorTopInViewport,
-				collapseAboveTrigger: options?.collapseAboveTrigger,
-			});
+				if (plan.shouldAnimateScroll) {
+					userInterruptedCollapseRef.current = false;
+					const realMetrics = {
+						...metrics,
+						scrollHeight: Math.max(0, metrics.scrollHeight - currentSpacer),
+					};
+					const pauseSnap =
+						scrollStateRef.current.pauseForDisclosure(realMetrics);
+					setShowScrollToLatest(pauseSnap.showScrollToLatest);
 
-			if (plan.shouldAnimateScroll) {
-				userInterruptedCollapseRef.current = false;
-				const realMetrics = {
-					...metrics,
-					scrollHeight: Math.max(0, metrics.scrollHeight - currentSpacer),
-				};
-				const pauseSnap =
-					scrollStateRef.current.pauseForDisclosure(realMetrics);
-				setShowScrollToLatest(pauseSnap.showScrollToLatest);
+					const reduced =
+						typeof window !== "undefined" &&
+						typeof window.matchMedia === "function" &&
+						window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-				const reduced =
-					typeof window !== "undefined" &&
-					typeof window.matchMedia === "function" &&
-					window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+					cancelCollapseScrollAnimation();
+					if (reduced) {
+						viewport.scrollTop = plan.targetScrollTop;
+						applyCollapseSpacer(0, false);
+						scrollStateRef.current.syncScrollTop(plan.targetScrollTop);
+						syncTopFade(plan.targetScrollTop);
+					} else {
+						applyCollapseSpacer(plan.initialSpacer, false);
+						collapseScrollActiveRef.current = true;
+						let firstFrameAt: number | null = null;
+						let timeFallbackStartAt: number | null = null;
+						let trackingCssHeight = false;
+						let lastEased = 0;
 
-				cancelCollapseScrollAnimation();
-				if (reduced) {
-					viewport.scrollTop = plan.targetScrollTop;
-					applyCollapseSpacer(0, false);
-					scrollStateRef.current.syncScrollTop(plan.targetScrollTop);
-					syncTopFade(plan.targetScrollTop);
-				} else {
-					applyCollapseSpacer(plan.initialSpacer, false);
-					collapseScrollActiveRef.current = true;
-					let firstFrameAt: number | null = null;
-					let timeFallbackStartAt: number | null = null;
-					let trackingCssHeight = false;
-					let lastEased = 0;
+						const step = (timestamp: number) => {
+							const el = activeScrollRef.current;
+							if (!el || !collapseScrollActiveRef.current) {
+								collapseScrollRafRef.current = null;
+								collapseScrollActiveRef.current = false;
+								return;
+							}
+							if (firstFrameAt === null) {
+								firstFrameAt = timestamp;
+							}
 
-					const step = (timestamp: number) => {
-						const el = activeScrollRef.current;
-						if (!el || !collapseScrollActiveRef.current) {
-							collapseScrollRafRef.current = null;
-							collapseScrollActiveRef.current = false;
-							return;
-						}
-						if (firstFrameAt === null) {
-							firstFrameAt = timestamp;
-						}
+							const currentRemaining = measureRemainingCollapseHeight();
+							const measuredProgress = Math.max(
+								0,
+								Math.min(
+									1,
+									(collapseHeight - currentRemaining) / collapseHeight,
+								),
+							);
 
-						const currentRemaining = measureRemainingCollapseHeight();
-						const measuredProgress = Math.max(
-							0,
-							Math.min(1, (collapseHeight - currentRemaining) / collapseHeight),
-						);
+							// Lock directly onto the CSS grid-template-rows shrink once it
+							// starts ticking, so scrollTop and the collapsing card stay
+							// pixel-aligned even under main-thread layout variance. If CSS
+							// never animates (e.g. instant unmount or throttled tab), fall
+							// back to a smooth cubic-bezier time tween.
+							let frame: { scrollTop: number; spacer: number };
+							let done = false;
 
-						// Lock directly onto the CSS grid-template-rows shrink once it
-						// starts ticking, so scrollTop and the collapsing card stay
-						// pixel-aligned even under main-thread layout variance. If CSS
-						// never animates (e.g. instant unmount or throttled tab), fall
-						// back to a smooth cubic-bezier time tween.
-						let frame: { scrollTop: number; spacer: number };
-						let done = false;
+							if (
+								timeFallbackStartAt === null &&
+								!trackingCssHeight &&
+								measuredProgress > 0.005
+							) {
+								if (measuredProgress < 0.95) {
+									trackingCssHeight = true;
+								} else {
+									timeFallbackStartAt = timestamp;
+								}
+							}
 
-						if (
-							timeFallbackStartAt === null &&
-							!trackingCssHeight &&
-							measuredProgress > 0.005
-						) {
-							if (measuredProgress < 0.95) {
-								trackingCssHeight = true;
-							} else {
+							if (
+								timeFallbackStartAt === null &&
+								!trackingCssHeight &&
+								timestamp - firstFrameAt >= COLLAPSE_CSS_START_WAIT_MS
+							) {
 								timeFallbackStartAt = timestamp;
 							}
-						}
 
-						if (
-							timeFallbackStartAt === null &&
-							!trackingCssHeight &&
-							timestamp - firstFrameAt >= COLLAPSE_CSS_START_WAIT_MS
-						) {
-							timeFallbackStartAt = timestamp;
-						}
-
-						if (trackingCssHeight) {
-							lastEased = Math.max(lastEased, measuredProgress);
-							done =
-								lastEased >= 0.999 ||
-								timestamp - firstFrameAt >= COLLAPSE_SETTLE_FALLBACK_MS;
-							frame = sampleCollapseScrollFrameAtEased(
-								plan,
-								el.clientHeight,
-								done ? 1 : lastEased,
-							);
-						} else if (timeFallbackStartAt !== null) {
-							const progress = Math.min(
-								1,
-								(timestamp - timeFallbackStartAt) / COLLAPSE_SCROLL_DURATION_MS,
-							);
-							done = progress >= 1;
-							frame = sampleCollapseScrollFrame(
-								plan,
-								el.clientHeight,
-								progress,
-							);
-						} else {
-							frame = {
-								scrollTop: plan.startScrollTop,
-								spacer: plan.initialSpacer,
-							};
-						}
-
-						el.scrollTop = frame.scrollTop;
-						applyCollapseSpacer(frame.spacer, false);
-						scrollStateRef.current.syncScrollTop(frame.scrollTop);
-						syncTopFade(frame.scrollTop);
-
-						if (done) {
-							collapseScrollRafRef.current = null;
-							collapseScrollActiveRef.current = false;
-							if (pendingResumeAfterTweenRef.current) {
-								pendingResumeAfterTweenRef.current = false;
-								resumeAfterCollapseSettled();
+							if (trackingCssHeight) {
+								lastEased = Math.max(lastEased, measuredProgress);
+								done =
+									lastEased >= 0.999 ||
+									timestamp - firstFrameAt >= COLLAPSE_SETTLE_FALLBACK_MS;
+								frame = sampleCollapseScrollFrameAtEased(
+									plan,
+									el.clientHeight,
+									done ? 1 : lastEased,
+								);
+							} else if (timeFallbackStartAt !== null) {
+								const progress = Math.min(
+									1,
+									(timestamp - timeFallbackStartAt) /
+										COLLAPSE_SCROLL_DURATION_MS,
+								);
+								done = progress >= 1;
+								frame = sampleCollapseScrollFrame(
+									plan,
+									el.clientHeight,
+									progress,
+								);
+							} else {
+								frame = {
+									scrollTop: plan.startScrollTop,
+									spacer: plan.initialSpacer,
+								};
 							}
-							return;
-						}
+
+							el.scrollTop = frame.scrollTop;
+							applyCollapseSpacer(frame.spacer, false);
+							scrollStateRef.current.syncScrollTop(frame.scrollTop);
+							syncTopFade(frame.scrollTop);
+
+							if (done) {
+								collapseScrollRafRef.current = null;
+								collapseScrollActiveRef.current = false;
+								if (pendingResumeAfterTweenRef.current) {
+									pendingResumeAfterTweenRef.current = false;
+									resumeAfterCollapseSettled();
+								}
+								return;
+							}
+							collapseScrollRafRef.current = window.requestAnimationFrame(step);
+						};
 						collapseScrollRafRef.current = window.requestAnimationFrame(step);
-					};
-					collapseScrollRafRef.current = window.requestAnimationFrame(step);
+					}
 				}
 			}
 

@@ -166,18 +166,23 @@ export function CompactWorkHeader({
 }
 
 export function CompactActivityScroll({ children }: { children: ReactNode }) {
-	const { expansion, onDisclosure } = useChatDisclosure();
+	const { expansion, onDisclosure, onDisclosureSettled } = useChatDisclosure();
 	const disclosure = useMemo<ChatDisclosureContextValue>(
 		() => ({
 			expansion,
 			onDisclosure: (expanding, options) => {
 				// A closing panel shrinks this capped scroller’s content, not
-				// necessarily the outer list. Let its actual layout settle naturally.
-				if (expanding) onDisclosure(true, options);
+				// necessarily the outer list. Omit `collapsibleEl` on collapse so
+				// outer scroll state still releases the anchor and resumes following
+				// without running an overestimated spacer tween.
+				onDisclosure(
+					expanding,
+					expanding ? options : { anchorEl: options?.anchorEl },
+				);
 			},
-			onDisclosureSettled: () => undefined,
+			onDisclosureSettled,
 		}),
-		[expansion, onDisclosure],
+		[expansion, onDisclosure, onDisclosureSettled],
 	);
 	return (
 		<div className="scrollbar-pro mt-0.5 max-h-80 overflow-y-auto px-1 pr-2 pb-0.5">

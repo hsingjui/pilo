@@ -314,3 +314,21 @@ test("disclosure pause ignores late scrollEnd, touchEnd, and inertial downward s
 	assert.equal(snap.following, true);
 	assert.equal(snap.showScrollToLatest, false);
 });
+
+test("reduced-motion disclosure collapse resumes pinning without entering smooth-scroll lock", () => {
+	const state = createChatScrollState(true);
+	state.syncScrollTop(1400);
+	state.pauseForDisclosure(metrics(1400, 2000, 600));
+
+	const resume = state.resumeAfterDisclosureCollapse(
+		metrics(1400, 2300, 600),
+		false,
+	);
+	assert.equal(resume.following, true);
+	assert.equal(resume.shouldCatchUpSmooth, true);
+	assert.equal(state.isSmoothScrollingToEnd(), false);
+
+	// Subsequent streaming resize pins to end instead of deferring for a smooth animation.
+	const resize = state.onResize(metrics(1700, 2420, 600));
+	assert.equal(resize.shouldPinToEnd, true);
+});

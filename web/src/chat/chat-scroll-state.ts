@@ -31,6 +31,7 @@ export interface ChatScrollState {
 	pauseForDisclosure(metrics: ChatScrollElementLike): ChatScrollSnapshot;
 	resumeAfterDisclosureCollapse(
 		metrics: ChatScrollElementLike,
+		smooth?: boolean,
 	): ChatScrollDisclosureCollapseResult;
 	pinForKeyboard(durationMs?: number): void;
 	onVisibilityChange(
@@ -184,7 +185,7 @@ export function createChatScrollState(
 			return snapshot();
 		},
 
-		resumeAfterDisclosureCollapse(metrics) {
+		resumeAfterDisclosureCollapse(metrics, smooth = true) {
 			disclosurePaused = false;
 			disclosurePausedNearBottom = false;
 			disclosurePausedAtMaxOffset = 0;
@@ -198,7 +199,7 @@ export function createChatScrollState(
 				const needsCatchUp =
 					maxOffset - metrics.scrollTop > PIN_TO_END_EPSILON_PX;
 				programmaticScrollToEnd = needsCatchUp;
-				smoothProgrammaticScroll = needsCatchUp;
+				smoothProgrammaticScroll = needsCatchUp && smooth;
 				return { ...snapshot(), shouldCatchUpSmooth: needsCatchUp };
 			}
 			showScrollToLatest = shouldShowChatScrollToLatest(
