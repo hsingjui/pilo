@@ -8,6 +8,8 @@
 @import "./styles/theme-responsive.css";
 @import "./styles/theme-components.css";
 
+@source "../../shared/chat/chat-tool-result.ts";
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
