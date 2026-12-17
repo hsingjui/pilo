@@ -84,7 +84,8 @@ export interface ComposerRichInputProps {
 	disabled: Accessor<boolean>;
 	placeholder: Accessor<string | undefined>;
 	accessibilityLabel: Accessor<string>;
-	height: Accessor<number>;
+	minHeight: Accessor<number>;
+	maxHeight: Accessor<number>;
 	paddingVertical: Accessor<number>;
 	paddingRight: Accessor<number>;
 	modEnter: Accessor<boolean>;
@@ -99,7 +100,6 @@ export interface ComposerRichInputProps {
 	) => void;
 	onRemoveImage: (id: string) => void;
 	onSuggestionChange: (match: RichSuggestionMatch | null) => void;
-	onContentHeightChange: (height: number) => void;
 	onFocusChange: (focused: boolean) => void;
 	onCompositionChange: (composing: boolean) => void;
 	onSubmit: () => void;
@@ -670,11 +670,9 @@ function SessionRichInput(session: {
 			placeholder={props.placeholder() ?? null}
 			showOnlyWhenEditable={false}
 			accessibilityLabel={props.accessibilityLabel()}
-			class="min-w-0 flex-1 border-0 bg-transparent"
-			style={{
-				height: props.height(),
-				minHeight: 0,
-			}}
+			class="w-full min-w-0 overflow-hidden border-0 bg-transparent"
+			// Let nsh size the viewport before it scrolls to the caret after a paste.
+			style={{ minHeight: props.minHeight(), maxHeight: props.maxHeight() }}
 			styles={{
 				root: {
 					backgroundColor: "transparent",
@@ -703,9 +701,6 @@ function SessionRichInput(session: {
 						paddingBottom: 0,
 					},
 				},
-			}}
-			onContentSizeChange={({ contentSize }) => {
-				props.onContentHeightChange(contentSize.height);
 			}}
 			onCompositionChange={({ composing: isComposing }) => {
 				if (!isCurrent()) return;

@@ -123,18 +123,6 @@ function toolbarStyle() {
 
 const inputMinHeight = () => chatPx(token("pilo-composer-input-height"));
 
-function inputHeight(contentHeight: number, leading: number, padding: number) {
-	// Keep the theme minimum or two native lines, whichever is taller, as in the WebUI.
-	return Math.max(
-		inputMinHeight(),
-		Math.ceil(leading * 2 + padding * 2),
-		Math.min(
-			Math.ceil(contentHeight + padding * 2),
-			leading * MAX_ROWS + padding * 2,
-		),
-	);
-}
-
 /** The empty composer's geometry, without mounting input or menu behavior. */
 export function ChatComposerSkeleton(props: { showModel: boolean }) {
 	const toolbarWidth = signal(0);
@@ -212,7 +200,6 @@ export function ChatComposer(props: ChatComposerProps) {
 	const readingFont = ChatReadingFont();
 	const surfaceWidth = signal(0);
 	const toolbarWidth = signal(0);
-	const contentHeight = signal(0);
 	const focused = props.inputFocused ?? signal(false);
 	if (props.inputFocused) cleanup(() => focused.set(false));
 	const focusShortcutLabels = signal<string[]>([]);
@@ -765,15 +752,13 @@ export function ChatComposer(props: ChatComposerProps) {
 						disabled={disabled}
 						placeholder={placeholder}
 						accessibilityLabel={() => t("chat.composerPlaceholder")}
-						height={() =>
-							inputHeight(
-								state().value || state().images.length > 0
-									? contentHeight()
-									: 0,
-								inputLeading(),
-								inputPadding(),
+						minHeight={() =>
+							Math.max(
+								inputMinHeight(),
+								Math.ceil(inputLeading() * 2 + inputPadding() * 2),
 							)
 						}
+						maxHeight={() => inputLeading() * MAX_ROWS + inputPadding() * 2}
 						paddingVertical={inputPadding}
 						paddingRight={inputRightPadding}
 						modEnter={modEnter}
@@ -802,7 +787,6 @@ export function ChatComposer(props: ChatComposerProps) {
 							if (!disabled()) store.removeImage(id);
 						}}
 						onSuggestionChange={(match) => activeSuggestion.set(match)}
-						onContentHeightChange={(height) => contentHeight.set(height)}
 						onFocusChange={focused.set}
 						onCompositionChange={(composing) => store.setComposing(composing)}
 						onSubmit={submit}
