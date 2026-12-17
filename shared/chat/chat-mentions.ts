@@ -71,6 +71,7 @@ export function readChatMentionParts(
 export function readChatMentionDraft(
 	value: string,
 	sessions: ReadonlyMap<string, SessionMention>,
+	onlyKind?: ChatMention["kind"],
 ) {
 	const references: ChatMention[] = [];
 	const seen = new Set<string>();
@@ -80,7 +81,7 @@ export function readChatMentionDraft(
 		let text = "";
 		let hasReference = false;
 		for (const part of parts) {
-			if (!part.mention) {
+			if (!part.mention || (onlyKind && part.mention.kind !== onlyKind)) {
 				text += part.value;
 				continue;
 			}

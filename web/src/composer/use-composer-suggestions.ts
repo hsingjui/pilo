@@ -26,6 +26,7 @@ export function useComposerSuggestions({
 	catalogCommandsSource,
 	sessionMentions,
 	textareaRef,
+	onChangeValue,
 	onCaretChange,
 	onFocus,
 }: {
@@ -39,6 +40,7 @@ export function useComposerSuggestions({
 	catalogCommandsSource: readonly PiCommand[];
 	sessionMentions: readonly ComposerSessionOption[];
 	textareaRef: RefObject<HTMLTextAreaElement | null>;
+	onChangeValue: (value: string, sessionToken?: string) => void;
 	onCaretChange: (pos: number) => void;
 	onFocus: () => void;
 }) {
@@ -182,32 +184,23 @@ export function useComposerSuggestions({
 
 	const pickSuggestion = (suggestion: ComposerSuggestion | undefined) => {
 		if (!activeQuery || !suggestion) return;
-		if (suggestion.kind === "file") {
-			composer.addMention(suggestion.value);
-			const nextValue = `${value.slice(0, activeQuery.start)}${value.slice(activeQuery.end)}`;
-			composer.setValue(nextValue);
-			onCaretChange(activeQuery.start);
-			requestAnimationFrame(() => {
-				const el = textareaRef.current;
-				if (el) {
-					el.focus();
-					el.setSelectionRange(activeQuery.start, activeQuery.start);
-				}
-			});
-		} else {
-			const inserted = `${suggestion.value} `;
-			const nextValue = `${value.slice(0, activeQuery.start)}${inserted}${value.slice(activeQuery.end)}`;
-			const nextPos = activeQuery.start + inserted.length;
-			composer.setValue(nextValue);
-			onCaretChange(nextPos);
-			requestAnimationFrame(() => {
-				const el = textareaRef.current;
-				if (el) {
-					el.focus();
-					el.setSelectionRange(nextPos, nextPos);
-				}
-			});
-		}
+		if (suggestion.kind === "file") composer.addMention(suggestion.value);
+		const inserted =
+			suggestion.kind === "command" ? `${suggestion.value} ` : "";
+		const nextValue = `${value.slice(0, activeQuery.start)}${inserted}${value.slice(activeQuery.end)}`;
+		const nextPos = activeQuery.start + inserted.length;
+		onChangeValue(
+			nextValue,
+			suggestion.kind === "session" ? suggestion.value : undefined,
+		);
+		onCaretChange(nextPos);
+		requestAnimationFrame(() => {
+			const el = textareaRef.current;
+			if (el) {
+				el.focus();
+				el.setSelectionRange(nextPos, nextPos);
+			}
+		});
 		setDismissedQueryKey(null);
 	};
 
@@ -217,7 +210,7 @@ export function useComposerSuggestions({
 		const prefix = pos > 0 && !/\s/.test(value[pos - 1] ?? "") ? " @" : "@";
 		const nextValue = `${value.slice(0, pos)}${prefix}${value.slice(pos)}`;
 		const nextPos = pos + prefix.length;
-		composer.setValue(nextValue);
+		onChangeValue(nextValue);
 		setMentionTab("file");
 		onCaretChange(nextPos);
 		setDismissedQueryKey(null);

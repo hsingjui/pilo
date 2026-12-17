@@ -1,4 +1,9 @@
 import type { PiModel, PiThinkingLevel } from "@shared/api/pi-runtime-types";
+import {
+	readChatMentionDraft,
+	writeChatMentionDraft,
+	type ChatMention,
+} from "@shared/chat/chat-mentions";
 import type { SessionMention } from "@shared/chat/session-mentions";
 import { Lock, TriangleAlert } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +20,8 @@ import { ComposerSuggestionMenu } from "./ComposerSuggestionMenu";
 import { ComposerToolbar } from "./ComposerToolbar";
 import { useComposerSuggestions } from "./use-composer-suggestions";
 import type { WebComposerController } from "./web-composer-controller";
+
+const EMPTY_SESSION_MENTIONS: ReadonlyMap<string, SessionMention> = new Map();
 
 export interface ComposerSessionOption {
 	path: string;
@@ -46,7 +53,7 @@ export function WorkspaceComposer({
 	runConfig,
 	catalog,
 	sessionMentions = [],
-	sessionMentionsMap,
+	sessionMentionsMap = EMPTY_SESSION_MENTIONS,
 	disabled,
 	readOnly = false,
 	enhanceEnabled = true,
@@ -97,8 +104,22 @@ export function WorkspaceComposer({
 		runConfigState?.thinkingLevels ?? [];
 
 	const sessionKey = target?.sessionKey ?? null;
+	const { text: draftText, references: sessionReferences } = useMemo(
+		() => readChatMentionDraft(state.value, sessionMentionsMap, "session"),
+		[state.value, sessionMentionsMap],
+	);
+	const setDraftText = (text: string, sessionToken?: string) => {
+		const session = sessionToken
+			? sessionMentionsMap.get(sessionToken)
+			: undefined;
+		const references: readonly ChatMention[] = session
+			? [...sessionReferences, { kind: "session", path: session.path, session }]
+			: sessionReferences;
+		composer.setValue(writeChatMentionDraft(references, text));
+	};
+
 	useEffect(() => {
-		setCaret(composer.state().value.length);
+		setCaret(textareaRef.current?.value.length ?? 0);
 	}, [sessionKey, composer]);
 
 	// Auto-resize textarea up to 220px, preserving 48px min-height like 10001.
@@ -111,25 +132,30 @@ export function WorkspaceComposer({
 			Math.max(96, Math.round(window.innerHeight * 0.35)),
 		);
 		el.style.height = `${Math.min(maxH, Math.max(48, el.scrollHeight))}px`;
-	}, [state.value]);
+	}, [draftText]);
 
 	const suggestions = useComposerSuggestions({
 		composer,
 		sessionKey,
 		projectId: target?.projectId ?? null,
-		value: state.value,
+		value: draftText,
 		caret,
 		focused,
 		disabled: effectiveDisabled,
 		catalogCommandsSource: catalogState?.catalog?.commands ?? [],
 		sessionMentions,
 		textareaRef,
+		onChangeValue: setDraftText,
 		onCaretChange: setCaret,
 		onFocus: () => setFocused(true),
 	});
 
-	const hasAttachments = state.images.length > 0 || state.mentions.length > 0;
-	const hasContent = state.value.trim().length > 0 || hasAttachments;
+	const hasAttachments =
+		state.images.length > 0 ||
+		state.mentions.length > 0 ||
+		sessionReferences.length > 0;
+	const hasDraftText = draftText.trim().length > 0;
+	const hasContent = hasDraftText || hasAttachments;
 	const ghostSuggestion =
 		!effectiveDisabled &&
 		!state.sending &&
@@ -141,7 +167,7 @@ export function WorkspaceComposer({
 
 	const handleTextChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
 		const nextValue = event.target.value;
-		composer.setValue(nextValue);
+		setDraftText(nextValue);
 		setCaret(event.target.selectionStart ?? nextValue.length);
 		setFocused(true);
 	};
@@ -168,11 +194,11 @@ export function WorkspaceComposer({
 			const atStart = !el || (el.selectionStart === 0 && el.selectionEnd === 0);
 			const atEnd =
 				!el ||
-				(el.selectionStart === state.value.length &&
-					el.selectionEnd === state.value.length);
+				(el.selectionStart === draftText.length &&
+					el.selectionEnd === draftText.length);
 			if (
-				(event.key === "ArrowUp" && (!state.value || atStart)) ||
-				(event.key === "ArrowDown" && (!state.value || atEnd))
+				(event.key === "ArrowUp" && (!draftText || atStart)) ||
+				(event.key === "ArrowDown" && (!draftText || atEnd))
 			) {
 				if (composer.navigateHistory(event.key === "ArrowUp" ? "up" : "down")) {
 					event.preventDefault();
@@ -313,26 +339,47 @@ export function WorkspaceComposer({
 
 				<ComposerAttachmentShelf
 					images={state.images}
-					mentions={state.mentions}
+					references={[
+						...state.mentions.map((path): ChatMention => ({
+							kind: "file",
+							path,
+						})),
+						...sessionReferences,
+					]}
 					disabled={effectiveDisabled}
 					onPreviewImage={onPreviewImage}
 					onRemoveImage={(id) => composer.removeImage(id)}
 					onOpenFile={onOpenFile}
-					onRemoveMention={(path) => composer.removeMention(path)}
+					onRemoveMention={(mention) => {
+						if (mention.kind === "file") {
+							composer.removeMention(mention.path);
+						} else {
+							composer.setValue(
+								writeChatMentionDraft(
+									sessionReferences.filter(
+										(item) => item.path !== mention.path,
+									),
+									draftText,
+								),
+							);
+							textareaRef.current?.focus();
+						}
+					}}
 				/>
 
 				{/* Textarea + inline Ghost Text suggestion adopt button (matching 10001) */}
-				{!locked || state.value.trim().length > 0 ? (
+				{!locked || hasDraftText ? (
 					<div className="relative">
 						<textarea
 							ref={textareaRef}
 							rows={1}
 							disabled={effectiveDisabled}
 							data-chat-composer-input=""
-							value={state.value}
+							aria-label={t("chat.composerPlaceholder")}
+							value={draftText}
 							onChange={handleTextChange}
 							onSelect={(e) =>
-								setCaret(e.currentTarget.selectionStart ?? state.value.length)
+								setCaret(e.currentTarget.selectionStart ?? draftText.length)
 							}
 							onFocus={() => setFocused(true)}
 							onBlur={() => setFocused(false)}
@@ -374,7 +421,7 @@ export function WorkspaceComposer({
 					sending={state.sending}
 					enhancing={state.enhancing}
 					enhanceEnabled={enhanceEnabled}
-					hasDraftText={Boolean(state.value.trim())}
+					hasDraftText={hasDraftText}
 					isRunning={isRunning}
 					sendMode={state.sendMode}
 					primaryIsStop={primaryIsStop}

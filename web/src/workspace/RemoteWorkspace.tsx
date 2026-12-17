@@ -1,5 +1,8 @@
 import { parseChatSessionKey } from "@shared/api/chat-session-key";
-import type { SessionMention } from "@shared/chat/session-mentions";
+import {
+	sessionMentionValue,
+	type SessionMention,
+} from "@shared/chat/session-mentions";
 import { userErrorMessage } from "@shared/app-error";
 import {
 	lazy,
@@ -486,6 +489,7 @@ function RemoteWorkspaceView({
 			const list: { path: string; title: string; projectName: string }[] = [];
 			const map = new Map<string, SessionMention>();
 			for (const project of appState.projects) {
+				if (project.connection.id !== activeProject?.connection.id) continue;
 				const projectLabel = projectDisplayName(project);
 				const sessions = appState.sessionIndexes[project.id]?.sessions ?? [];
 				for (const entry of sessions) {
@@ -500,7 +504,7 @@ function RemoteWorkspaceView({
 						title,
 						projectName: projectLabel,
 					});
-					map.set(entry.sessionPath, {
+					map.set(sessionMentionValue(entry.sessionPath), {
 						path: entry.sessionPath,
 						title,
 						projectId: project.id,
@@ -517,7 +521,11 @@ function RemoteWorkspaceView({
 				composerSessionMentions: list,
 				composerSessionMentionsMap: map,
 			};
-		}, [appState.projects, appState.sessionIndexes]);
+		}, [
+			activeProject?.connection.id,
+			appState.projects,
+			appState.sessionIndexes,
+		]);
 
 	const activeChatSession = useMemo(
 		() =>
