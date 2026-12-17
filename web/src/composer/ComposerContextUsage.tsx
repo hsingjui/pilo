@@ -44,7 +44,7 @@ function ContextRing({
 		<svg
 			viewBox="0 0 24 24"
 			aria-hidden="true"
-			className={`size-4 shrink-0 ${spinning ? "context-usage-update-spin" : ""}`}
+			className={`size-4 shrink-0 max-[360px]:hidden ${spinning ? "context-usage-update-spin" : ""}`}
 		>
 			<circle
 				cx="12"
@@ -180,7 +180,7 @@ export function ComposerContextUsage({
 					translate="no"
 					aria-label={label}
 					title={label}
-					className={`notranslate inline-flex h-(--pilo-ui-composer-control-size) min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs leading-snug tabular-nums transition-colors hover:bg-hover active:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 lg:min-w-7 ${toneTextClass} ${
+					className={`notranslate inline-flex h-(--pilo-ui-composer-control-size) min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs leading-snug tabular-nums transition-colors hover:bg-hover active:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 max-[360px]:px-0.5 lg:min-w-7 ${toneTextClass} ${
 						stale ? "opacity-60" : ""
 					}`}
 				>

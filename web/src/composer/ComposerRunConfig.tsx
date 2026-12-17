@@ -167,7 +167,7 @@ export function ComposerRunConfig({
 							? thinkingLabel
 							: t("chat.noReasoning"),
 				})}
-				className="notranslate -ml-1 inline-flex h-(--pilo-ui-composer-control-size) min-w-0 shrink cursor-pointer select-none items-center gap-0.5 rounded-md px-0 text-xs leading-snug font-normal text-muted-foreground transition-colors hover:bg-hover active:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50 lg:ml-0 lg:gap-1 lg:px-2"
+				className="notranslate -ml-1 inline-flex h-(--pilo-ui-composer-control-size) min-w-0 shrink cursor-pointer select-none items-center gap-0.5 overflow-hidden rounded-md px-0 text-xs leading-snug font-normal text-muted-foreground transition-colors hover:bg-hover active:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50 lg:ml-0 lg:gap-1 lg:px-2"
 				translate="no"
 			>
 				<PiLogo className="size-4 shrink-0 text-foreground" />
@@ -192,7 +192,7 @@ export function ComposerRunConfig({
 										className="h-2.5 w-8 shrink-0 rounded-full"
 									/>
 								) : (
-									<span className="shrink-0 text-muted-foreground">
+									<span className="min-w-0 truncate text-muted-foreground">
 										{thinkingLabel}
 									</span>
 								)}

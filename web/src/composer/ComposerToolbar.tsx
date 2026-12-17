@@ -117,7 +117,7 @@ export function ComposerToolbar({
 	return (
 		<div
 			data-chat-composer-toolbar=""
-			className={`flex min-w-0 items-center gap-1 pt-0.5 ${
+			className={`flex min-w-0 items-center gap-1 pt-0.5 max-[360px]:gap-0 ${
 				locked
 					? "justify-between border-t border-border/50 px-3 py-0.5"
 					: "-ml-1"
@@ -150,14 +150,12 @@ export function ComposerToolbar({
 			/>
 
 			{/* Left: + menu, combined model · thinking trigger, context usage ring */}
-			<div className="flex min-w-0 flex-1 items-center gap-0.5">
+			<div className="flex min-w-0 flex-1 items-center gap-0.5 max-[360px]:gap-0">
 				{!locked ? (
 					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
+						<DropdownMenuTrigger asChild disabled={effectiveDisabled}>
 							<button
 								type="button"
-								disabled={effectiveDisabled}
-								onPointerDown={(e) => e.preventDefault()}
 								aria-label={t("chat.addAttachment")}
 								title={t("chat.addAttachment")}
 								className="inline-flex size-(--pilo-ui-composer-control-size) shrink-0 cursor-pointer items-center justify-center rounded-md text-foreground transition-[background-color,transform] duration-[var(--dur-1)] hover:bg-hover active:scale-[0.94] active:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-40"
@@ -221,7 +219,7 @@ export function ComposerToolbar({
 
 			{/* Right: enhance prompt, send mode (running only), stop (running+text), primary circular send/stop */}
 			{!locked ? (
-				<div className="ml-auto flex shrink-0 items-center gap-0.5">
+				<div className="ml-auto flex shrink-0 items-center gap-0.5 max-[360px]:gap-0">
 					{enhanceEnabled ? (
 						enhancing ? (
 							<button
