@@ -1,7 +1,9 @@
 import {
 	cleanup,
+	computed,
 	createMotion,
 	effect,
+	linkedSignal,
 	reduceMotion,
 	signal,
 	Text,
@@ -31,15 +33,19 @@ export function CacheKeepAliveNotice(props: {
 	onPause?: () => void;
 }) {
 	const dismissed = signal(false);
-	const visible = signal(false);
 	const width = signal(0);
 	// the WebUI's 32rem container query measures the card inside its padding and border.
 	const wide = () => width() >= chatPx(512 + 24) + 2;
+	const noticeDelay = computed(
+		() =>
+			dismissed()
+				? null
+				: cacheKeepAliveNoticeDelay(props.status(), Date.now()),
+		{ equals: false },
+	);
+	const visible = linkedSignal(() => noticeDelay() === 0);
 	effect(() => {
-		const delay = dismissed()
-			? null
-			: cacheKeepAliveNoticeDelay(props.status(), Date.now());
-		visible.set(delay === 0);
+		const delay = noticeDelay();
 		if (delay === null || delay === 0) return;
 		const timer = setTimeout(() => visible.set(true), delay);
 		return () => clearTimeout(timer);

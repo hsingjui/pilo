@@ -4,6 +4,7 @@ import {
 	createMotion,
 	effect,
 	Image,
+	linkedSignal,
 	openUrl,
 	reduceMotion,
 	Scroll,
@@ -96,14 +97,12 @@ export interface ChatImageLightboxProps {
  */
 export function ChatImageLightbox(props: ChatImageLightboxProps) {
 	const toasts = AppToaster();
-	const scale = signal(MIN_SCALE);
+	const scale = linkedSignal(() => {
+		props.image();
+		return MIN_SCALE;
+	});
 	const saving = signal(false);
 	const viewport = signal({ width: 0, height: 0 });
-
-	effect(() => {
-		props.image()?.url;
-		scale.set(MIN_SCALE);
-	});
 
 	const downloadName = computed(() => {
 		const current = props.image();
@@ -178,12 +177,10 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 	const isOpen = () => props.image() !== null;
 	const titleBarArea = () => props.titleBar?.() ?? desktopTitleBar();
 	const dialog = useMountedDialog(isOpen);
-	const lastImage = signal<ChatImagePreview | null>(props.image());
-	effect(() => {
-		const next = props.image();
-		if (next) lastImage.set(next);
-	});
-	const renderedImage = () => props.image() ?? lastImage();
+	const renderedImage = computed(
+		(previous: ChatImagePreview | null | undefined) =>
+			props.image() ?? (dialog.mounted() ? (previous ?? null) : null),
+	);
 	// FLIP-style GPU scale settle when zoom steps change, avoiding layout transitions.
 	const zoomMotion = createMotion();
 	let prevScale = scale();
@@ -212,10 +209,7 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 			onOpenChange={({ open }) => {
 				if (!open) props.onClose();
 			}}
-			onClose={() => {
-				dialog.onClose();
-				if (!isOpen()) lastImage.set(null);
-			}}
+			onClose={dialog.onClose}
 			backdropClass="bg-black/80"
 			backdropStyle={{ zIndex: token("z-dialog-overlay") }}
 			class="h-full w-full flex-col bg-transparent px-4 pb-4"

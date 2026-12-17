@@ -1,9 +1,8 @@
 import {
 	computed,
-	effect,
 	type JSX,
+	linkedSignal,
 	Scroll,
-	signal,
 	Text,
 	View,
 	windowSize,
@@ -19,10 +18,10 @@ export function ChatActivityPreview(props: {
 	monospace?: boolean;
 	trigger: JSX.Element;
 }) {
-	const open = signal(false);
 	const hasText = computed(() => Boolean(props.text()));
-	effect(() => {
-		if (!hasText()) open.set(false);
+	const open = linkedSignal(() => {
+		hasText();
+		return false;
 	});
 
 	return (

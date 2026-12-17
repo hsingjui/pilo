@@ -256,8 +256,8 @@ draft only after all three builds succeed and the nsh update manifest is signed.
 Individual downloads do not have separate `.sig` files. Review the packages
 before publishing.
 
-On macOS, the shared build ad hoc signs `pilo-server`. `nsh package` ad hoc
-signs the app, and the workflow signs it again after adding the WebUI and
+On macOS, the shared build ad hoc signs `pilo-server`. `nsh package --sign -`
+ad hoc signs the app, and the workflow signs it again after adding the WebUI and
 runtimes, before creating the DMG and the update tarball. The app is not
 notarized.
 
@@ -334,7 +334,7 @@ desktop app and stage the WebUI, runtimes, and CLI before signing:
 ```bash
 pnpm build:web
 node scripts/verify-react-webui.mjs
-nsh package --target macos --app-version "$VERSION" --out .nsh/release
+nsh package --target macos --sign - --app-version "$VERSION" --out .nsh/release
 app_resources=.nsh/release/Pilo.app/Contents/Resources # .nsh/release/Pilo elsewhere
 cp -R dist "$app_resources/webui"
 bash scripts/stage-pilo-cli.sh "$app_resources" "$(jq -r .id nsh.json)" "$VERSION"

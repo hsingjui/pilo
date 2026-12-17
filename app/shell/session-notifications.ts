@@ -103,7 +103,7 @@ export function connectSessionNotifications(
 		if (state.status.type !== "ready") return;
 		const { projectId } = target;
 		if (!state.projects.some((project) => project.id === projectId)) {
-			requested.set(null);
+			untracked(() => requested.set(null));
 			return;
 		}
 		const index = state.sessionIndexes[projectId];
@@ -132,9 +132,9 @@ export function connectSessionNotifications(
 			options?.extensionUi?.hasPending(target.sessionKey);
 		if (session || openDraft) {
 			const sessionPath = session?.sessionPath;
-			requested.set(null);
 			loading = null;
 			untracked(() => {
+				requested.set(null);
 				options?.onSelectTarget?.(projectId);
 				if (sessionPath) store.selectSession(projectId, sessionPath);
 				else if (sessionId) store.selectDraft(projectId, sessionId);
@@ -147,7 +147,7 @@ export function connectSessionNotifications(
 			return;
 		}
 		// Another index refresh can supersede our load. Wait for its result too.
-		if (index?.status !== "loading") requested.set(null);
+		if (index?.status !== "loading") untracked(() => requested.set(null));
 	});
 
 	const canNotify = (projectId: string) => {

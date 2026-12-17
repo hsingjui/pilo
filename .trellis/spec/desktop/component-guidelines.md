@@ -12,6 +12,8 @@
 - 封装 `nsh/base` 行为，采用原生 props（`class`、`onPress`），不套用 React/DOM 的 `className` 或 `asChild`。
 - 调用者持有业务状态、文案与生命周期；基础组件只处理原生行为和外观。状态使用 nsh signal，见 `desktop/tests/ui-tabs-fixture.tsx`。
 - nsh 的 `computed()` 创建时就会求值。类字段中的 `computed` 必须放在首次求值所需的字段之后，也要检查回调间接调用的方法；例如 `ChatTranscriptStore.state` 通过 `displayed()` 读取 `abortUnconfirmed`，所以该信号必须先初始化。
+- nsh 0.10 的 `computed` 有异步重载。同步回调要读取上一次结果时，显式标注参数为 `T | undefined`（见 `app/chat/chat-messages.tsx`）；返回含字面量的对象时，可标注回调返回类型（见 `app/chat/chat-markdown.tsx`）。
+- nsh 0.10 的 debug 宿主对每个在 tracked `effect` 中被写入的 signal 报警一次，即使新旧值相等。派生值用 `computed`；需要在源变化时重置、又允许用户或计时器写入的值用 `linkedSignal`（如 `app/chat/chat-message-list.tsx` 的加载骨架）。这类状态的 `effect` 只负责定时器或请求的启停；读取触发条件后，才用 `untracked` 启动确实需要同步写入的外部操作（如 `app/shell/sidebar-project-section.tsx` 的会话索引加载），不要用它包住普通的派生赋值。
 - 外观沿用共享主题 token；复合样式和主题切换方式见[主题与资源](./theme-and-assets.md#theme-token)。
 - `transition-[opacity,background-color]` 在 nsh 会报 `unknown class`。需要同时过渡这两个属性时，用 `style={{ transitionProperty: "opacity, background-color" }}`，时长仍可用 `duration-100` 等类名。
 - 图标作为 children 组合；未标注的 Icon 为装饰，纯图标控件需要控件可读名称。前景色继承实现见 `desktop/ui/foreground.ts`、`desktop/ui/icon.tsx`。

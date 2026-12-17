@@ -43,7 +43,7 @@ export function ChatTodoCapsule(props: {
 	running: () => boolean;
 }) {
 	const dismissed = signal<string | null>(null);
-	const snapshot = computed<TodoSnapshot | null>((previous) => {
+	const snapshot = computed((previous: TodoSnapshot | null | undefined) => {
 		const { sessionKey, status, conversation, historyPrefix } =
 			props.transcript();
 		if (

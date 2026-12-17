@@ -137,6 +137,11 @@ export function ConnectionsPane(props: ConnectionsPaneProps) {
 	const wslLoadFailed = signal(false);
 	const sshLoadFailed = signal(false);
 	const removing = signal<ManagedConnection | null>(null);
+	const lastRemoving = signal<ManagedConnection | null>(null);
+	const requestRemoval = (connection: ManagedConnection) => {
+		lastRemoving.set(connection);
+		removing.set(connection);
+	};
 	const editingHost = signal<{
 		host: HostEntry;
 		proxyMode: RemoteHostProxy["mode"] | "direct";
@@ -399,7 +404,7 @@ export function ConnectionsPane(props: ConnectionsPaneProps) {
 				onConfigure={
 					editable ? () => configureDialog.openSettings(connection) : undefined
 				}
-				onRemove={editable ? () => removing.set(connection) : undefined}
+				onRemove={editable ? () => requestRemoval(connection) : undefined}
 			/>
 		);
 	};
@@ -446,7 +451,7 @@ export function ConnectionsPane(props: ConnectionsPaneProps) {
 				}
 				onTest={editable ? () => void testConnection(connection) : undefined}
 				onEdit={editable ? () => void sshEditor.openEdit(info) : undefined}
-				onRemove={editable ? () => removing.set(connection) : undefined}
+				onRemove={editable ? () => requestRemoval(connection) : undefined}
 			/>
 		);
 	};
@@ -477,7 +482,7 @@ export function ConnectionsPane(props: ConnectionsPaneProps) {
 					editError.set(null);
 					editingHost.set({ host, proxyMode: mode });
 				}}
-				onRemove={() => removing.set(host)}
+				onRemove={() => requestRemoval(host)}
 				actions={
 					host.session ? (
 						<SettingsIconButton
@@ -611,11 +616,6 @@ export function ConnectionsPane(props: ConnectionsPaneProps) {
 		);
 	};
 
-	const lastRemoving = signal<ManagedConnection | null>(null);
-	effect(() => {
-		const next = removing();
-		if (next) lastRemoving.set(next);
-	});
 	const removeDialog = () => {
 		const active = removing();
 		const connection = active ?? lastRemoving();

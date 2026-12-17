@@ -2,6 +2,7 @@ import {
 	type Accessor,
 	computed,
 	effect,
+	linkedSignal,
 	signal,
 	Text,
 	token,
@@ -81,8 +82,14 @@ export function CommandPalette(props: CommandPaletteProps) {
 	const dialog = useMountedDialog(isOpen);
 	const { store } = props;
 	const query = signal("");
-	const content = signal<ContentResult[]>([]);
-	const searching = signal(false);
+	const searchEnabled = () =>
+		query().trim().length >= 2 && !!props.searchSessions;
+	const canSearch = computed(searchEnabled);
+	const content = linkedSignal<ContentResult[]>(() => {
+		canSearch();
+		return [];
+	});
+	const searching = linkedSignal(searchEnabled);
 	let request = 0;
 	// Project scans run one at a time to bound the load, as in the WebUI.
 	let queue: Promise<void> = Promise.resolve();
@@ -99,7 +106,6 @@ export function CommandPalette(props: CommandPaletteProps) {
 		untracked(() => {
 			query.set("");
 			content.set([]);
-			searching.set(false);
 			request += 1;
 			const { projects, sessionIndexes } = store.state();
 			for (const project of projects) {
@@ -341,12 +347,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 	effect(() => {
 		const value = query().trim();
 		const ticket = ++request;
-		if (value.length < 2 || !props.searchSessions) {
-			content.set([]);
-			searching.set(false);
-			return;
-		}
-		searching.set(true);
+		if (value.length < 2 || !props.searchSessions) return;
 		const timer = setTimeout(() => {
 			const searchSessions = props.searchSessions;
 			queue = queue.then(async () => {

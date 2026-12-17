@@ -197,7 +197,14 @@ export function AppShell(props: AppShellProps) {
 	const appShortcutBindings = signal<
 		Partial<Record<ShortcutCommandId, AppShortcutBinding>>
 	>({});
-	const composerFocused = signal(false);
+	const composerInputFocused = signal(false);
+	const composerEditing = computed(
+		() =>
+			composerInputFocused() &&
+			composer.target() !== null &&
+			!composer.readOnly() &&
+			props.runConfig?.state()?.headerMissing !== true,
+	);
 	const composerComposing = computed(() => composer.state().composing);
 	const registeredShortcuts = computed<Partial<KeyboardShortcutMap>>(() =>
 		Object.fromEntries(
@@ -251,16 +258,12 @@ export function AppShell(props: AppShellProps) {
 	const collapsed = sidebarLayout.collapsed;
 	// The expand button fades in once the sidebar has collapsed, and out as
 	// it opens, as the WebUI header's button does.
-	const expandMounted = signal(false);
-	const expandVisible = signal(false);
+	const expandShown = signal(false);
+	const expandMounted = () => collapsed() || expandShown();
+	const expandVisible = () => collapsed() && expandShown();
 	effect(() => {
-		if (collapsed()) {
-			expandMounted.set(true);
-			const timer = setTimeout(() => expandVisible.set(true), 0);
-			return () => clearTimeout(timer);
-		}
-		expandVisible.set(false);
-		const timer = setTimeout(() => expandMounted.set(false), 200);
+		const show = collapsed();
+		const timer = setTimeout(() => expandShown.set(show), show ? 0 : 200);
 		return () => clearTimeout(timer);
 	});
 	const narrowConversation = signal(false);
@@ -525,9 +528,9 @@ export function AppShell(props: AppShellProps) {
 	};
 	// Only the chat editor yields its own bindings to the app shortcuts.
 	effect(() => {
-		const overFocused = composerFocused();
+		const overFocused = composerEditing();
 		if (modalOpen() || (overFocused && composerComposing())) {
-			appShortcutBindings.set({});
+			untracked(() => appShortcutBindings.set({}));
 			return;
 		}
 		const map = shortcuts();
@@ -567,7 +570,8 @@ export function AppShell(props: AppShellProps) {
 			bind("cycle-model", () => cycleModel(false));
 			bind("cycle-scoped-model", () => cycleModel(true));
 		}
-		appShortcutBindings.set(bound);
+		// Publish only the shortcuts the native keymap accepted.
+		untracked(() => appShortcutBindings.set(bound));
 	});
 	const client = props.settings;
 	const remoteStatus =
@@ -1076,7 +1080,7 @@ export function AppShell(props: AppShellProps) {
 													store={composer}
 													assistance={assistance}
 													shortcuts={sessionShortcuts}
-													onInputFocusChange={composerFocused.set}
+													inputFocused={composerInputFocused}
 													focusRequest={focusRequest}
 													sendShortcut={() =>
 														store.state().preferences?.values

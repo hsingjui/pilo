@@ -14,9 +14,12 @@ export function createSessionAgeClock(visible: Accessor<boolean> = () => true) {
 	effect(() => {
 		if (!visible()) return;
 		const tick = () => now.set(Date.now());
-		tick();
+		const firstTick = setTimeout(tick, 0);
 		const timer = setInterval(tick, 15_000);
-		return () => clearInterval(timer);
+		return () => {
+			clearTimeout(firstTick);
+			clearInterval(timer);
+		};
 	});
 	return now;
 }

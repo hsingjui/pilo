@@ -178,15 +178,11 @@ function FilePreviewPanel(props: {
 		if (!visible) return;
 		if (navToken === lastNavToken) return;
 		lastNavToken = navToken;
-		if (isMarkdown) {
+		untracked(() => {
 			const wantSource = range !== undefined;
-			if (untracked(showSource) !== wantSource) {
-				showSource.set(wantSource);
-			}
-		}
-		if (range) {
-			untracked(() => revealTargetLine(editorRef, range, navToken));
-		}
+			if (isMarkdown && showSource() !== wantSource) showSource.set(wantSource);
+			if (range) revealTargetLine(editorRef, range, navToken);
+		});
 	});
 
 	const decorations = computed(() =>

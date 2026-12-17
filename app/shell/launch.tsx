@@ -15,7 +15,7 @@ import {
 	createNativeHostClient,
 	type NativeHostBackend,
 } from "../client/native-transport";
-import { setHostPerspective } from "../hosts/host-perspective";
+import { setHostPerspectiveSource } from "../hosts/host-perspective";
 import {
 	HostRegistry,
 	type RemoteHostCredentials,
@@ -127,6 +127,17 @@ export async function launch(
 		}),
 	]);
 	const loadedSettings = new WeakSet<HostSession>([local]);
+	setHostPerspectiveSource(
+		computed(() => {
+			const session = registry.activeSession();
+			if (session.kind === "local") return null;
+			const record = registry.record(session.hostId);
+			return {
+				remoteName: registry.displayName(session.hostId) ?? session.hostId,
+				platform: record?.platform ?? "linux",
+			};
+		}),
+	);
 	const showShell = computed(() => {
 		const { themeSettings, status } = registry.activeSession().store.state();
 		return (
@@ -209,18 +220,6 @@ export async function launch(
 				}
 			});
 		}
-		effect(() => {
-			const session = registry.activeSession();
-			if (session.kind === "local") {
-				setHostPerspective(null);
-				return;
-			}
-			const record = registry.record(session.hostId);
-			setHostPerspective({
-				remoteName: registry.displayName(session.hostId) ?? session.hostId,
-				platform: record?.platform ?? "linux",
-			});
-		});
 		// A Host that revoked this device or runs an incompatible Pilo says so once.
 		const told = new Map<string, string>();
 		effect(() => {

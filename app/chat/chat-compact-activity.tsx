@@ -414,9 +414,13 @@ export function ChatCompactWorkHeader(props: {
 			startedAtMs() === undefined
 		)
 			return;
-		now.set(performance.now());
-		const timer = setInterval(() => now.set(performance.now()), 1_000);
-		return () => clearInterval(timer);
+		const tick = () => now.set(performance.now());
+		const firstTick = setTimeout(tick, 0);
+		const timer = setInterval(tick, 1_000);
+		return () => {
+			clearTimeout(firstTick);
+			clearInterval(timer);
+		};
 	});
 	const title = computed(() => {
 		if (!props.preferences().showWorkDuration) return t("chat.workActivity");

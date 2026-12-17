@@ -1,4 +1,4 @@
-import { platform, signal } from "nsh";
+import { type Accessor, platform, signal } from "nsh";
 
 /**
  * The Host whose Connections, Projects and Sessions the window shows: the
@@ -17,18 +17,20 @@ const LOCAL_PERSPECTIVE: HostPerspective = {
 	platform: platform.os,
 };
 
-const current = signal<HostPerspective>(LOCAL_PERSPECTIVE);
+const source = signal<Accessor<HostPerspective | null>>(() => null);
 
 /** The shown Host's perspective (reactive). */
 export function hostPerspective(): HostPerspective {
-	return current();
+	return source()() ?? LOCAL_PERSPECTIVE;
 }
 
-export function setHostPerspective(next: HostPerspective | null): void {
-	current.set(next ?? LOCAL_PERSPECTIVE);
+export function setHostPerspectiveSource(
+	read: Accessor<HostPerspective | null>,
+): void {
+	source.set(read);
 }
 
 /** Whether the shown Host runs on Windows, where WSL connections exist. */
 export function hostSupportsWsl(): boolean {
-	return current().platform === "windows";
+	return hostPerspective().platform === "windows";
 }

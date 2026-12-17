@@ -406,7 +406,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 					onViewableItemsChange={reportVisible}
 				>
 					{(item, index) => {
-						const message = computed<ChatMessage>((previous) => {
+						const message = computed((previous: ChatMessage | undefined) => {
 							const row = item();
 							// Keep showing the last message until a removed cell is recycled.
 							if (typeof row !== "number") return row;

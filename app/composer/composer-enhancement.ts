@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal } from "nsh";
+import { cleanup, computed, effect, linkedSignal } from "nsh";
 
 import { userErrorMessage } from "@shared/app-error";
 import {
@@ -20,9 +20,17 @@ export function createComposerEnhancement(
 	},
 ) {
 	const toasts = AppToaster();
-	const enhancing = signal(false);
-	const undo = signal<{ previous: string; revision: number } | null>(null);
 	const targetKey = computed(() => store.target()?.sessionKey ?? null);
+	const enhancing = linkedSignal(() => {
+		targetKey();
+		return false;
+	});
+	const undo = linkedSignal<{ previous: string; revision: number } | null>(
+		() => {
+			targetKey();
+			return null;
+		},
+	);
 	let requestId = 0;
 	const cancel = () => {
 		requestId++;
@@ -30,8 +38,7 @@ export function createComposerEnhancement(
 	};
 	effect(() => {
 		targetKey();
-		cancel();
-		undo.set(null);
+		requestId++;
 	});
 	cleanup(() => {
 		requestId++;

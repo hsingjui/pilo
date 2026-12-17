@@ -114,7 +114,9 @@ export function createComposerAssistance(
 		const target = savedTarget();
 		savedRefresh();
 		indexedFingerprint();
-		saved.set(null);
+		untracked(() => {
+			if (saved() !== null) saved.set(null);
+		});
 		if (external() || !target || !connected()) return;
 		const read = (retry: boolean) => {
 			if (savedReads !== id) return;
@@ -188,10 +190,12 @@ export function createComposerAssistance(
 		const selected = selection();
 		if (usesSaved(selected.sessionKey)) return;
 		const settings = nextSettings();
-		cache.update(
-			selected,
-			settings?.connectionId === selected.connectionId ? settings : null,
-			false,
+		untracked(() =>
+			cache.update(
+				selected,
+				settings?.connectionId === selected.connectionId ? settings : null,
+				false,
+			),
 		);
 	};
 	const result = computed(() => {
@@ -297,13 +301,18 @@ export function createComposerAssistance(
 				else resync();
 			});
 	if (remoteStream) {
-		effect(() => cache.setTransport(client, undefined, connected()));
+		effect(() => {
+			const online = connected();
+			untracked(() => cache.setTransport(client, undefined, online));
+		});
 		let previousLifecycle = untracked(lifecycle);
 		effect(() => {
 			const current = lifecycle();
 			if (current === "active" && previousLifecycle !== current) {
-				untracked(refreshSettings);
-				refreshSaved();
+				untracked(() => {
+					refreshSettings();
+					refreshSaved();
+				});
 			}
 			previousLifecycle = current;
 		});

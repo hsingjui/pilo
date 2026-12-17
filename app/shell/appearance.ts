@@ -223,7 +223,7 @@ export function followSavedAppearance(
 	);
 	const theme = computed(() => state().themeSettings);
 	const schemeOverride = options?.schemeOverride;
-	const effectiveTheme = computed<StartupTheme | null>(() => {
+	const effectiveTheme = computed((): StartupTheme | null => {
 		const settings = theme();
 		const override = schemeOverride?.();
 		if (!override) return settings;
@@ -248,7 +248,7 @@ export function followSavedAppearance(
 	effect(() => {
 		const savedLocale = locale();
 		if (savedLocale && savedLocale !== untracked(appLocale))
-			setAppLocale(savedLocale);
+			untracked(() => setAppLocale(savedLocale));
 	});
 	const themeInputs = computed(
 		() =>
@@ -266,7 +266,7 @@ export function followSavedAppearance(
 	effect(() => {
 		const next = themeInputs();
 		if (next === applied) return;
-		showTheme(...next);
+		untracked(() => showTheme(...next));
 		applied = next;
 	});
 }

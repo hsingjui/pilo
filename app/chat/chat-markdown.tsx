@@ -3,6 +3,7 @@ import {
 	computed,
 	effect,
 	Image,
+	linkedSignal,
 	openUrl,
 	reduceMotion,
 	signal,
@@ -149,7 +150,7 @@ function ChatMarkdownMath(props: {
 	scale: () => number;
 	textClass?: string;
 }) {
-	const document = computed<TextViewDocument>(() => {
+	const document = computed((): TextViewDocument => {
 		const { tex, display } = props.formula;
 		const command =
 			MATH_SIZE_COMMANDS[props.scale()] ??
@@ -269,14 +270,19 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 	const textKey = computed(() => props.textKey?.());
 	const isStreaming = computed(() => props.streaming?.() ?? false);
 	const smoothBuffer = createStreamingTextBuffer();
-	const displayedText = signal(
-		smoothBuffer.sync({
-			text: untracked(props.text),
-			streaming: untracked(isStreaming),
-			key: untracked(textKey),
-			enabled: !untracked(reduceMotion),
-		}).text,
-	);
+	let lastFlushKey = untracked(() => props.flushKey?.());
+	const syncedText = computed(() => {
+		const flushKey = props.flushKey?.();
+		const next = smoothBuffer.sync({
+			text: props.text(),
+			streaming: isStreaming(),
+			key: textKey(),
+			enabled: !reduceMotion() && flushKey === lastFlushKey,
+		});
+		lastFlushKey = flushKey;
+		return next;
+	});
+	const displayedText = linkedSignal(() => syncedText().text);
 	let smoothFrame: number | undefined;
 	let disposed = false;
 	const cancelSmoothFrame = () => {
@@ -294,18 +300,8 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 			if (next.pending) scheduleSmoothFrame();
 		});
 	};
-	let lastFlushKey = untracked(() => props.flushKey?.());
 	effect(() => {
-		const flushKey = props.flushKey?.();
-		const next = smoothBuffer.sync({
-			text: props.text(),
-			streaming: isStreaming(),
-			key: textKey(),
-			enabled: !reduceMotion() && flushKey === lastFlushKey,
-		});
-		lastFlushKey = flushKey;
-		displayedText.set(next.text);
-		if (next.pending) {
+		if (syncedText().pending) {
 			scheduleSmoothFrame();
 		} else {
 			cancelSmoothFrame();

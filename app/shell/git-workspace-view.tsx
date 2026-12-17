@@ -417,10 +417,12 @@ function GitWorkspacePanel(props: {
 		const currentRevision = revision();
 		if (!isVisible) return;
 		let cancelled = false;
-		refreshingStatus.set(true);
-		if (!untracked(snapshot)) loading.set(true);
-		error.set(null);
-		void untracked(() => props.git.getProjectGitStatus(props.projectId))
+		void untracked(() => {
+			refreshingStatus.set(true);
+			if (!snapshot()) loading.set(true);
+			error.set(null);
+			return props.git.getProjectGitStatus(props.projectId);
+		})
 			.then((next) => {
 				if (cancelled) return;
 				const firstLoad = !untracked(snapshot);
@@ -445,7 +447,7 @@ function GitWorkspacePanel(props: {
 			});
 		return () => {
 			cancelled = true;
-			refreshingStatus.set(false);
+			untracked(() => refreshingStatus.set(false));
 		};
 	});
 

@@ -246,14 +246,15 @@ export function toastMotionProps(): {
  * clearing it in `onClose` so closing dialogs never flash empty.
  */
 export function useMountedDialog(open: Accessor<boolean>) {
-	const mounted = signal(untracked(open));
-	effect(() => {
-		if (open()) mounted.set(true);
+	const openCycle = computed((previous: number | undefined) => {
+		const cycle = previous ?? 0;
+		return open() ? cycle + 1 : cycle;
 	});
+	const closedCycle = signal(0);
 	return {
-		mounted,
+		mounted: computed(() => openCycle() !== closedCycle()),
 		onClose: () => {
-			if (!open()) mounted.set(false);
+			if (!open()) closedCycle.set(openCycle());
 		},
 	};
 }
@@ -270,39 +271,30 @@ export function useMountedCollapsible(
 	open: Accessor<boolean>,
 	key?: Accessor<string>,
 ): Accessor<boolean> {
-	const keptKey = signal<string | boolean>(
-		untracked(open) ? (key ? untracked(key) : true) : false,
+	type OpenCycle = { key: string | true };
+	const closedCycle = signal<OpenCycle | undefined>(undefined);
+	const retained = computed<OpenCycle | undefined>(
+		(previous: OpenCycle | undefined) => {
+			const currentKey: OpenCycle["key"] = key ? key() : true;
+			if (open())
+				return previous?.key === currentKey ? previous : { key: currentKey };
+			return !reduceMotion() &&
+				previous?.key === currentKey &&
+				previous !== closedCycle()
+				? previous
+				: undefined;
+		},
 	);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-
-	const clearTimer = () => {
-		if (timer !== undefined) {
-			clearTimeout(timer);
-			timer = undefined;
-		}
-	};
-
 	effect(() => {
-		const isOpen = open();
-		const currentKey = key ? key() : true;
-		clearTimer();
-
-		if (isOpen) {
-			keptKey.set(currentKey);
-			return;
-		}
-		if (reduceMotion() || untracked(keptKey) !== currentKey) {
-			keptKey.set(false);
-			return;
-		}
-		timer = setTimeout(() => {
-			timer = undefined;
-			if (!untracked(open)) keptKey.set(false);
+		if (open()) return;
+		const cycle = retained();
+		if (!cycle) return;
+		const timer = setTimeout(() => {
+			if (!open() && retained() === cycle) closedCycle.set(cycle);
 		}, COLLAPSIBLE_UNMOUNT_DELAY_MS);
+		return () => clearTimeout(timer);
 	});
-
-	cleanup(clearTimer);
-	return computed(() => open() || keptKey() === (key ? key() : true));
+	return computed(() => retained() !== undefined);
 }
 
 /**

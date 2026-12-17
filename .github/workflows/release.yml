@@ -23,7 +23,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  NSH_VERSION: "0.9.0"
+  NSH_VERSION: "0.10.0"
 
 jobs:
   preflight:
@@ -223,7 +223,11 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "$NSH_MANIFEST" > nsh.json
-          nsh package --target "$TARGET" --app-version "$VERSION" --out .nsh/release
+          sign_args=()
+          if [[ "$TARGET" == "macos" ]]; then
+            sign_args=(--sign -)
+          fi
+          nsh package --target "$TARGET" --app-version "$VERSION" --out .nsh/release "${sign_args[@]}"
 
       - name: Stage app resources
         shell: bash

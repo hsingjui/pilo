@@ -10,7 +10,9 @@ import {
 	computed,
 	createMotion,
 	effect,
+	linkedSignal,
 	reduceMotion,
+	type Signal,
 	signal,
 	token,
 	untracked,
@@ -188,7 +190,8 @@ export interface ChatComposerProps {
 	assistance?: ComposerAssistance;
 	/** Null suspends session shortcuts while a dialog or command palette is open. */
 	shortcuts?: () => KeyboardShortcutMap | null;
-	onInputFocusChange?: (focused: boolean) => void;
+	/** Optional shared native focus state for app shortcuts. */
+	inputFocused?: Signal<boolean>;
 	/** Focus the matching editor once, when its chat is visible. */
 	focusRequest?: { sessionKey: () => string | null; handled: () => void };
 	/** The configured submit shortcut; Enter submits by default. */
@@ -209,10 +212,9 @@ export function ChatComposer(props: ChatComposerProps) {
 	const readingFont = ChatReadingFont();
 	const surfaceWidth = signal(0);
 	const toolbarWidth = signal(0);
-	const index = signal(0);
-	const dismissedQuery = signal<string | null>(null);
 	const contentHeight = signal(0);
-	const focused = signal(false);
+	const focused = props.inputFocused ?? signal(false);
+	if (props.inputFocused) cleanup(() => focused.set(false));
 	const focusShortcutLabels = signal<string[]>([]);
 	const surface = signal<ViewRef | undefined>(undefined);
 	const activeSuggestion = signal<RichSuggestionMatch | null>(null);
@@ -228,13 +230,10 @@ export function ChatComposer(props: ChatComposerProps) {
 	const running = computed(() => store.running());
 	// 会话空闲时复位一次性 `send_now`。
 	effect(() => {
-		if (!running()) store.resetTransientSendMode();
+		if (!running() && state().sendMode === "send_now") {
+			untracked(() => store.resetTransientSendMode());
+		}
 	});
-	const onInputFocusChange = props.onInputFocusChange;
-	if (onInputFocusChange) {
-		effect(() => onInputFocusChange(editing()));
-		cleanup(() => onInputFocusChange(false));
-	}
 	const modEnter = () => (props.sendShortcut?.() ?? "enter") === "mod-enter";
 	const hasContent = () =>
 		state().value.trim().length > 0 || state().images.length > 0;
@@ -252,6 +251,11 @@ export function ChatComposer(props: ChatComposerProps) {
 			previous?.docRange.from === next?.docRange.from &&
 			previous?.docRange.to === next?.docRange.to,
 	});
+	const hasQuery = computed(() => query() !== null);
+	const dismissedQuery = linkedSignal<string | null>(() => {
+		hasQuery();
+		return null;
+	});
 	const queryKey = () => {
 		const active = query();
 		return active
@@ -262,11 +266,14 @@ export function ChatComposer(props: ChatComposerProps) {
 
 	// The `@` menu's tab, and whether the keys move along the tabs or the
 	// rows, for the `@` they were set at: React's `mentionNavigation`.
-	const mentionNavigation = signal<{
+	const mentionNavigation = linkedSignal<{
 		start: number;
 		tab: MentionTab;
 		categoryFocused: boolean;
-	} | null>(null);
+	} | null>(() => {
+		hasQuery();
+		return null;
+	});
 	const mentionAtQuery = () => {
 		const active = query();
 		const navigation = mentionNavigation();
@@ -310,6 +317,10 @@ export function ChatComposer(props: ChatComposerProps) {
 		return candidates.filter(matches).slice(0, FILE_SUGGESTION_LIMIT);
 	};
 
+	const index = linkedSignal(() => {
+		items();
+		return 0;
+	});
 	const changeMentionTab = (tab: MentionTab) => {
 		const active = query();
 		if (active?.trigger !== "@") return;
@@ -336,17 +347,6 @@ export function ChatComposer(props: ChatComposerProps) {
 	const canPickSuggestion = () => menuOpen() && items().length > 0;
 
 	effect(() => {
-		items();
-		index.set(0);
-	});
-	effect(() => {
-		if (!query()) {
-			dismissedQuery.set(null);
-			mentionNavigation.set(null);
-		}
-	});
-
-	effect(() => {
 		const shortcut = props.shortcuts?.()?.["focus-composer"];
 		const binding =
 			shortcut && store.target() && !(focused() && composing())
@@ -359,8 +359,10 @@ export function ChatComposer(props: ChatComposerProps) {
 				: undefined;
 		const isMac = platform.os === "macos";
 		const normalized = binding && normalizeKeyboardShortcut(shortcut, isMac);
-		focusShortcutLabels.set(
-			normalized ? formatKeyboardShortcutLabels(normalized, isMac) : [],
+		untracked(() =>
+			focusShortcutLabels.set(
+				normalized ? formatKeyboardShortcutLabels(normalized, isMac) : [],
+			),
 		);
 		if (binding) cleanup(binding.dispose);
 	});
@@ -381,7 +383,7 @@ export function ChatComposer(props: ChatComposerProps) {
 	effect(() => {
 		const active = query();
 		if (active?.trigger !== "@" || !store.target()) {
-			store.clearFileSuggestions();
+			untracked(() => store.clearFileSuggestions());
 			return;
 		}
 		const timer = setTimeout(() => {
@@ -801,7 +803,7 @@ export function ChatComposer(props: ChatComposerProps) {
 						}}
 						onSuggestionChange={(match) => activeSuggestion.set(match)}
 						onContentHeightChange={(height) => contentHeight.set(height)}
-						onFocusChange={(isFocused) => focused.set(isFocused)}
+						onFocusChange={focused.set}
 						onCompositionChange={(composing) => store.setComposing(composing)}
 						onSubmit={submit}
 						onMenuKey={handleMenuKey}

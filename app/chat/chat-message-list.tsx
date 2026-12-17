@@ -4,9 +4,9 @@ import {
 	createMotion,
 	effect,
 	type JSX,
+	linkedSignal,
 	type ListSlot,
 	reduceMotion,
-	signal,
 	Text,
 	untracked,
 	View,
@@ -207,13 +207,16 @@ export function ChatMessageList(props: ChatMessageListProps) {
 			(current.conversation?.messages.length ?? 0);
 		return chatListView(current, count);
 	});
-	const showLoadingSkeleton = signal(false);
+	// Track the session as well as the view to restart the delay on a switch.
+	const loadingSession = computed(() =>
+		view() === "loading" ? sessionKey() : undefined,
+	);
+	const showLoadingSkeleton = linkedSignal(() => {
+		loadingSession();
+		return false;
+	});
 	effect(() => {
-		const currentView = view();
-		// Track session switches so switching between loading chats restarts the delay.
-		sessionKey();
-		showLoadingSkeleton.set(false);
-		if (currentView !== "loading") return;
+		if (loadingSession() === undefined) return;
 		const timer = setTimeout(() => {
 			showLoadingSkeleton.set(true);
 		}, SKELETON_DELAY_MS);

@@ -143,9 +143,10 @@ export function ProjectSection(props: {
 	effect(() => {
 		if (!settings.loaded() || collapsed()) return;
 		const projectId = id();
-		if (!untracked(() => store.state().sessionIndexes[projectId])) {
-			void store.loadSessions(projectId);
-		}
+		untracked(() => {
+			if (!store.state().sessionIndexes[projectId])
+				void store.loadSessions(projectId);
+		});
 	});
 	const toggle = () => {
 		const expand = collapsed();

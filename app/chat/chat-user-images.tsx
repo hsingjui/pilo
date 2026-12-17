@@ -4,6 +4,7 @@ import {
 	createMotion,
 	effect,
 	Image,
+	linkedSignal,
 	reduceMotion,
 	signal,
 	Text,
@@ -47,25 +48,25 @@ export function ChatUserImage(props: {
 	inline?: { index: number; name: string; font: ChatReadingFont };
 }) {
 	const media = ChatMediaActions();
-	const state = signal<ImageState>({ type: "loading" });
 	const attempt = signal(0);
+	const read = media.readUserImage;
 	const identity = computed(() => {
 		const image = props.image();
 		return `${image.source ?? "history"}\0${image.id}\0${image.mimeType}`;
 	});
 	const label = () =>
 		props.inline?.name || props.image().name || t("chat.image");
+	const state = linkedSignal<ImageState>(() => {
+		identity();
+		attempt();
+		return read ? { type: "loading" } : { type: "error" };
+	});
 	effect(() => {
+		if (!read) return;
 		identity();
 		attempt();
 		const image = untracked(props.image);
-		const read = media.readUserImage;
-		if (!read) {
-			state.set({ type: "error" });
-			return;
-		}
 		let live = true;
-		state.set({ type: "loading" });
 		read(image).then(
 			(url) => live && state.set({ type: "ready", url }),
 			() => live && state.set({ type: "error" }),
