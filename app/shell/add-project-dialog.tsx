@@ -1,6 +1,8 @@
 import {
 	computed,
 	effect,
+	type InputRef,
+	linkedSignal,
 	Scroll,
 	type Signal,
 	signal,
@@ -68,7 +70,6 @@ export function AddProjectDialog(props: {
 	projects?: () => readonly Project[];
 }) {
 	const connections = signal<Connection[]>([]);
-	const connection = signal<Connection | null>(null);
 	const path = signal("");
 	const busy = signal(false);
 	const picking = signal(false);
@@ -78,6 +79,18 @@ export function AddProjectDialog(props: {
 	const filter = signal("");
 	const loadingEntries = signal(false);
 	const error = signal<string | null>(null);
+	// Reset on opening, without replacing the form during the close animation.
+	const openCycle = computed(
+		(previous: number | undefined) => (previous ?? 0) + (props.open() ? 1 : 0),
+	);
+	// Undefined is pending; null means the request finished without a connection.
+	const connection = linkedSignal<Connection | null | undefined>(() => {
+		openCycle();
+		return undefined;
+	});
+	const connectionsReady = () => connection() !== undefined;
+	const canFocusPath = computed(() => Boolean(connection()));
+	let pathInput: InputRef | undefined;
 
 	const isLocal = () => connection()?.kind.type === "local";
 	const useLocalPicker = () => isLocal() && !props.browseHostLocal;
@@ -93,12 +106,7 @@ export function AddProjectDialog(props: {
 		);
 	});
 
-	effect(() => {
-		if (!props.open()) return;
-		const connectionId = untracked(props.connectionId);
-		const version = openVersion;
-		connections.set([]);
-		connection.set(null);
+	const resetForm = () => {
 		path.set("");
 		busy.set(false);
 		picking.set(false);
@@ -107,10 +115,16 @@ export function AddProjectDialog(props: {
 		entries.set([]);
 		filter.set("");
 		loadingEntries.set(false);
-		error.set(null);
+	};
+
+	effect(() => {
+		if (!props.open()) return;
+		const connectionId = untracked(props.connectionId);
+		const version = openVersion;
 		void props.api.listConnections().then(
 			(listed) => {
-				if (version !== openVersion) return;
+				if (version !== openVersion || !props.open()) return;
+				resetForm();
 				connections.set(listed);
 				const target =
 					listed.find((entry) =>
@@ -118,17 +132,26 @@ export function AddProjectDialog(props: {
 							? entry.kind.type === "local"
 							: entry.id === connectionId,
 					) ?? listed[0];
-				if (target) connection.set(target);
-				else error.set(t("errors.connectionUnavailable"));
+				error.set(target ? null : t("errors.connectionUnavailable"));
+				connection.set(target ?? null);
 			},
 			(caught: unknown) => {
-				if (version === openVersion) error.set(userErrorMessage(caught));
+				if (version !== openVersion || !props.open()) return;
+				resetForm();
+				connections.set([]);
+				error.set(userErrorMessage(caught));
+				connection.set(null);
 			},
 		);
 		return () => {
 			openVersion += 1;
 			browseVersion += 1;
 		};
+	});
+
+	// Focus after the loaded form has rendered, not when the dialog first opens.
+	effect(() => {
+		if (props.open() && canFocusPath()) pathInput?.focus();
 	});
 
 	const add = async () => {
@@ -243,6 +266,7 @@ export function AddProjectDialog(props: {
 				<DialogTitle>{() => t("project.addTitle")}</DialogTitle>
 				<DialogDescription>
 					{() => {
+						if (!connectionsReady()) return t("common.loading");
 						const target = connection();
 						if (!target) return "";
 						return t(
@@ -296,10 +320,19 @@ export function AddProjectDialog(props: {
 				<View class="flex-row gap-2">
 					<Input
 						testID="add-project-path"
+						ref={(ref) => {
+							pathInput = ref;
+						}}
 						class="flex-1"
-						placeholder={isLocal() ? "~/code/project" : "/root/code/project"}
-						value={path()}
-						disabled={busy()}
+						placeholder={
+							!connectionsReady()
+								? undefined
+								: isLocal()
+									? "~/code/project"
+									: "/root/code/project"
+						}
+						value={connectionsReady() ? path() : ""}
+						disabled={!connection() || busy()}
 						onChange={(event) => path.set(event.value)}
 						onSubmit={() => void add()}
 					/>
@@ -325,6 +358,7 @@ export function AddProjectDialog(props: {
 				</View>
 			</View>
 			{() =>
+				connection() &&
 				browserOpen() &&
 				!useLocalPicker() &&
 				props.canReadDirectory?.() !== false ? (
@@ -416,7 +450,7 @@ export function AddProjectDialog(props: {
 				) : null
 			}
 			{() =>
-				error() ? (
+				connectionsReady() && error() ? (
 					<Text
 						testID="add-project-error"
 						class="font-sans text-xs text-status-danger"
