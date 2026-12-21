@@ -7,6 +7,7 @@ import type {
 import {
 	ArrowUp,
 	AtSign,
+	Check,
 	ImagePlus,
 	Loader2,
 	Paperclip,
@@ -36,6 +37,8 @@ export interface ComposerToolbarProps {
 	enhancing: boolean;
 	enhanceEnabled: boolean;
 	hasDraftText: boolean;
+	ghostSuggestion?: string | null;
+	onAdoptSuggestion?: () => void;
 	isRunning: boolean;
 	sendMode: WebSendMode;
 	primaryIsStop: boolean;
@@ -79,6 +82,8 @@ export function ComposerToolbar({
 	enhancing,
 	enhanceEnabled,
 	hasDraftText,
+	ghostSuggestion = null,
+	onAdoptSuggestion,
 	isRunning,
 	sendMode,
 	primaryIsStop,
@@ -114,6 +119,7 @@ export function ComposerToolbar({
 	onSend,
 	onStop,
 }: ComposerToolbarProps) {
+	const showAdoptSuggestion = !!ghostSuggestion && !!onAdoptSuggestion;
 	return (
 		<div
 			data-chat-composer-toolbar=""
@@ -217,10 +223,31 @@ export function ComposerToolbar({
 				/>
 			</div>
 
-			{/* Right: enhance prompt, send mode (running only), stop (running+text), primary circular send/stop */}
+			{/* Right: adopt suggestion, enhance prompt, send mode (running only), stop (running+text), primary circular send/stop */}
 			{!locked ? (
 				<div className="ml-auto flex shrink-0 items-center gap-0.5 max-[360px]:gap-0">
-					{enhanceEnabled ? (
+					{showAdoptSuggestion ? (
+						<button
+							type="button"
+							data-keep-keyboard=""
+							onPointerDown={(e) => e.preventDefault()}
+							onClick={onAdoptSuggestion}
+							aria-label={t("chat.adoptNextPrompt", {
+								text: ghostSuggestion,
+							})}
+							title={t("chat.acceptNextPrompt")}
+							className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 lg:min-h-7 lg:min-w-0"
+						>
+							<Check
+								aria-hidden="true"
+								className="hidden size-4 max-[400px]:block"
+							/>
+							<span className="max-[400px]:hidden">
+								{t("chat.acceptNextPrompt")}
+							</span>
+						</button>
+					) : null}
+					{enhanceEnabled && (enhancing || !showAdoptSuggestion) ? (
 						enhancing ? (
 							<button
 								type="button"

@@ -367,7 +367,7 @@ export function WorkspaceComposer({
 					}}
 				/>
 
-				{/* Textarea + inline Ghost Text suggestion adopt button (matching 10001) */}
+				{/* Textarea (adoption action lives in the toolbar so placeholder width never reflows) */}
 				{!locked || hasDraftText ? (
 					<div className="relative">
 						<textarea
@@ -391,27 +391,8 @@ export function WorkspaceComposer({
 									? t("chat.composerPlaceholder")
 									: "")
 							}
-							className={`input-scrollbar block min-h-12 w-full resize-none border-0 bg-transparent px-1 py-1 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] text-[length:var(--pilo-reading-font-size)] leading-[1.4] text-input-foreground placeholder:text-input-placeholder focus:outline-none disabled:opacity-50 ${
-								ghostSuggestion ? "pr-22" : ""
-							}`}
+							className="input-scrollbar block min-h-12 w-full resize-none border-0 bg-transparent px-1 py-1 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] text-[length:var(--pilo-reading-font-size)] leading-[1.4] text-input-foreground placeholder:text-input-placeholder focus:outline-none disabled:opacity-50"
 						/>
-						{ghostSuggestion ? (
-							<button
-								type="button"
-								data-keep-keyboard=""
-								onPointerDown={(e) => e.preventDefault()}
-								onClick={() => {
-									composer.adoptSuggestion();
-									requestAnimationFrame(() => textareaRef.current?.focus());
-								}}
-								aria-label={t("chat.adoptNextPrompt", {
-									text: ghostSuggestion,
-								})}
-								className="absolute top-0 right-0 z-10 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground lg:min-h-7 lg:min-w-0"
-							>
-								{t("chat.acceptNextPrompt")}
-							</button>
-						) : null}
 					</div>
 				) : null}
 
@@ -422,6 +403,11 @@ export function WorkspaceComposer({
 					enhancing={state.enhancing}
 					enhanceEnabled={enhanceEnabled}
 					hasDraftText={hasDraftText}
+					ghostSuggestion={ghostSuggestion}
+					onAdoptSuggestion={() => {
+						composer.adoptSuggestion();
+						requestAnimationFrame(() => textareaRef.current?.focus());
+					}}
 					isRunning={isRunning}
 					sendMode={state.sendMode}
 					primaryIsStop={primaryIsStop}

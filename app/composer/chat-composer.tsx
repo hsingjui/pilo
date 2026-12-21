@@ -6,6 +6,7 @@ import {
 	Text,
 	View,
 	type ViewRef,
+	batch,
 	cleanup,
 	computed,
 	createMotion,
@@ -79,7 +80,6 @@ import type { ComposerStore } from "./composer-store";
 
 /** The React composer grows to 12 lines, then scrolls. */
 const MAX_ROWS = 12;
-const INPUT_HINT_HEIGHT = chatPx(28);
 
 const composerShadow = () => {
 	const shadow = styleVar("pilo-shadow-composer");
@@ -514,20 +514,19 @@ export function ChatComposer(props: ChatComposerProps) {
 	 */
 	const canAdoptWithTab = () =>
 		!menuOpen() && props.shortcuts?.() !== null && !!ghostText();
-	const inputRightPadding = () => {
-		if (ghostText()) return canAdoptWithTab() ? 80 : 112;
-		return showFocusHint() ? 64 : 4;
-	};
+	const inputRightPadding = () => (showFocusHint() ? 64 : 4);
 	const adoptSuggestion = () => {
 		const text = ghostText();
 		if (!text || menuOpen()) return;
-		assistance?.dismiss();
-		if (inputHandle) {
-			inputHandle.replaceValueWithHistory(text);
-			inputHandle.focusEnd();
-		} else {
-			store.setValue(text);
-		}
+		batch(() => {
+			if (inputHandle) {
+				inputHandle.replaceValueWithHistory(text);
+				inputHandle.focusEnd();
+			} else {
+				store.setValue(text);
+			}
+			assistance?.dismiss();
+		});
 	};
 	const handleGhostKey = (key: "Tab" | "Escape") => {
 		if (key === "Tab") adoptSuggestion();
@@ -799,38 +798,6 @@ export function ChatComposer(props: ChatComposerProps) {
 							if (!disabled()) store.addPastedFiles(files, uris);
 						}}
 					/>
-					{() => {
-						const suggestion = ghostText();
-						return suggestion ? (
-							<Button
-								testID="chat-composer-adopt-suggestion"
-								variant="ghost"
-								size="sm"
-								class="absolute right-0 z-10"
-								style={{
-									height: INPUT_HINT_HEIGHT,
-									gap: chatPx(6),
-									paddingHorizontal: chatPx(8),
-									top:
-										(inputLineHeight(readingFont().fontSize) -
-											INPUT_HINT_HEIGHT) /
-										2,
-								}}
-								accessibilityLabel={t("chat.adoptNextPrompt", {
-									text: suggestion,
-								})}
-								onPress={adoptSuggestion}
-							>
-								<Text
-									class="font-sans text-muted-foreground"
-									style={{ fontSize: chatPx(12) }}
-								>
-									{canAdoptWithTab() ? "→" : t("chat.acceptNextPrompt")}
-								</Text>
-								{canAdoptWithTab() ? <ComposerKeyHint label="Tab" /> : null}
-							</Button>
-						) : null;
-					}}
 					{() =>
 						showFocusHint() ? (
 							<View
@@ -907,39 +874,73 @@ export function ChatComposer(props: ChatComposerProps) {
 					) : null}
 					<ComposerActions
 						toolbarWidth={toolbarWidth}
-						beforeSendMode={() =>
-							assistance?.canEnhance() ? (
-								<Button
-									testID="chat-composer-enhance"
-									variant="ghost"
-									size="icon"
-									style={composerToolButtonSize()}
-									disabled={enhancement.disabled()}
-									accessibilityLabel={enhancement.label()}
-									tooltip={
-										<Tooltip>
-											<Text class="font-sans">{enhancement.label}</Text>
-										</Tooltip>
-									}
-									onPress={() => void enhancement.enhance()}
-								>
-									{() =>
-										enhancement.enhancing() ? (
-											<Spinner
-												size={chatPx(14)}
-												color={token("muted-foreground")}
-											/>
-										) : (
-											<Icon
-												name="PencilSparkles"
-												size={chatPx(16)}
-												color={token("muted-foreground")}
-											/>
-										)
-									}
-								</Button>
-							) : null
-						}
+						beforeSendMode={() => (
+							<>
+								{() => {
+									const suggestion = ghostText();
+									return suggestion ? (
+										<Button
+											testID="chat-composer-adopt-suggestion"
+											variant="ghost"
+											size="sm"
+											class="shrink-0"
+											style={{
+												height: composerSendSize().height,
+												gap: chatPx(6),
+												paddingHorizontal: chatPx(8),
+											}}
+											accessibilityLabel={t("chat.adoptNextPrompt", {
+												text: suggestion,
+											})}
+											onPress={adoptSuggestion}
+										>
+											<Text
+												class="font-sans text-muted-foreground"
+												style={{ fontSize: chatPx(12) }}
+											>
+												{canAdoptWithTab() ? "→" : t("chat.acceptNextPrompt")}
+											</Text>
+											{canAdoptWithTab() ? (
+												<ComposerKeyHint label="Tab" />
+											) : null}
+										</Button>
+									) : null;
+								}}
+								{() =>
+									assistance?.canEnhance() ? (
+										<Button
+											testID="chat-composer-enhance"
+											variant="ghost"
+											size="icon"
+											style={composerToolButtonSize()}
+											disabled={enhancement.disabled()}
+											accessibilityLabel={enhancement.label()}
+											tooltip={
+												<Tooltip>
+													<Text class="font-sans">{enhancement.label}</Text>
+												</Tooltip>
+											}
+											onPress={() => void enhancement.enhance()}
+										>
+											{() =>
+												enhancement.enhancing() ? (
+													<Spinner
+														size={chatPx(14)}
+														color={token("muted-foreground")}
+													/>
+												) : (
+													<Icon
+														name="PencilSparkles"
+														size={chatPx(16)}
+														color={token("muted-foreground")}
+													/>
+												)
+											}
+										</Button>
+									) : null
+								}
+							</>
+						)}
 						sendMode={() => state().sendMode}
 						onSendModeChange={(mode) => store.setSendMode(mode)}
 						running={running}
