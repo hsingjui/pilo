@@ -659,7 +659,20 @@ function SessionRichInput(session: {
 		color: token("input-foreground"),
 	});
 
-	return (
+	const contentHeight = signal<number | null>(null);
+	const viewportHeight = () => Math.max(props.minHeight(), props.maxHeight());
+	const visibleHeight = () => {
+		const height = contentHeight();
+		if (height === null) return undefined;
+		const paddedHeight = Math.ceil(height + props.paddingVertical() * 2);
+		return Math.min(
+			viewportHeight(),
+			Math.max(props.minHeight(), paddedHeight),
+		);
+	};
+
+	// Let nsh size the restored draft on mount, then keep its viewport steady during paste.
+	const input = (
 		<RichEditor
 			ref={(ref) => {
 				editorRef = ref;
@@ -670,9 +683,12 @@ function SessionRichInput(session: {
 			placeholder={props.placeholder() ?? null}
 			showOnlyWhenEditable={false}
 			accessibilityLabel={props.accessibilityLabel()}
-			class="w-full min-w-0 overflow-hidden border-0 bg-transparent"
-			// Let nsh size the viewport before it scrolls to the caret after a paste.
-			style={{ minHeight: props.minHeight(), maxHeight: props.maxHeight() }}
+			class="w-full min-w-0 shrink-0 overflow-hidden border-0 bg-transparent"
+			style={{
+				height: contentHeight() === null ? undefined : viewportHeight(),
+				minHeight: props.minHeight(),
+				maxHeight: viewportHeight(),
+			}}
 			styles={{
 				root: {
 					backgroundColor: "transparent",
@@ -702,6 +718,9 @@ function SessionRichInput(session: {
 					},
 				},
 			}}
+			onContentSizeChange={({ contentSize }) => {
+				contentHeight.set(contentSize.height);
+			}}
 			onCompositionChange={({ composing: isComposing }) => {
 				if (!isCurrent()) return;
 				composing.set(isComposing);
@@ -720,5 +739,14 @@ function SessionRichInput(session: {
 				}
 			}}
 		/>
+	);
+
+	return (
+		<View
+			class="w-full min-w-0 overflow-hidden"
+			style={{ height: visibleHeight() }}
+		>
+			{input}
+		</View>
 	);
 }
