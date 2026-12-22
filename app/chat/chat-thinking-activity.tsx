@@ -1,5 +1,4 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
-import { Collapsible } from "nsh/base";
 
 import {
 	lastThinkingLine,
@@ -10,7 +9,7 @@ import type { ThinkingActivity } from "@shared/chat/chat-activity-types";
 import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
-import { collapsibleRevealProps } from "../ui/motion";
+import { useMeasuredCollapsibleReveal } from "../ui/motion";
 import { workDurationText } from "./chat-activity-labels";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
@@ -20,6 +19,7 @@ import {
 	createReadingIconAlignment,
 	readingTextStyle,
 } from "./chat-reading-font";
+import { ChatStickyWork } from "./chat-sticky-work";
 
 // How much thinking renders at first, and how much more each press shows.
 const THINKING_REVEAL_CHARS = 8_000;
@@ -37,6 +37,7 @@ export function ChatThinkingActivity(props: {
 }) {
 	const { activity } = props;
 	const disclose = ChatDisclosureAction();
+	const stickyWork = ChatStickyWork();
 	const readingFont = ChatReadingFont();
 	const iconAlignment = createReadingIconAlignment();
 	const running = computed(() => activity().status === "running");
@@ -48,6 +49,11 @@ export function ChatThinkingActivity(props: {
 	);
 	const hasDetails = computed(() => preview().length > 0);
 	const showDetails = computed(() => hasDetails() && open());
+	const reveal = useMeasuredCollapsibleReveal({
+		open: showDetails,
+		key: props.expansionKey,
+		viewportHeight: stickyWork.viewportHeight,
+	});
 	const showPreview = computed(() => hasDetails() && !open());
 	const revealed = signal(THINKING_REVEAL_CHARS);
 	// The row is kept by its place, so another block may come into it: that
@@ -116,49 +122,56 @@ export function ChatThinkingActivity(props: {
 					)
 				}
 			</ChatDisclosureRow>
-			<Collapsible
-				open={showDetails()}
-				{...collapsibleRevealProps()}
-				content={
-					<>
-						{() =>
-							showDetails() ? (
-								<View class="items-start pt-0.5">
-									<ChatMarkdown
-										class="text-muted-foreground"
-										compact
-										text={() => activity().text.slice(0, visibleEnd())}
-										textKey={activityId}
-										streaming={running}
-										flushKey={revealed}
-									/>
-									{() =>
-										hasHiddenText() ? (
-											<Button
-												variant="ghost"
-												size="sm"
-												onPress={() =>
-													disclose(
-														() =>
-															revealed.update(
-																(value) => value + THINKING_REVEAL_CHARS,
-															),
-														{ expanding: true, key: props.expansionKey() },
-													)
-												}
-											>
-												<Text class="font-sans">
-													{() => t("chat.showMoreThinking")}
-												</Text>
-											</Button>
-										) : null
-									}
-								</View>
-							) : null
-						}
-					</>
+			<View
+				ref={reveal.ref}
+				class="w-full shrink-0 overflow-hidden"
+				style={{
+					height: reveal.height(),
+					pointerEvents: reveal.interactive() ? "auto" : "none",
+				}}
+				accessibilityElementsHidden={!reveal.interactive()}
+			>
+				{() =>
+					reveal.mounted() ? (
+						<View
+							class="w-full shrink-0 items-start pt-0.5"
+							onLayout={({ bounds }) =>
+								reveal.onContentLayout(bounds.size.height)
+							}
+						>
+							<ChatMarkdown
+								class="text-muted-foreground"
+								compact
+								text={() => activity().text.slice(0, visibleEnd())}
+								textKey={activityId}
+								streaming={running}
+								flushKey={revealed}
+							/>
+							{() =>
+								hasHiddenText() ? (
+									<Button
+										variant="ghost"
+										size="sm"
+										onPress={() =>
+											disclose(
+												() =>
+													revealed.update(
+														(value) => value + THINKING_REVEAL_CHARS,
+													),
+												{ expanding: true, key: props.expansionKey() },
+											)
+										}
+									>
+										<Text class="font-sans">
+											{() => t("chat.showMoreThinking")}
+										</Text>
+									</Button>
+								) : null
+							}
+						</View>
+					) : null
 				}
-			/>
+			</View>
 		</View>
 	);
 }

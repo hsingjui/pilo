@@ -4,10 +4,12 @@ import {
 	computed,
 	createMotion,
 	effect,
+	linkedSignal,
 	reduceMotion,
 	signal,
 	untracked,
 	type MotionSpring,
+	type ViewRef,
 	type ViewStyle,
 } from "nsh";
 import type { ScrollbarMotion } from "nsh/base";
@@ -260,7 +262,7 @@ export function useMountedDialog(open: Accessor<boolean>) {
 }
 
 /** Settle window past `MOTION.spring.smooth` (~384ms) before unmounting closed collapsible content. */
-const COLLAPSIBLE_UNMOUNT_DELAY_MS = 420;
+export const COLLAPSIBLE_UNMOUNT_DELAY_MS = 420;
 
 /**
  * Defers mounting heavy `Collapsible` content until first opened, keeps it
@@ -295,6 +297,136 @@ export function useMountedCollapsible(
 		return () => clearTimeout(timer);
 	});
 	return computed(() => retained() !== undefined);
+}
+
+type MeasuredRevealState =
+	| { key: string; phase: "closed" | "open" }
+	| { key: string; phase: "measuring"; before: { height: number } }
+	| {
+			key: string;
+			phase: "expanding" | "closing";
+			duration: number;
+	  };
+
+/** Clips content until layout is known, then animates to or from its full height. */
+export function useMeasuredCollapsibleReveal(options: {
+	open: Accessor<boolean>;
+	key: Accessor<string>;
+	viewportHeight: Accessor<number>;
+}) {
+	let clip: ViewRef | undefined;
+	const measurement = linkedSignal(() => {
+		options.key();
+		return { height: 0 };
+	});
+	const durationFor = (height: number, phase: "expanding" | "closing") => {
+		const viewport = untracked(options.viewportHeight);
+		const screens = viewport > 0 ? Math.max(1, height / viewport) : 1;
+		// Leave time for the visible start of the reveal, even for multi-screen bodies.
+		return phase === "expanding"
+			? Math.min(800, Math.round(460 * Math.sqrt(screens)))
+			: 320 + Math.round(100 * Math.min(1, screens - 1));
+	};
+	const settled = signal<MeasuredRevealState | undefined>(undefined);
+	const state = computed<MeasuredRevealState>(
+		(previous: MeasuredRevealState | undefined) => {
+			const key = options.key();
+			const open = options.open();
+			const done = settled();
+			const reduced = reduceMotion();
+			if (!previous || previous.key !== key || reduced) {
+				return { key, phase: open ? "open" : "closed" };
+			}
+
+			if (open) {
+				if (previous.phase === "open") return previous;
+				if (previous.phase === "expanding") {
+					return done === previous ? { key, phase: "open" } : previous;
+				}
+				const measured = measurement();
+				if (previous.phase === "closed") {
+					return { key, phase: "measuring", before: measured };
+				}
+				if (previous.phase === "measuring" && previous.before === measured) {
+					return previous;
+				}
+				return {
+					key,
+					phase: "expanding",
+					duration: durationFor(measured.height, "expanding"),
+				};
+			}
+
+			if (previous.phase === "closed") return previous;
+			if (previous.phase === "closing") {
+				return done === previous ? { key, phase: "closed" } : previous;
+			}
+			if (previous.phase === "measuring") return { key, phase: "closed" };
+			return {
+				key,
+				phase: "closing",
+				duration: durationFor(untracked(measurement).height, "closing"),
+			};
+		},
+	);
+
+	const height = computed(() => {
+		const { phase } = state();
+		if (phase === "open") return undefined;
+		return phase === "expanding" ? measurement().height : 0;
+	});
+	let animation: { state: MeasuredRevealState; end: number } | undefined;
+	effect(() => {
+		const current = state();
+		if (current.phase !== "expanding" && current.phase !== "closing") {
+			animation = undefined;
+			return;
+		}
+		height();
+		const now = performance.now();
+		const previous = animation?.state === current ? animation : undefined;
+		// Streaming can change the target height without restarting the reveal.
+		const end = previous?.end ?? now + current.duration;
+		animation = { state: current, end };
+		const duration = Math.max(0, Math.round(end - now));
+		if (duration > 0) {
+			clip?.animateLayout(
+				current.phase === "closing"
+					? { type: "easeInEaseOut", duration }
+					: previous
+						? { type: "linear", duration }
+						: { type: "bezier", bezier: [0.56, 0, 0.72, 1], duration },
+			);
+		}
+		const timer = setTimeout(
+			() => {
+				if (untracked(state) === current) settled.set(current);
+			},
+			Math.max(0, end + 32 - now),
+		);
+		return () => clearTimeout(timer);
+	});
+
+	return {
+		ref: (view: ViewRef | undefined) => {
+			clip = view;
+		},
+		mounted: computed(() => state().phase !== "closed"),
+		interactive: computed(() => {
+			const { phase } = state();
+			return phase === "open" || phase === "expanding";
+		}),
+		height,
+		onContentLayout: (height: number) => {
+			if (
+				height > 0 &&
+				(untracked(state).phase === "measuring" ||
+					untracked(measurement).height !== height)
+			) {
+				measurement.set({ height });
+			}
+		},
+	};
 }
 
 /**
