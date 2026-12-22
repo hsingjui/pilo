@@ -755,12 +755,21 @@ Historical Tauri window, in-conversation find, and updater contracts are in
 - Composer action-group gaps shrink from `gap-1.5` to `gap-0.5` below a
   `40rem` toolbar container width in the shared desktop/WebUI component. Reclaim
   model-label space without shrinking controls or overlapping touch targets.
-- WebUI composer bottom padding defaults to `max(1rem,env(safe-area-inset-bottom))`.
-  While `useRemoteKeyboardInset` detects an editing focus, unscaled viewport and
-  viewport shrink beyond its existing threshold, set
-  `--remote-composer-bottom-padding: 0.5rem` so the home-indicator safe area is not
-  reserved again above the keyboard. Remove the override when detection clears
-  and on hook cleanup. Keep desktop padding and keyboard detection unchanged.
+- `initWebViewportController` sets `--pilo-composer-bottom-padding` to `0.5rem`
+  while the keyboard is visible. A fixed model sheet follows the *remaining*
+  bottom gap (`--pilo-viewport-bottom-offset`), not the full keyboard inset:
+  browsers that already resize the layout viewport must not lift it twice. Cap
+  the sheet to `--pilo-viewport-height` minus top clearance. The context popover
+  uses Radix's available height rather than a fixed fraction of the viewport.
+  Opening the model sheet does not move focus out of the composer.
+- Open the attachment menu on click, not pointer down: moving focus before the
+  tap ends can move the composer mid-tap. Each upload row exposes a native file
+  input as its pointer target; keep the row mounted until a file is selected.
+  Verify both pickers with and without the keyboard open, and ensure the draft
+  survives selection.
+- WebUI composer autosizing reads an off-flow textarea with the same width and
+  typography, including the mobile focus-zoom font floor. Do not reset the live
+  textarea's height to measure it: that can change chat scroll bounds mid-input.
 - Native textarea autosizing uses a hidden, inert/aria-hidden, absolutely
   positioned clone at the live width. Measure native leading and content without
   changing the live textarea's height/minimum. Preserve the original two-row
