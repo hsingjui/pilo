@@ -74,8 +74,6 @@ export function WorkspaceComposer({
 	const isTouch = useSignal(isTouchViewport);
 
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-	const fileInputRef = useRef<HTMLInputElement | null>(null);
-	const anyFileInputRef = useRef<HTMLInputElement | null>(null);
 	const dragDepthRef = useRef(0);
 
 	const [caret, setCaret] = useState(0);
@@ -413,8 +411,6 @@ export function WorkspaceComposer({
 					primaryIsStop={primaryIsStop}
 					primaryDisabled={primaryDisabled}
 					showDedicatedStop={showDedicatedStop}
-					fileInputRef={fileInputRef}
-					anyFileInputRef={anyFileInputRef}
 					onAddFiles={(files) => void composer.addFiles(files)}
 					onTriggerInlineMention={suggestions.triggerInlineMention}
 					availableModels={availableModels}
