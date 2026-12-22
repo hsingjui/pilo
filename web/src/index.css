@@ -176,6 +176,7 @@
 
 	/* Keep the iOS focus-zoom floor on phones and tablets. */
 	:root[data-remote-webui] [data-chat-composer-input],
+	:root[data-remote-webui] [data-chat-composer-measure],
 	:root[data-remote-webui] [data-mobile-search-input] {
 		font-size: max(16px, var(--pilo-reading-font-size, 16px));
 	}

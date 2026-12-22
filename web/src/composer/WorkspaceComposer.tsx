@@ -22,6 +22,8 @@ import { useComposerSuggestions } from "./use-composer-suggestions";
 import type { WebComposerController } from "./web-composer-controller";
 
 const EMPTY_SESSION_MENTIONS: ReadonlyMap<string, SessionMention> = new Map();
+const COMPOSER_TEXTAREA_CLASS =
+	"block w-full resize-none border-0 px-1 py-1 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] text-[length:var(--pilo-reading-font-size)] leading-[1.4]";
 
 export interface ComposerSessionOption {
 	path: string;
@@ -74,6 +76,7 @@ export function WorkspaceComposer({
 	const isTouch = useSignal(isTouchViewport);
 
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+	const textareaMeasureRef = useRef<HTMLTextAreaElement | null>(null);
 	const dragDepthRef = useRef(0);
 
 	const [caret, setCaret] = useState(0);
@@ -120,16 +123,17 @@ export function WorkspaceComposer({
 		setCaret(textareaRef.current?.value.length ?? 0);
 	}, [sessionKey, composer]);
 
-	// Auto-resize textarea up to 220px, preserving 48px min-height like 10001.
+	// Measure off-flow so typing never temporarily shrinks the composer dock.
 	useLayoutEffect(() => {
 		const el = textareaRef.current;
-		if (!el) return;
-		el.style.height = "auto";
+		const measure = textareaMeasureRef.current;
+		if (!el || !measure) return;
 		const maxH = Math.min(
 			220,
 			Math.max(96, Math.round(window.innerHeight * 0.35)),
 		);
-		el.style.height = `${Math.min(maxH, Math.max(48, el.scrollHeight))}px`;
+		const height = `${Math.min(maxH, Math.max(48, measure.scrollHeight))}px`;
+		if (el.style.height !== height) el.style.height = height;
 	}, [draftText]);
 
 	const suggestions = useComposerSuggestions({
@@ -389,7 +393,16 @@ export function WorkspaceComposer({
 									? t("chat.composerPlaceholder")
 									: "")
 							}
-							className="input-scrollbar block min-h-12 w-full resize-none border-0 bg-transparent px-1 py-1 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] text-[length:var(--pilo-reading-font-size)] leading-[1.4] text-input-foreground placeholder:text-input-placeholder focus:outline-none disabled:opacity-50"
+							className={`${COMPOSER_TEXTAREA_CLASS} input-scrollbar min-h-12 bg-transparent text-input-foreground placeholder:text-input-placeholder focus:outline-none disabled:opacity-50`}
+						/>
+						<textarea
+							ref={textareaMeasureRef}
+							data-chat-composer-measure=""
+							aria-hidden="true"
+							tabIndex={-1}
+							readOnly
+							value={draftText}
+							className={`${COMPOSER_TEXTAREA_CLASS} pointer-events-none invisible absolute inset-x-0 top-0 h-12 overflow-hidden`}
 						/>
 					</div>
 				) : null}
