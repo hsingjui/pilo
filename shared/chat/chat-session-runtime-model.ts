@@ -25,6 +25,25 @@ export function chatRpcRenamesSession(message: unknown) {
 	);
 }
 
+/** Host forwards only the context metadata from Pi's message_end. */
+export function chatRpcMessageContextTokens(
+	message: unknown,
+): number | null | undefined {
+	if (
+		typeof message !== "object" ||
+		message === null ||
+		!("type" in message) ||
+		message.type !== "message_end" ||
+		!("contextTokens" in message)
+	) {
+		return undefined;
+	}
+	const tokens = message.contextTokens;
+	return typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
+		? tokens
+		: null;
+}
+
 /*
  * A Host chat runtime is three independent machines; read them only through the
  * selectors below:

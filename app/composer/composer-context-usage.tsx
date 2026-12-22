@@ -155,7 +155,12 @@ export function ComposerContextUsage(props: {
 			? t("chat.contextUsagePending")
 			: stale()
 				? t("chat.contextUsageKnownPending")
-				: t("chat.contextUsage", { percent: formatPercent(percent()) });
+				: t(
+						context().estimated
+							? "chat.contextUsageEstimated"
+							: "chat.contextUsage",
+						{ percent: context().displayPercent },
+					);
 	const triggerColor = () => {
 		const tone = usageTone();
 		if (tone === "danger") return token("destructive");
@@ -178,8 +183,14 @@ export function ComposerContextUsage(props: {
 		return "h-full w-full rounded-full bg-foreground/70";
 	};
 	const hasPercent = computed(() => percent() !== undefined);
-	const contextNote = computed(() =>
-		percent() === undefined ? "unknown" : stale() ? "stale" : null,
+	const contextNote = computed((): Parameters<typeof t>[0] | null =>
+		percent() === undefined
+			? "chat.contextUsageUnknown"
+			: stale()
+				? "chat.contextUsageAfterCompaction"
+				: context().estimated
+					? "chat.contextUsageEstimateNote"
+					: null,
 	);
 	const hasCost = computed(() => cost() !== undefined);
 	const pendingCompact = computed(() => Boolean(props.pendingCompact?.()));
@@ -192,7 +203,7 @@ export function ComposerContextUsage(props: {
 							class={triggerTextClass()}
 							style={{ fontSize: chatPx(12), lineHeight: chatPx(12) }}
 						>
-							{() => formatPercent(percent())}
+							{() => context().displayPercent}
 						</Text>
 						<ContextRing percent={ringPercent} animatedRatio={animatedRatio} />
 					</>
@@ -261,7 +272,7 @@ export function ComposerContextUsage(props: {
 				<View class="gap-1.5">
 					<View class="flex-row items-baseline justify-between gap-2">
 						<Text class="font-sans text-base font-semibold leading-none tracking-tight tabular-nums text-popover-foreground">
-							{() => formatPercent(percent())}
+							{() => context().displayPercent}
 						</Text>
 						<Text class="font-mono text-[11px] leading-none tabular-nums text-muted-foreground">
 							{() => {
@@ -282,21 +293,11 @@ export function ComposerContextUsage(props: {
 				</View>
 				{() => {
 					const note = contextNote();
-					if (note === "unknown") {
-						return (
-							<Text class="font-sans text-[11px] leading-4 text-muted-foreground">
-								{() => t("chat.contextUsageUnknown")}
-							</Text>
-						);
-					}
-					if (note === "stale") {
-						return (
-							<Text class="font-sans text-[11px] leading-4 text-muted-foreground">
-								{() => t("chat.contextUsageAfterCompaction")}
-							</Text>
-						);
-					}
-					return null;
+					return note ? (
+						<Text class="font-sans text-[11px] leading-4 text-muted-foreground">
+							{() => t(note)}
+						</Text>
+					) : null;
 				}}
 				{() =>
 					props.onCompact && pendingCompact()

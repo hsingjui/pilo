@@ -12,8 +12,12 @@ import type {
 import { PI_THINKING_LEVELS } from "@shared/api/pi-runtime-types";
 import type { SessionHistory } from "@shared/api/sessions-types";
 import type { ChatSessionRuntimeState } from "@shared/chat/session-stats";
-import { chatRpcRenamesSession } from "@shared/chat/chat-session-runtime-model";
+import {
+	chatRpcMessageContextTokens,
+	chatRpcRenamesSession,
+} from "@shared/chat/chat-session-runtime-model";
 import { mergeSessionStats } from "@shared/chat/session-stats";
+import { finiteNumber } from "@shared/format-numbers";
 import {
 	findMatchingPiModel,
 	getNextPiScopeModel,
@@ -84,6 +88,8 @@ export class ChatRunConfigStore {
 	private opens = 0;
 	private requests = 0;
 	private statsRequests = 0;
+	private modelContextTokens: number | null = null;
+	private compactedContextTokens: number | undefined;
 	private config: RunConfig | null = null;
 	private syncing: { through: number } | null = null;
 	private revision = 0;
@@ -147,9 +153,16 @@ export class ChatRunConfigStore {
 						this.receivePatch(patch.version, patch.body);
 					}
 				}
+				let refreshStats = false;
 				for (const event of message.events) {
-					if (event.sessionKey === target.sessionKey) this.applyEvent(event);
+					if (
+						event.sessionKey === target.sessionKey &&
+						this.applyEvent(event)
+					) {
+						refreshStats = true;
+					}
 				}
+				if (refreshStats) void this.refreshStats();
 			},
 			onStatus: () => undefined,
 		});
@@ -329,6 +342,8 @@ export class ChatRunConfigStore {
 		this.unsubscribeSession?.();
 		this.unsubscribeSession = undefined;
 		this.syncing = null;
+		this.modelContextTokens = null;
+		this.compactedContextTokens = undefined;
 		this.config = null;
 		this.streamVersion = 0;
 		this.patchVersion = 0;
@@ -372,9 +387,10 @@ export class ChatRunConfigStore {
 				cost: live
 					? (previous?.cost ?? stats?.cost)
 					: (stats?.cost ?? previous?.cost),
-				contextTokens: live
-					? (previous?.contextTokens ?? stats?.contextTokens)
-					: (stats?.contextTokens ?? previous?.contextTokens),
+				contextTokens:
+					live || previous?.contextEstimated !== undefined
+						? (previous?.contextTokens ?? stats?.contextTokens)
+						: (stats?.contextTokens ?? previous?.contextTokens),
 			},
 			...(!current.modelDirty &&
 			(!current.changing || !current.model) &&
@@ -503,33 +519,53 @@ export class ChatRunConfigStore {
 		}
 	}
 
-	/** Session events refresh the config and stats during a turn. */
-	private applyEvent(event: PiloClientEvent): void {
+	/** Returns true when the batch needs to re-read Pi's session projection. */
+	private applyEvent(event: PiloClientEvent): boolean {
 		switch (event.type) {
-			case "compaction_end":
-				void this.refreshStats();
-				return;
+			case "compaction_end": {
+				if (!event.aborted && event.result) {
+					this.modelContextTokens = null;
+					const estimate = finiteNumber(event.result.estimatedTokensAfter);
+					this.compactedContextTokens =
+						estimate !== undefined && estimate >= 0 ? estimate : undefined;
+					if (this.compactedContextTokens !== undefined) {
+						this.update({
+							session: {
+								...this.current()?.session,
+								contextTokens: this.compactedContextTokens,
+								contextPercent: null,
+								contextEstimated: true,
+								contextStale: false,
+							},
+						});
+					}
+				}
+				return true;
+			}
 			case "pi_reattached":
 				void this.refresh();
-				return;
+				break;
 			case "process_state":
 				if (event.state === "running") void this.refresh();
-				return;
-			// At stream start Pi has the prompt; a snapshot marks a model response
-			// ending, even if the agent is still running tools in the same turn.
+				break;
 			case "assistant_message_start":
-			case "assistant_text_snapshot":
 			case "assistant_message_end":
-				void this.refreshStats();
-				return;
-			case "rpc_message":
-				// The header shows Pi's new session name, as from automatic naming.
+				return true;
+			case "rpc_message": {
+				const modelTokens = chatRpcMessageContextTokens(event.message);
+				if (modelTokens !== undefined) {
+					// message_end covers persisted prompts and tool results, not just visible text.
+					this.modelContextTokens = modelTokens;
+					return true;
+				}
 				if (chatRpcRenamesSession(event.message)) void this.refresh();
-				return;
+				break;
+			}
 		}
+		return false;
 	}
 
-	/** Re-reads stats alone; a post-compaction unknown keeps the last usage. */
+	/** Re-reads the stats; Pi may return no usage until after compaction. */
 	async refreshStats(): Promise<void> {
 		const state = this.current();
 		if (!state) return;
@@ -539,8 +575,20 @@ export class ChatRunConfigStore {
 			type: "get_session_stats",
 		});
 		if (request !== this.statsRequests || open !== this.opens || !stats) return;
+		const compactedTokens = this.compactedContextTokens;
+		if (
+			finiteNumber(stats.contextUsage?.tokens) !== undefined ||
+			finiteNumber(stats.contextUsage?.percent) !== undefined
+		) {
+			this.compactedContextTokens = undefined;
+		}
 		this.update({
-			session: mergeSessionStats(this.current()?.session ?? null, stats),
+			session: mergeSessionStats(
+				this.current()?.session ?? null,
+				stats,
+				this.modelContextTokens,
+				compactedTokens,
+			),
 		});
 	}
 

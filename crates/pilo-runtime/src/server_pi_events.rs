@@ -5,6 +5,7 @@ use super::{
     debug_trace::runtime_trace,
     events::{RuntimeEvent, RuntimeEventSink},
     pi_events::PiEventAdapter,
+    token_usage::TokenUsage,
 };
 
 const MAX_BUFFERED_RUNTIME_EVENTS: usize = 128;
@@ -159,11 +160,31 @@ pub(super) fn adapt_pi_rpc(
 ) -> Vec<RuntimeEvent> {
     let adapted = adapter.adapt(generation, &data);
     let mut events = Vec::new();
-    if data.get("type").and_then(Value::as_str) == Some("response") {
-        events.push(RuntimeEvent::RpcMessage {
+    match data["type"].as_str() {
+        Some("response") => events.push(RuntimeEvent::RpcMessage {
             generation,
             message: data,
-        });
+        }),
+        Some("message_end") => {
+            let message = &data["message"];
+            if let Some(role @ ("user" | "assistant" | "toolResult")) = message["role"].as_str() {
+                let context_tokens = if role == "assistant"
+                    && !matches!(message["stopReason"].as_str(), Some("aborted" | "error"))
+                {
+                    TokenUsage::from_json(message.get("usage"))
+                        .map(|usage| usage.total)
+                        .filter(|total| *total > 0)
+                } else {
+                    None
+                };
+                // Clients can refresh the session projection without replaying content or images.
+                events.push(RuntimeEvent::RpcMessage {
+                    generation,
+                    message: json!({ "type": "message_end", "contextTokens": context_tokens }),
+                });
+            }
+        }
+        _ => {}
     }
     events.extend(adapted);
 

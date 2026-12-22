@@ -891,8 +891,9 @@ const enUS = {
 		contextUsageKnownPending:
 			"Context usage pending update (showing last known value)",
 		contextUsage: "Context usage {{percent}}",
-		contextUsageUnknown:
-			"Context usage is not available yet; it will update after the first response or the next response after compaction.",
+		contextUsageEstimated: "Estimated context usage {{percent}}",
+		contextUsageEstimateNote: "This estimate is based on the session content.",
+		contextUsageUnknown: "Context usage is not available yet.",
 		contextUsageAfterCompaction:
 			"Context usage will update after the next response; showing the last known value.",
 		contextSection: "Context",
