@@ -40,14 +40,6 @@ import type { AppState } from "../state/app-state";
 import { setStyleTheme } from "../ui/theme-style";
 import { appLocale, setAppLocale } from "../state/i18n";
 
-// nsh omits system-ui fonts from the generated tokens, but themes can set them at runtime.
-declare module "nsh" {
-	interface Tokens {
-		"font-sans"?: string;
-		"font-display"?: string;
-	}
-}
-
 export { BUILTIN_THEMES, type GeneratedTheme };
 
 function readThemeColor(
