@@ -151,10 +151,12 @@ export function initWebViewportController(): () => void {
 		});
 
 		const rootStyle = document.documentElement.style;
+		// Fixed overlays only need the gap that the layout viewport has not already absorbed.
 		rootStyle.setProperty(
-			"--pilo-keyboard-inset",
-			layout.keyboardOpen ? `${inset}px` : "0px",
+			"--pilo-viewport-bottom-offset",
+			`${Math.max(0, innerHeight - layout.top - effectiveHeight)}px`,
 		);
+		rootStyle.setProperty("--pilo-viewport-height", `${effectiveHeight}px`);
 		rootStyle.setProperty(
 			"--pilo-composer-bottom-padding",
 			layout.keyboardOpen

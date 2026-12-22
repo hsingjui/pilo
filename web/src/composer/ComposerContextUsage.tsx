@@ -200,7 +200,7 @@ export function ComposerContextUsage({
 				align="end"
 				sideOffset={8}
 				onOpenAutoFocus={(e) => e.preventDefault()}
-				className="scrollbar-pro max-h-[55dvh] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-(--pilo-ui-context-details-radius) p-0 text-xs"
+				className="scrollbar-none max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-(--pilo-ui-context-details-radius) p-0 text-xs"
 			>
 				<div className="space-y-2.5 px-3 py-2.5">
 					<div className="flex items-center justify-between gap-2">

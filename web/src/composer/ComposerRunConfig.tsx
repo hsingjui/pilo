@@ -75,6 +75,7 @@ export function ComposerRunConfig({
 }: ComposerRunConfigProps) {
 	const isTouch = useSignal(isTouchViewport);
 	const [open, setOpen] = useState(false);
+	const [preserveFocus, setPreserveFocus] = useState(false);
 	const [query, setQuery] = useState("");
 	const [view, setView] = useState<"scope" | "all">("scope");
 	const [saveError, setSaveError] = useState<string | null>(null);
@@ -393,7 +394,12 @@ export function ComposerRunConfig({
 		return (
 			<>
 				{renderTrigger(() => {
-					if (!triggerDisabled) handleOpenChange(true);
+					// A modal focus trap would pull focus from the chat input.
+					setPreserveFocus(
+						document.activeElement?.matches("[data-chat-composer-input]") ??
+							false,
+					);
+					handleOpenChange(true);
 				})}
 				<BottomSheet
 					open={open}
@@ -401,6 +407,7 @@ export function ComposerRunConfig({
 					title={t("chat.model")}
 					closeLabel={t("common.close")}
 					dismissDisabled={savingScope}
+					preserveFocus={preserveFocus}
 				>
 					{pickerBody(true)}
 				</BottomSheet>

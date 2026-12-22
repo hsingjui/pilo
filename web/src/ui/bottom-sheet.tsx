@@ -10,6 +10,7 @@ export interface BottomSheetProps {
 	title: string;
 	closeLabel: string;
 	dismissDisabled?: boolean;
+	preserveFocus?: boolean;
 	className?: string;
 	children: ReactNode;
 }
@@ -24,6 +25,7 @@ export function BottomSheet({
 	title,
 	closeLabel,
 	dismissDisabled = false,
+	preserveFocus = false,
 	className = "",
 	children,
 }: BottomSheetProps) {
@@ -39,15 +41,32 @@ export function BottomSheet({
 	}, [open]);
 
 	return (
-		<RadixDialog.Root open={open} onOpenChange={onOpenChange}>
+		<RadixDialog.Root
+			open={open}
+			onOpenChange={onOpenChange}
+			modal={!preserveFocus}
+		>
 			<RadixDialog.Portal>
-				<DialogOverlay className="bg-black/40" />
+				{preserveFocus ? (
+					<div
+						aria-hidden="true"
+						data-state={open ? "open" : "closed"}
+						onPointerDown={(event) => event.preventDefault()}
+						className="pilo-dialog-overlay-motion fixed inset-0 z-[var(--z-dialog-overlay)] bg-black/40"
+					/>
+				) : (
+					<DialogOverlay className="bg-black/40" />
+				)}
 				<RadixDialog.Content
 					aria-describedby={undefined}
-					onOpenAutoFocus={(event) => event.preventDefault()}
+					onOpenAutoFocus={(event) => {
+						if (preserveFocus) event.preventDefault();
+					}}
 					style={{
 						bottom: 0,
-						translate: "0 calc(-1 * var(--pilo-keyboard-inset, 0px))",
+						translate: "0 calc(-1 * var(--pilo-viewport-bottom-offset, 0px))",
+						maxHeight:
+							"min(82dvh, calc(var(--pilo-viewport-height, 100dvh) - max(0.5rem, env(safe-area-inset-top, 0px))))",
 						paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))",
 						transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
 						transition:
@@ -56,7 +75,7 @@ export function BottomSheet({
 								: "transform 200ms var(--ease-spring), translate var(--dur-keyboard, 200ms) var(--ease-keyboard, cubic-bezier(0.22, 1, 0.36, 1))",
 					}}
 					className={[
-						"pilo-sheet-surface pilo-sheet-motion fixed inset-x-0 z-[var(--z-dialog)] mx-auto flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden border-t border-border/70 outline-none",
+						"pilo-sheet-surface pilo-sheet-motion fixed inset-x-0 z-[var(--z-dialog)] mx-auto flex w-full max-w-lg flex-col overflow-hidden border-t border-border/70 outline-none",
 						className,
 					]
 						.filter(Boolean)
