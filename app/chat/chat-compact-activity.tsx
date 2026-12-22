@@ -41,6 +41,7 @@ import {
 import { ChatActivityDot } from "./chat-agent-activity";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import {
+	ChatDisclosureAction,
 	type ChatExpansion,
 	chatThinkingExpansionKey,
 	chatToolExpansionKey,
@@ -202,6 +203,7 @@ export function ChatCompactActivityGroup(props: {
 	preferences: () => ChatWorkPreferences;
 }) {
 	const { expansion } = props;
+	const disclose = ChatDisclosureAction();
 	const readingFont = ChatReadingFont();
 	const groupKey = computed(() => `compact:${props.expansionKey()}`);
 	const settled = computed(() => !props.live() || props.followedByText());
@@ -234,7 +236,13 @@ export function ChatCompactActivityGroup(props: {
 		if (before?.key !== key) return;
 		if (!shouldAutoCollapseAssistantActivity(before.eligible, eligible)) return;
 		untracked(() => {
-			if (!hasExpandedTool()) expansion.setOpen(key, false);
+			if (hasExpandedTool()) return;
+			if (expansion.isChosenOpen(key)) {
+				// Release the follow pause for the group and the details it hides.
+				disclose(toggleOpen, { expanding: false, key });
+			} else {
+				expansion.setOpen(key, false);
+			}
 		});
 	});
 	const preview = computed(() => pickCompactLivePreview(props.activities()));
