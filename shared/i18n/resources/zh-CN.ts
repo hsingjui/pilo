@@ -646,6 +646,8 @@ const zhCN = {
 		copyCode: "复制代码",
 		collapseMessage: "收起消息",
 		expandMessage: "展开完整消息",
+		collapse: "收起",
+		collapseWorkActivity: "收起工作过程",
 		workDuration: "工作了 {{duration}}",
 		workingDuration: "已工作 {{duration}}",
 		workActivity: "工作过程",

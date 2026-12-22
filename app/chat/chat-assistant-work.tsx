@@ -1,4 +1,13 @@
-import { computed, Scroll, Text, untracked, View } from "nsh";
+import {
+	computed,
+	effect,
+	linkedSignal,
+	Scroll,
+	Text,
+	untracked,
+	View,
+	type ViewRef,
+} from "nsh";
 import { Collapsible } from "nsh/base";
 
 import {
@@ -35,9 +44,15 @@ import {
 	createReadingIconAlignment,
 	readingTextStyle,
 } from "./chat-reading-font";
+import {
+	ChatStickyWork,
+	ChatWorkCollapseFooter,
+	type ChatStickyWorkEntry,
+} from "./chat-sticky-work";
 
 interface WorkContext {
 	message: () => AssistantChatMessage;
+	scrollRow?: ChatStickyWorkEntry["scrollRow"];
 	expansion: ChatExpansion;
 	preferences: () => ChatWorkPreferences;
 	text: ChatTextBody;
@@ -51,6 +66,8 @@ function WorkSegments(
 		durationMs?: () => number | undefined;
 		followedByTextAfterContent?: () => boolean;
 		compact?: "grouped" | "expanded";
+		/** Top-level non-compact groups own sticky header & bottom collapse. */
+		topLevel?: boolean;
 	},
 ) {
 	const segments = computed(() =>
@@ -124,6 +141,8 @@ function WorkSegments(
 							}
 							expansion={props.expansion}
 							preferences={props.preferences}
+							topLevel={props.topLevel}
+							scrollRow={props.scrollRow}
 						/>
 					);
 				}}
@@ -146,8 +165,10 @@ function WorkedRegion(
 	},
 ) {
 	const { expansion } = props;
+	const stickyWork = ChatStickyWork();
 	const readingFont = ChatReadingFont();
 	const iconAlignment = createReadingIconAlignment();
+	let container: ViewRef | undefined;
 	const key = computed(
 		() =>
 			`worked:${props.message().id}:${props.active ? "active" : "complete"}`,
@@ -161,34 +182,63 @@ function WorkedRegion(
 					0,
 		),
 	);
+	const showBody = useMountedCollapsible(open, key);
+	const bodyHeight = linkedSignal(() => {
+		key();
+		showBody();
+		return 0;
+	});
+	const tall = computed(() => {
+		const viewport = stickyWork.viewportHeight();
+		return open() && viewport > 0 && bodyHeight() > viewport;
+	});
 	const label = computed(() => {
 		const durationMs = props.message().workDurationMs;
 		return props.preferences().showWorkDuration && durationMs !== undefined
 			? t("chat.workDuration", { duration: workDurationText(durationMs) })
 			: t("chat.workActivity");
 	});
+	const collapse = () => {
+		expansion.setOpen(key(), false);
+		const messageId = props.message().id;
+		for (const segment of buildWorkSegments(props.content(), false)) {
+			if (segment.type !== "activity") continue;
+			const scopeKey = `${messageId}:${segment.id}`;
+			expansion.collapseActivityDetails(messageId, segment.items, scopeKey);
+			if (expansion.isChosenOpen(`${scopeKey}:group`)) {
+				expansion.setOpen(`${scopeKey}:group`, false);
+			}
+		}
+	};
+	const stickyEntry: ChatStickyWorkEntry = {
+		key,
+		scrollRow: props.scrollRow,
+		containerRef: () => container,
+		label,
+		collapse,
+	};
+	effect(() => {
+		if (!tall()) return;
+		const unregister = untracked(() => stickyWork.register(stickyEntry));
+		return () => untracked(unregister);
+	});
 	return (
-		<View testID="chat-work" class="mt-0.5 mb-1 w-full">
+		<View
+			ref={(node) => {
+				container = node;
+			}}
+			testID="chat-work"
+			class="mt-0.5 mb-1 w-full"
+		>
 			<ChatDisclosureRow
 				testID="chat-work-toggle"
 				expanded={open()}
 				disclosureKey={key()}
 				onPress={() => {
-					const wasOpen = open();
-					expansion.setOpen(key(), !wasOpen);
-					if (!wasOpen) return;
-					const messageId = props.message().id;
-					for (const segment of buildWorkSegments(props.content(), false)) {
-						if (segment.type !== "activity") continue;
-						const scopeKey = `${messageId}:${segment.id}`;
-						expansion.collapseActivityDetails(
-							messageId,
-							segment.items,
-							scopeKey,
-						);
-						if (expansion.isChosenOpen(`${scopeKey}:group`)) {
-							expansion.setOpen(`${scopeKey}:group`, false);
-						}
+					if (open()) {
+						collapse();
+					} else {
+						expansion.setOpen(key(), true);
 					}
 				}}
 			>
@@ -213,14 +263,30 @@ function WorkedRegion(
 				content={
 					<>
 						{() =>
-							open() ? (
+							showBody() ? (
 								<View class="px-1 pt-0.5">
-									<WorkSegments
-										{...props}
-										content={props.content}
-										followedByTextAfterContent={
-											props.followedByTextAfterContent
-										}
+									<View
+										onLayout={({ bounds }) => {
+											const next = bounds.size.height;
+											if (Math.abs(untracked(bodyHeight) - next) >= 1) {
+												bodyHeight.set(next);
+												stickyWork.notifyLayout();
+											}
+										}}
+									>
+										<WorkSegments
+											{...props}
+											content={props.content}
+											followedByTextAfterContent={
+												props.followedByTextAfterContent
+											}
+										/>
+									</View>
+									<ChatWorkCollapseFooter
+										testID="chat-work-collapse-bottom"
+										parentOpen={open()}
+										tall={tall()}
+										entry={stickyEntry}
 									/>
 								</View>
 							) : null
@@ -411,6 +477,7 @@ export function ChatAssistantWork(
 						{...props}
 						content={finalContent}
 						durationMs={() => message().workDurationMs}
+						topLevel
 					/>
 				);
 		}

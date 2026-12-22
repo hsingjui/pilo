@@ -17,6 +17,7 @@ import {
 	Text,
 	untracked,
 	View,
+	type ViewRef,
 	type ViewToken,
 } from "nsh";
 
@@ -41,10 +42,17 @@ import { Tooltip } from "../ui/tooltip";
 import {
 	ChatDisclosureAction,
 	type ChatDisclosureActionOptions,
+	type ChatDisclosureScrollTarget,
 	type ChatExpansion,
 } from "./chat-expansion";
 import type { ConsumeChatMessageEntrance } from "./chat-message-motion";
 import { ChatMessageRow } from "./chat-message-row";
+import {
+	ChatPinnedWorkBar,
+	ChatStickyWork,
+	type ChatStickyWorkContextValue,
+	type ChatStickyWorkEntry,
+} from "./chat-sticky-work";
 import { ConversationOutlineRail } from "./conversation-outline-rail";
 import type {
 	AssistantChatMessage,
@@ -137,6 +145,14 @@ export interface ChatMessagesProps {
  */
 export function ChatMessages(props: ChatMessagesProps) {
 	let list: ListRef | undefined;
+	let listContainer: ViewRef | undefined;
+	const viewportHeight = signal(0);
+	const stickyEntries = new Set<ChatStickyWorkEntry>();
+	const pinnedEntry = signal<ChatStickyWorkEntry | null>(null);
+	const pinnedOffsetY = signal(0);
+	let pinnedBarHeight = 36;
+	let pinnedMeasuring = false;
+	let pinnedMeasureAgain = false;
 	const away = signal(false);
 	// A chat opened before comes back where it was read to: the row, from
 	// `initialScrollIndex`, and its offset, from the first viewable report.
@@ -177,7 +193,9 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const followPaused = signal(false);
 	const disclosureFollow = createChatDisclosureFollow();
 	let resumeFollowFrame: number | undefined;
-	const cancelResumeFollow = () => {
+	let pendingScrollTarget: ChatDisclosureScrollTarget | undefined;
+	const cancelDisclosureScroll = () => {
+		pendingScrollTarget = undefined;
 		if (resumeFollowFrame === undefined) return;
 		cancelAnimationFrame(resumeFollowFrame);
 		resumeFollowFrame = undefined;
@@ -199,7 +217,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const expanding = options?.expanding ?? true;
 		if (expanding) {
 			// Let details grow below the trigger instead of following the new end.
-			cancelResumeFollow();
+			cancelDisclosureScroll();
 			disclosureFollow.onExpand(
 				untracked(followsEnd),
 				untracked(atEnd),
@@ -229,19 +247,138 @@ export function ChatMessages(props: ChatMessagesProps) {
 		});
 		keepPosition();
 		if (result.shouldCatchUpToEnd) {
-			cancelResumeFollow();
+			cancelDisclosureScroll();
 			resumeFollowFrame = requestAnimationFrame(() => {
 				resumeFollowFrame = undefined;
 				if (stopped || untracked(followPaused)) return;
 				list?.scrollToEnd({ animated: !reduceMotion() });
 			});
+		} else if (options?.scrollTarget) {
+			const target = options.scrollTarget;
+			cancelDisclosureScroll();
+			pendingScrollTarget = target;
+			// The two views move together with the list, so their difference is row-relative.
+			void Promise.all([target.row.ref.measure(), target.anchor.measure()])
+				.catch(() => null)
+				.then((boxes) => {
+					if (pendingScrollTarget !== target) return;
+					pendingScrollTarget = undefined;
+					const [row, anchor] = boxes ?? [];
+					if (!row || !anchor) return;
+					list?.scrollToIndex({
+						index: target.row.index,
+						viewOffset: row.pagePosition.y - anchor.pagePosition.y,
+						animated: !reduceMotion(),
+					});
+				});
 		}
 	};
 	const activeOutline = computed(() =>
 		getOutlineIndexForVisibleRange(outline(), firstVisibleIndex(), atEnd()),
 	);
+	const clearPinnedWork = () => {
+		if (untracked(pinnedEntry) === null && untracked(pinnedOffsetY) === 0) {
+			return;
+		}
+		batch(() => {
+			pinnedEntry.set(null);
+			pinnedOffsetY.set(0);
+		});
+	};
+	const schedulePinnedCheck = () => {
+		if (stopped) return;
+		if (stickyEntries.size === 0) {
+			clearPinnedWork();
+			return;
+		}
+		if (pinnedMeasuring) {
+			pinnedMeasureAgain = true;
+			return;
+		}
+		const listBoxPromise = listContainer?.measure();
+		if (!listBoxPromise) return;
+		pinnedMeasuring = true;
+		pinnedMeasureAgain = false;
+		const snapshot = [...stickyEntries];
+		void Promise.all([
+			listBoxPromise,
+			...snapshot.map((entry) => entry.containerRef()?.measure() ?? null),
+		])
+			.then(
+				([listBox, ...boxes]) => {
+					if (stopped) return;
+					if (!listBox) {
+						clearPinnedWork();
+						return;
+					}
+					const listTop = listBox.pagePosition.y;
+					const listHeight = listBox.bounds.size.height;
+					let winner: ChatStickyWorkEntry | null = null;
+					let winnerTop = Number.NEGATIVE_INFINITY;
+					let winnerBottom = 0;
+					for (let i = 0; i < snapshot.length; i += 1) {
+						const entry = snapshot[i];
+						const box = boxes[i];
+						if (!entry || !box || !stickyEntries.has(entry)) continue;
+						const top = box.pagePosition.y - listTop;
+						const height = box.bounds.size.height;
+						const bottom = top + height;
+						if (height <= listHeight) continue;
+						if (top >= 0 || bottom <= 0) continue;
+						if (top > winnerTop) {
+							winner = entry;
+							winnerTop = top;
+							winnerBottom = bottom;
+						}
+					}
+					const nextOffsetY = winner
+						? Math.min(0, winnerBottom - pinnedBarHeight)
+						: 0;
+					batch(() => {
+						if (untracked(pinnedEntry) !== winner) {
+							pinnedEntry.set(winner);
+						}
+						if (Math.abs(untracked(pinnedOffsetY) - nextOffsetY) >= 0.5) {
+							pinnedOffsetY.set(nextOffsetY);
+						}
+					});
+				},
+				() => {},
+			)
+			.finally(() => {
+				pinnedMeasuring = false;
+				if (pinnedMeasureAgain && !stopped) {
+					pinnedMeasureAgain = false;
+					schedulePinnedCheck();
+				}
+			});
+	};
+	const stickyWork: ChatStickyWorkContextValue = {
+		viewportHeight,
+		register(entry) {
+			stickyEntries.add(entry);
+			schedulePinnedCheck();
+			return () => {
+				stickyEntries.delete(entry);
+				if (stickyEntries.size === 0) {
+					clearPinnedWork();
+				} else {
+					if (untracked(pinnedEntry) === entry) clearPinnedWork();
+					schedulePinnedCheck();
+				}
+			};
+		},
+		notifyLayout: schedulePinnedCheck,
+	};
 	const follow = ({ offset, contentSize, size }: ScrollEvent) => {
 		if (suspendedFollowing !== undefined) return;
+		if (
+			size.height > 0 &&
+			Math.abs(untracked(viewportHeight) - size.height) >= 1
+		) {
+			viewportHeight.set(size.height);
+		}
+		schedulePinnedCheck();
 		const maxOffset = Math.max(0, contentSize.height - size.height);
 		const isAtEnd = maxOffset - offset.y <= followThreshold;
 		const scrollResult = disclosureFollow.onScroll({
@@ -249,7 +386,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 			maxOffset,
 			isAtEnd,
 		});
-		if (scrollResult.cancelPendingResume) cancelResumeFollow();
+		if (scrollResult.cancelPendingResume) cancelDisclosureScroll();
 		atEnd.set(isAtEnd);
 		followPaused.set(scrollResult.followPaused);
 		away.set(
@@ -303,7 +440,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	cleanup(() => {
 		stopped = true;
-		cancelResumeFollow();
+		cancelDisclosureScroll();
 	});
 	let visible: { start: number; end: number } | undefined;
 	const reportVisible = (info: {
@@ -335,7 +472,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const jumpToOutline = (index: number) => {
 		const entry = untracked(outline)[index];
 		if (!entry) return;
-		cancelResumeFollow();
+		cancelDisclosureScroll();
 		disclosureFollow.onJumpAway();
 		list?.scrollToIndex({
 			index: entry.messageIndex,
@@ -345,7 +482,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	const jumpToLatest = (animated: boolean) => {
 		restoring = false;
-		cancelResumeFollow();
+		cancelDisclosureScroll();
 		disclosureFollow.onJumpToLatest();
 		followPaused.set(false);
 		list?.scrollToEnd({ animated });
@@ -379,126 +516,159 @@ export function ChatMessages(props: ChatMessagesProps) {
 	});
 	return (
 		<ChatDisclosureAction.Provider value={disclose}>
-			<View class="min-h-0 flex-1">
-				<List
-					testID="chat-messages"
+			<ChatStickyWork.Provider value={stickyWork}>
+				<View
 					ref={(node) => {
-						list = node;
+						listContainer = node;
 					}}
 					class="min-h-0 flex-1"
-					contentClass="pt-6 pb-10"
-					each={rows()}
-					keyExtractor={rowKey}
-					estimatedItemSize={96}
-					initialScrollIndex={restore?.index}
-					initialScrollAtEnd={restore === null}
-					maintainVisibleContentPosition={
-						followPaused() ? undefined : followEnd
-					}
-					bounces={false}
-					smoothWheel
-					wheelLineHeight={platform.os === "windows" ? 20 : undefined}
-					scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
-					scrollValue={scrollOffset}
-					footer={props.footer}
-					onScroll={follow}
-					onScrollEnd={keepPosition}
-					onViewableItemsChange={reportVisible}
+					onLayout={({ bounds }) => {
+						const height = bounds.size.height;
+						if (
+							height > 0 &&
+							Math.abs(untracked(viewportHeight) - height) >= 1
+						) {
+							viewportHeight.set(height);
+						}
+						schedulePinnedCheck();
+					}}
 				>
-					{(item, index) => {
-						const message = computed((previous: ChatMessage | undefined) => {
-							const row = item();
-							// Keep showing the last message until a removed cell is recycled.
-							if (typeof row !== "number") return row;
-							if (liveMessages) {
-								const prefix = props.historyPrefix();
-								if (row < prefix.length) return prefix[row] ?? previous!;
-								return liveMessages()[row - prefix.length] ?? previous!;
-							}
-							return fallbackMessages()[row] ?? previous!;
-						});
+					<List
+						testID="chat-messages"
+						ref={(node) => {
+							list = node;
+						}}
+						class="min-h-0 flex-1"
+						contentClass="pt-6 pb-10"
+						each={rows()}
+						keyExtractor={rowKey}
+						estimatedItemSize={96}
+						initialScrollIndex={restore?.index}
+						initialScrollAtEnd={restore === null}
+						maintainVisibleContentPosition={
+							followPaused() ? undefined : followEnd
+						}
+						bounces={false}
+						smoothWheel
+						wheelLineHeight={platform.os === "windows" ? 20 : undefined}
+						scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
+						scrollValue={scrollOffset}
+						footer={props.footer}
+						onScroll={follow}
+						onScrollEnd={keepPosition}
+						onContentSizeChange={schedulePinnedCheck}
+						onViewableItemsChange={reportVisible}
+					>
+						{(item, index) => {
+							const message = computed((previous: ChatMessage | undefined) => {
+								const row = item();
+								// Keep showing the last message until a removed cell is recycled.
+								if (typeof row !== "number") return row;
+								if (liveMessages) {
+									const prefix = props.historyPrefix();
+									if (row < prefix.length) return prefix[row] ?? previous!;
+									return liveMessages()[row - prefix.length] ?? previous!;
+								}
+								return fallbackMessages()[row] ?? previous!;
+							});
+							return (
+								<ChatMessageRow
+									message={message}
+									index={index}
+									isPlaceholderFailed={props.isPlaceholderFailed}
+									onRetryPlaceholder={props.onRetryPlaceholder}
+									userBody={props.userBody}
+									assistantBody={props.assistantBody}
+									assistantText={props.assistantText}
+									consumeEntrance={props.consumeEntrance}
+									expansion={props.expansion}
+									preferences={props.preferences}
+									onForkAssistant={props.onForkAssistant}
+									canForkAssistant={props.canForkAssistant}
+									forkingMessageId={props.forkingMessageId}
+									forkDisabled={props.forkDisabled}
+								/>
+							);
+						}}
+					</List>
+					<View
+						testID="chat-top-fade"
+						class="pointer-events-none absolute inset-x-0 top-0 h-12 bg-linear-to-b from-background to-transparent"
+						style={{ opacity: topFadeOpacity }}
+					/>
+					{() => {
+						const active = pinnedEntry();
+						if (!active) return null;
 						return (
-							<ChatMessageRow
-								message={message}
-								index={index}
-								isPlaceholderFailed={props.isPlaceholderFailed}
-								onRetryPlaceholder={props.onRetryPlaceholder}
-								userBody={props.userBody}
-								assistantBody={props.assistantBody}
-								assistantText={props.assistantText}
-								consumeEntrance={props.consumeEntrance}
-								expansion={props.expansion}
-								preferences={props.preferences}
-								onForkAssistant={props.onForkAssistant}
-								canForkAssistant={props.canForkAssistant}
-								forkingMessageId={props.forkingMessageId}
-								forkDisabled={props.forkDisabled}
+							<ChatPinnedWorkBar
+								entry={() => active}
+								offsetY={pinnedOffsetY}
+								onBarHeight={(height) => {
+									if (Math.abs(pinnedBarHeight - height) < 0.5) return;
+									pinnedBarHeight = height;
+									schedulePinnedCheck();
+								}}
 							/>
 						);
 					}}
-				</List>
-				<View
-					testID="chat-top-fade"
-					class="pointer-events-none absolute inset-x-0 top-0 h-12 bg-linear-to-b from-background to-transparent"
-					style={{ opacity: topFadeOpacity }}
-				/>
-				{() =>
-					showOutline() ? (
-						<ConversationOutlineRail
-							entries={outline}
-							activeIndex={activeOutline}
-							onJump={jumpToOutline}
-						/>
-					) : null
-				}
-				{() => {
-					if (!away()) return null;
-					const latestMotion = createMotion({
-						enter: reduceMotion()
-							? {
-									keyframes: { opacity: [0, 1] },
-									duration: 80,
-									easing: MOTION.easing.standardTuple,
-								}
-							: {
-									keyframes: {
-										opacity: [0, 1],
-										translateY: [8, 0],
-										scale: [0.94, 1],
-									},
-									duration: MOTION.duration.surfaceIn,
-									easing: MOTION.easing.standardTuple,
-								},
-					});
-					cleanup(() => latestMotion.stop());
-					return (
-						<View
-							class="pointer-events-none absolute inset-x-0 bottom-6"
-							style={latestMotion.style}
-						>
-							<ConversationColumn class="items-end">
-								<Button
-									testID="chat-scroll-latest"
-									variant="secondary"
-									size="icon"
-									class="pointer-events-auto size-8 rounded-full border border-border/70 shadow-md"
-									accessibilityLabel={t("chat.scrollLatest")}
-									tooltip={
-										<Tooltip>
-											<Text class="font-sans">
-												{() => t("chat.scrollLatest")}
-											</Text>
-										</Tooltip>
+					{() =>
+						showOutline() ? (
+							<ConversationOutlineRail
+								entries={outline}
+								activeIndex={activeOutline}
+								onJump={jumpToOutline}
+							/>
+						) : null
+					}
+					{() => {
+						if (!away()) return null;
+						const latestMotion = createMotion({
+							enter: reduceMotion()
+								? {
+										keyframes: { opacity: [0, 1] },
+										duration: 80,
+										easing: MOTION.easing.standardTuple,
 									}
-									onPress={() => jumpToLatest(!reduceMotion())}
-								>
-									<Icon name="ArrowDown" />
-								</Button>
-							</ConversationColumn>
-						</View>
-					);
-				}}
-			</View>
+								: {
+										keyframes: {
+											opacity: [0, 1],
+											translateY: [8, 0],
+											scale: [0.94, 1],
+										},
+										duration: MOTION.duration.surfaceIn,
+										easing: MOTION.easing.standardTuple,
+									},
+						});
+						cleanup(() => latestMotion.stop());
+						return (
+							<View
+								class="pointer-events-none absolute inset-x-0 bottom-6"
+								style={latestMotion.style}
+							>
+								<ConversationColumn class="items-end">
+									<Button
+										testID="chat-scroll-latest"
+										variant="secondary"
+										size="icon"
+										class="pointer-events-auto size-8 rounded-full border border-border/70 shadow-md"
+										accessibilityLabel={t("chat.scrollLatest")}
+										tooltip={
+											<Tooltip>
+												<Text class="font-sans">
+													{() => t("chat.scrollLatest")}
+												</Text>
+											</Tooltip>
+										}
+										onPress={() => jumpToLatest(!reduceMotion())}
+									>
+										<Icon name="ArrowDown" />
+									</Button>
+								</ConversationColumn>
+							</View>
+						);
+					}}
+				</View>
+			</ChatStickyWork.Provider>
 		</ChatDisclosureAction.Provider>
 	);
 }

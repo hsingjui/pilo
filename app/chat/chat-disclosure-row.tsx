@@ -5,13 +5,18 @@ import { focusRingStyle } from "../ui/focus-ring-style";
 import { Foreground } from "../ui/foreground";
 import { tactileTransition } from "../ui/motion";
 import { ChatActivityPreview } from "./chat-activity-preview";
-import { ChatDisclosureAction } from "./chat-expansion";
+import {
+	ChatDisclosureAction,
+	type ChatDisclosureScrollTarget,
+} from "./chat-expansion";
 
 export interface ChatDisclosureRowProps extends Omit<ViewProps, "onPress"> {
 	/** Whether what it discloses shows; `undefined` for a row with nothing to disclose. */
 	expanded?: boolean;
 	/** Expansion key in `ChatExpansion`, used to resume bottom-following on collapse. */
 	disclosureKey?: string;
+	/** Resolves the inline header to scroll back to when collapsing from afar. */
+	scrollTarget?: () => ChatDisclosureScrollTarget | undefined;
 	/** The row's text and icons color: muted, or destructive for a failure. */
 	tone?: "muted" | "destructive";
 	previewText?: () => string | null;
@@ -30,6 +35,7 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 	const [local, rest] = split(props, [
 		"expanded",
 		"disclosureKey",
+		"scrollTarget",
 		"tone",
 		"previewText",
 		"class",
@@ -65,6 +71,7 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 				disclose(onPress, {
 					expanding: local.expanded !== true,
 					key: local.disclosureKey,
+					scrollTarget: local.scrollTarget?.(),
 				});
 			}}
 		>

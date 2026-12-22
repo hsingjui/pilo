@@ -1,4 +1,12 @@
-import { computed, effect, Text, untracked, View } from "nsh";
+import {
+	computed,
+	effect,
+	linkedSignal,
+	Text,
+	untracked,
+	View,
+	type ViewRef,
+} from "nsh";
 import { Collapsible } from "nsh/base";
 
 import {
@@ -14,7 +22,11 @@ import type {
 
 import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
-import { chevronRotateStyle, collapsibleRevealProps } from "../ui/motion";
+import {
+	chevronRotateStyle,
+	collapsibleRevealProps,
+	useMountedCollapsible,
+} from "../ui/motion";
 import { Spinner } from "../ui/spinner";
 import {
 	activitySummaryLabel,
@@ -33,6 +45,11 @@ import {
 	createReadingIconAlignment,
 	readingTextStyle,
 } from "./chat-reading-font";
+import {
+	ChatStickyWork,
+	ChatWorkCollapseFooter,
+	type ChatStickyWorkEntry,
+} from "./chat-sticky-work";
 import { ChatThinkingActivity } from "./chat-thinking-activity";
 import { ChatToolActivity } from "./chat-tool-activity";
 
@@ -48,6 +65,10 @@ export interface ChatActivityGroupProps {
 	durationMs: () => number | undefined;
 	expansion: ChatExpansion;
 	preferences: () => ChatWorkPreferences;
+	/** Enables pinned header & bottom collapse when rendered without `WorkedRegion`. */
+	topLevel?: boolean;
+	/** The message row that contains this activity group. */
+	scrollRow?: ChatStickyWorkEntry["scrollRow"];
 }
 
 /**
@@ -59,8 +80,10 @@ export interface ChatActivityGroupProps {
  */
 export function ChatActivityGroup(props: ChatActivityGroupProps) {
 	const { activity, expansion } = props;
+	const stickyWork = ChatStickyWork();
 	const readingFont = ChatReadingFont();
 	const iconAlignment = createReadingIconAlignment();
+	let container: ViewRef | undefined;
 	const groupKey = computed(() => `${props.expansionKey()}:group`);
 	const running = computed(() =>
 		activity().some((item) => item.status === "running"),
@@ -82,6 +105,17 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 				),
 		),
 	);
+	const showBody = useMountedCollapsible(open, groupKey);
+	const bodyHeight = linkedSignal(() => {
+		groupKey();
+		showBody();
+		return 0;
+	});
+	const tall = computed(() => {
+		if (!props.topLevel) return false;
+		const viewport = stickyWork.viewportHeight();
+		return open() && viewport > 0 && bodyHeight() > viewport;
+	});
 	// 正文到达时若用户手动展开过思考过程、工具或该活动组，不强行折叠抽走正在阅读的内容。
 	let previous: { key: string; eligible: boolean } | undefined;
 	effect(() => {
@@ -117,22 +151,47 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 			? runningActivityLabel(activity())
 			: activitySummaryLabel(summarizeAssistantActivity(activity())),
 	);
+	const collapseGroup = () => {
+		expansion.setOpen(groupKey(), false);
+		expansion.collapseActivityDetails(
+			props.messageId(),
+			activity(),
+			props.expansionKey(),
+		);
+	};
+	const stickyEntry: ChatStickyWorkEntry = {
+		key: groupKey,
+		scrollRow: props.scrollRow,
+		containerRef: () => container,
+		label,
+		duration,
+		running,
+		collapse: collapseGroup,
+	};
+	effect(() => {
+		if (!tall()) return;
+		const unregister = untracked(() => stickyWork.register(stickyEntry));
+		return () => untracked(unregister);
+	});
 	return (
-		<View testID="chat-activity" class="mt-0.5 mb-1 w-full">
+		<View
+			ref={(node) => {
+				container = node;
+			}}
+			testID="chat-activity"
+			class="mt-0.5 mb-1 w-full"
+		>
 			<ChatDisclosureRow
 				testID="chat-activity-toggle"
 				class="min-h-7"
 				expanded={open()}
 				disclosureKey={groupKey()}
 				onPress={() => {
-					const wasOpen = open();
-					expansion.setOpen(groupKey(), !wasOpen);
-					if (!wasOpen) return;
-					expansion.collapseActivityDetails(
-						props.messageId(),
-						activity(),
-						props.expansionKey(),
-					);
+					if (open()) {
+						collapseGroup();
+					} else {
+						expansion.setOpen(groupKey(), true);
+					}
 				}}
 			>
 				<View
@@ -183,41 +242,66 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 				content={
 					<>
 						{() =>
-							open() ? (
-								<View class="gap-0.5 px-1 pt-0.5">
-									{/* Kept by place and kind, as the reply's segments are. */}
-									<Each
-										of={activity()}
-										key={(item, index) =>
-											`${index}:${item.type === "thinking" ? "thinking" : "tool"}`
+							showBody() ? (
+								<View class="px-1 pt-0.5">
+									<View
+										class="gap-0.5"
+										onLayout={
+											props.topLevel
+												? ({ bounds }) => {
+														const next = bounds.size.height;
+														if (Math.abs(untracked(bodyHeight) - next) >= 1) {
+															bodyHeight.set(next);
+															stickyWork.notifyLayout();
+														}
+													}
+												: undefined
 										}
 									>
-										{(item) =>
-											untracked(item).type === "thinking" ? (
-												<ChatThinkingActivity
-													activity={item as () => ThinkingActivity}
-													expansion={expansion}
-													expansionKey={() =>
-														chatThinkingExpansionKey(
-															props.expansionKey(),
-															item().id,
-														)
-													}
-													showDuration={() =>
-														props.preferences().showWorkDuration
-													}
-												/>
-											) : (
-												<ChatToolActivity
-													activity={item as () => ToolCallActivity}
-													expansion={expansion}
-													expansionKey={() =>
-														chatToolExpansionKey(props.messageId(), item().id)
-													}
-												/>
-											)
-										}
-									</Each>
+										{/* Kept by place and kind, as the reply's segments are. */}
+										<Each
+											of={activity()}
+											key={(item, index) =>
+												`${index}:${item.type === "thinking" ? "thinking" : "tool"}`
+											}
+										>
+											{(item) =>
+												untracked(item).type === "thinking" ? (
+													<ChatThinkingActivity
+														activity={item as () => ThinkingActivity}
+														expansion={expansion}
+														expansionKey={() =>
+															chatThinkingExpansionKey(
+																props.expansionKey(),
+																item().id,
+															)
+														}
+														showDuration={() =>
+															props.preferences().showWorkDuration
+														}
+													/>
+												) : (
+													<ChatToolActivity
+														activity={item as () => ToolCallActivity}
+														expansion={expansion}
+														expansionKey={() =>
+															chatToolExpansionKey(props.messageId(), item().id)
+														}
+													/>
+												)
+											}
+										</Each>
+									</View>
+									{() =>
+										props.topLevel ? (
+											<ChatWorkCollapseFooter
+												testID="chat-activity-collapse-bottom"
+												parentOpen={open()}
+												tall={tall()}
+												entry={stickyEntry}
+											/>
+										) : null
+									}
 								</View>
 							) : null
 						}

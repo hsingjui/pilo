@@ -687,6 +687,8 @@ const enUS = {
 		copyCode: "Copy code",
 		collapseMessage: "Collapse message",
 		expandMessage: "Expand full message",
+		collapse: "Collapse",
+		collapseWorkActivity: "Collapse work activity",
 		workDuration: "Worked for {{duration}}",
 		workingDuration: "Working for {{duration}}",
 		workActivity: "Work activity",

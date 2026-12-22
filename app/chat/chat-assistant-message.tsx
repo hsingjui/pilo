@@ -1,4 +1,4 @@
-import { computed, Text, View } from "nsh";
+import { computed, Text, View, type ViewRef } from "nsh";
 
 import { hasTokenUsage } from "@shared/api/token-usage";
 import {
@@ -82,6 +82,11 @@ export function ChatAssistantMessage(props: {
 	forkDisabled?: () => boolean;
 }) {
 	const { message } = props;
+	let rowRef: ViewRef | undefined;
+	const scrollRow = () => {
+		const index = props.index?.();
+		return rowRef && index !== undefined ? { index, ref: rowRef } : undefined;
+	};
 	const expansion = props.expansion ?? new ChatExpansion();
 	const preferences = () => props.preferences?.() ?? defaultChatWorkPreferences;
 	// The action row under a finished reply shows on hover or keyboard focus,
@@ -213,6 +218,9 @@ export function ChatAssistantMessage(props: {
 	});
 	return (
 		<ConversationColumn
+			ref={(node) => {
+				rowRef = node;
+			}}
 			class={showFooter() ? "pt-3 pb-0" : "py-3"}
 			style={enterStyle}
 			{...hover.props}
@@ -222,6 +230,7 @@ export function ChatAssistantMessage(props: {
 			) : (
 				<ChatAssistantWork
 					message={message}
+					scrollRow={scrollRow}
 					sections={sections}
 					activities={activity}
 					workActive={() => keepWorkExpanded() && activity().length > 0}
