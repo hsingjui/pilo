@@ -168,6 +168,7 @@ test("component-scoped skeletons match desktop and touch row heights", () => {
 		}),
 	);
 	assert.match(composerHtml, /pilo-composer-layout/);
+	assert.match(composerHtml, /\bmin-h-12\b/);
 	assert.match(composerHtml, /["\s]-mt-4["\s]/);
 	assert.match(composerHtml, /padding-right:10px/);
 	assert.doesNotMatch(
@@ -189,9 +190,13 @@ test("entry boot uses nsh-aligned WorkspaceSkeleton directly, keeps composer hei
 		path.join(repoRoot, "web/src/composer/WorkspaceComposer.tsx"),
 		"utf8",
 	);
+	const composerInput = composerSource
+		.match(/<textarea\b[\s\S]*?\/>/g)
+		?.find((textarea) => textarea.includes("data-chat-composer-input"));
+	assert.ok(composerInput, "expected the editable composer textarea");
 	assert.match(
-		composerSource,
-		/className=\{`input-scrollbar block min-h-12 w-full/,
+		composerInput,
+		/\bclassName\s*=\s*\{?\s*["'`](?:[^"'`]*\s)?min-h-12(?=[\s"'`])/,
 	);
 
 	const skeletonFiles = [
