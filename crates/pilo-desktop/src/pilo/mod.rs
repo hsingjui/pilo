@@ -4,11 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use nsh_core::{
-    JsonValue, element,
-    file_dialog::{OpenDialog, SaveDialog},
-    prelude::*,
-};
+use nsh_core::{JsonValue, element, prelude::*};
 use pilo_runtime::{
     Runtime, TERMINAL_QUEUE_MAX_BYTES, TerminalEventStream,
     appearance::system_font_families,
@@ -417,10 +413,8 @@ impl Pilo {
         this: Instance<Self>,
     ) -> Result<Option<String>, String> {
         let _ = this;
-        let folders = element::pick_paths(OpenDialog::folders()).await?;
-        Ok(folders
-            .and_then(|folders| folders.into_iter().next())
-            .map(|folder| folder.to_string_lossy().into_owned()))
+        let folder = file_dialog().open_folder().await?;
+        Ok(folder.map(|folder| folder.to_string_lossy().into_owned()))
     }
 
     /// Saves image bytes through the native save dialog; returns `false` if canceled.
@@ -429,8 +423,8 @@ impl Pilo {
         suggested_name: String,
         bytes: Vec<u8>,
     ) -> Result<bool, String> {
-        let dialog = SaveDialog::new().file_name(sanitize_save_file_name(&suggested_name));
-        let Some(path) = element::pick_save_path(dialog).await? else {
+        let dialog = file_dialog().file_name(sanitize_save_file_name(&suggested_name));
+        let Some(path) = dialog.save_file().await? else {
             return Ok(false);
         };
         let task = this.with(|pilo| pilo.executor.spawn(tokio::fs::write(path, bytes)));

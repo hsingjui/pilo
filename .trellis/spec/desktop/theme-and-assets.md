@@ -34,7 +34,7 @@ pnpm desktop:generate:icons --check
 
 桌面端与 WebUI 不打包字体。页面和阅读默认 `system-sans`，代码和终端默认 `system-mono`。修改默认值时同步 `shared/font-settings.ts`、`theme/lody-theme.css` 和 Runtime 的 `preferences::defaults()`。Runtime 返回偏好快照时将旧内置标识 `inter`、`jetbrains-mono` 回退到对应默认值，保留用户选择的字体族名和字号。
 
-nsh 0.6.1 解析 `cssVars` 中的字体 token 时只保留第一项；`system-ui` 不产生可读的 token，由宿主使用系统字体。需要回退栈的桌面标题使用 `app/shell/appearance.ts` 的 `displayFontFamily()` 作为 inline `fontFamily`，不要用 `token("font-display")` 读取回退栈。
+nsh 0.11.0 保留 `cssVars` 中的完整字体列表，`token("font-display")` 可读取回退栈。`system-ui` 表示由宿主选择系统字体。`app/tests/app-shell-appearance.test.ts` 覆盖保存的页面、代码和标题字体。
 
 ### 桌面数学公式缩放
 

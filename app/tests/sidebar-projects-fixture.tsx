@@ -1,4 +1,4 @@
-import { mount, Storage } from "nsh";
+import { host, mount, Storage } from "nsh";
 
 import type { ConversationEvent } from "@shared/chat/conversation-types";
 import type { Connection } from "@shared/api/pi-runtime-types";
@@ -63,9 +63,8 @@ function session(day: number, title: string | null): SessionIndexEntry {
 	};
 }
 
-// Expanding `notes` reads its sessions twice, both empty; every read
-// after answers with its session, so a refresh has something new to show.
-let notesReads = 0;
+// Only the refresh test adds a session to the scripted runtime.
+let notesSessionAvailable = false;
 const sessions: Record<string, () => Promise<SessionIndexEntry[]>> = {
 	pilo: () =>
 		Promise.resolve([
@@ -88,7 +87,7 @@ const sessions: Record<string, () => Promise<SessionIndexEntry[]>> = {
 		]),
 	notes: () =>
 		Promise.resolve(
-			notesReads++ < 2
+			!notesSessionAvailable
 				? []
 				: [
 						{
@@ -133,6 +132,9 @@ const histories: Record<string, () => Promise<ConversationEvent[]>> = {
 };
 
 async function run() {
+	host.on("seed-notes-session", () => {
+		notesSessionAvailable = true;
+	});
 	const themeSettings = {
 		revision: 1,
 		theme: "system",

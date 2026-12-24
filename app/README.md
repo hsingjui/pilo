@@ -467,7 +467,7 @@ A custom theme is a token table shared by the desktop and the WebUI, checked by
   `transparent`, opaque only for the non-`pilo-` colors (`opaque-color`: the
   WebUI holds them as HSL channels used as `hsl(var(--x) / a)`, so they cannot
   carry their own alpha; `--pilo-*` colors are full colors and may); lengths in non-negative `px` or `rem`; plain numbers; font
-  family lists (nsh uses the first family, the WebUI the whole list).
+  family lists (nsh and the WebUI both preserve the full fallback list).
 - `validateCustomThemeTokens` rejects the whole table and lists every problem
   if anything is wrong, so the current theme stays. Pass
   `{ cssVars: resolveCustomTheme(builtIn.cssVars, tokens) }` to `setTheme`;

@@ -90,7 +90,7 @@ function uiTextSizes(scale: number) {
 	);
 }
 
-// nsh 0.6.1 keeps only the first family when parsing font tokens.
+// The active font stack used by inline titles in the shell.
 export const displayFontFamily = signal<string>(
 	DEFAULT_THEME.cssVars.theme["font-display"],
 );

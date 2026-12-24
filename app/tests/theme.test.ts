@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import lody from "../../theme/theme.json";
 
 test("Lody background follows the app appearance", async () => {
 	const app = await open("./app-shell-fixture.tsx", { colorScheme: "light" });
@@ -13,7 +14,7 @@ test("generated themes apply at runtime without losing native tokens", async () 
 	expect(app.viewStyle("id:surface")?.backgroundColor).toBe("#ffffffff");
 	expect(app.shows("text:ready")).toBe(true);
 	expect(app.shows("text:Sheet radius: 8")).toBe(true);
-	expect(app.shows("text:Font: system")).toBe(true);
+	expect(app.shows(`text:Font: ${lody.cssVars.theme["font-sans"]}`)).toBe(true);
 
 	await app.press("Apply Claude");
 	expect(app.viewStyle("id:surface")?.backgroundColor).toBe("#fcfcfcff");

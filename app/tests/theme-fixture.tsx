@@ -6,18 +6,9 @@ import lody from "../../theme/theme.json";
 const names = signal(themeNames(lody));
 
 function themeNames(theme: typeof lody | typeof claude) {
-	// nsh leaves system-ui font tokens unset so the host uses its default font.
-	const systemFonts = new Set(
-		Object.entries(theme.cssVars.theme)
-			.filter(
-				([name, value]) =>
-					name.startsWith("font-") && value.startsWith("system-ui,"),
-			)
-			.map(([name]) => name),
-	);
-	return [...new Set(Object.values(theme.cssVars).flatMap(Object.keys))].filter(
-		(name) => !systemFonts.has(name),
-	) as (keyof Tokens)[];
+	return [
+		...new Set(Object.values(theme.cssVars).flatMap(Object.keys)),
+	] as (keyof Tokens)[];
 }
 
 mount(() => (

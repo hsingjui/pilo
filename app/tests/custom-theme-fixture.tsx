@@ -3,7 +3,6 @@ import { Button } from "nsh/base";
 import {
 	createThemeTokenCatalog,
 	isColorKind,
-	nativeFontFamily,
 	parseThemeColor,
 	parseThemeLength,
 	resolveCustomTheme,
@@ -55,7 +54,7 @@ function mismatches(appearance: "light" | "dark"): string[] {
 					? parseThemeLength(value)
 					: kind === "number"
 						? Number(value)
-						: nativeFontFamily(value);
+						: value;
 		return actual === want ? [] : [`${name}=${String(actual)}≠${String(want)}`];
 	});
 }

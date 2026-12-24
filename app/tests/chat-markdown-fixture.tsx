@@ -73,27 +73,35 @@ async function run() {
 		const flushKey = signal(0);
 		const layoutCount = signal(0);
 		const burst = `\n\n${"Smooth streaming delta segment. ".repeat(12)}\n\nSHARED_END\n\n`;
+		const triggerBurst = () => text.set(`${text()}${burst}TAIL_END`);
+		const triggerSettle = () => streaming.set(false);
+		const triggerRecycle = () =>
+			batch(() => {
+				textKey.set("turn-2");
+				// Reuse the visible prefix so only the key change forces a flush.
+				text.set(`Start.${burst}RECYCLED_END`);
+			});
 		mount(() => (
 			<View class="flex-1 items-start gap-2 p-2">
 				<View class="flex-row gap-2">
-					<View
-						testID="burst"
-						onPress={() => text.set(`${text()}${burst}TAIL_END`)}
-					>
+					<View testID="burst" onPress={triggerBurst}>
 						<Text>Burst</Text>
 					</View>
-					<View testID="settle" onPress={() => streaming.set(false)}>
+					<View
+						testID="burst-settle"
+						onPress={() => {
+							triggerBurst();
+							void Promise.resolve().then(triggerSettle);
+						}}
+					>
 						<Text>Settle</Text>
 					</View>
 					<View
-						testID="recycle"
-						onPress={() =>
-							batch(() => {
-								textKey.set("turn-2");
-								// Reuse the visible prefix so only the key change forces a flush.
-								text.set(`Start.${burst}RECYCLED_END`);
-							})
-						}
+						testID="burst-recycle"
+						onPress={() => {
+							triggerBurst();
+							void Promise.resolve().then(triggerRecycle);
+						}}
 					>
 						<Text>Recycle</Text>
 					</View>

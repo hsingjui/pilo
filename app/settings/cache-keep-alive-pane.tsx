@@ -1,4 +1,13 @@
-import { type Accessor, cleanup, keymap, signal, Text, View } from "nsh";
+import {
+	type Accessor,
+	cleanup,
+	computed,
+	effect,
+	keymap,
+	signal,
+	Text,
+	View,
+} from "nsh";
 
 import { userErrorMessage } from "@shared/app-error";
 import {
@@ -79,10 +88,18 @@ export function CacheKeepAlivePane(props: {
 		alive = false;
 	});
 
-	// Escape drops the uncommitted minutes of every row, as React's
-	// `handleKeyDown` did; the key still reaches the field and any popover.
-	cleanup(
-		keymap.bind(
+	// Escape drops the uncommitted minutes of every row without dismissing the
+	// outer settings dialog; when no draft is active (or a picker popover is
+	// open), leave Escape unbound so overlays close normally. Keep the same
+	// binding ID while typing so an in-flight Escape can still reach it.
+	const cancelDraftsOnEscape = computed(
+		() =>
+			Object.values(drafts()).some((entry) => entry !== undefined) &&
+			!Object.values(pickerOpen()).some(Boolean),
+	);
+	effect(() => {
+		if (!cancelDraftsOnEscape()) return;
+		return keymap.bind(
 			"escape",
 			() => {
 				const next = { ...drafts() };
@@ -94,9 +111,9 @@ export function CacheKeepAlivePane(props: {
 					}
 				if (changed) drafts.set(next);
 			},
-			{ when: "always", passThrough: true },
-		),
-	);
+			{ when: "always", overFocused: true },
+		);
+	});
 
 	const setError = (connectionId: string, error: string | null) =>
 		errors.set({ ...errors(), [connectionId]: error ?? undefined });

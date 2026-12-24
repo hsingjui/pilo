@@ -131,12 +131,12 @@ function sessionReads(app: App, projectId: string) {
 	).length;
 }
 
-/** Expands `projectId` and waits until its sessions are read, twice. */
+/** Expands `projectId` and waits until its sessions are read. */
 async function expandAndRead(app: App, projectId: string) {
 	await app.press(`id:ws:${projectId}:toggle`);
 	await app.waitUntil(
 		() =>
-			sessionReads(app, projectId) >= 2 &&
+			sessionReads(app, projectId) >= 1 &&
 			!app.shows(`id:ws:${projectId}:loading`),
 	);
 }
@@ -376,11 +376,16 @@ test("a project row's menu refreshes its sessions from the runtime", async () =>
 	const app = await openSidebar();
 	await app.waitFor("id:ws:notes:toggle");
 	await expandAndRead(app, "notes");
-	expect(app.shows("id:session:n1")).toBe(false);
+	await app.waitFor("id:ws:notes:empty");
 
 	await app.press("id:ws:notes:menu");
+	await app.waitFor("id:ws:notes:menu:refresh");
+	await app.host.send("seed-notes-session");
+	expect(app.shows("id:session:n1")).toBe(false);
+	const readsBeforeRefresh = sessionReads(app, "notes");
 	await app.press("id:ws:notes:menu:refresh");
 	await app.waitFor("id:session:n1 >> text:Sketch the notes app");
+	await becomes(app, () => sessionReads(app, "notes"), readsBeforeRefresh + 1);
 });
 
 test("a previously saved project order is honored without menu reorder actions", async () => {

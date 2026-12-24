@@ -1,7 +1,25 @@
 import { expect, open, test } from "nsh/test";
 
+import {
+	getMonospaceFontFamilyStack,
+	getPageFontFamilyStack,
+} from "@shared/font-settings";
 import type { PreferencePatch } from "@shared/host-preferences-types";
 import type { ThemeSettings } from "@shared/theme-settings-types";
+import claude from "../../theme/claude-theme.json";
+
+const SYSTEM_SANS = getPageFontFamilyStack("system-sans");
+const GEORGIA_SANS = getPageFontFamilyStack("Georgia");
+const SYSTEM_MONO = getMonospaceFontFamilyStack("system-mono");
+const MENLO_MONO = getMonospaceFontFamilyStack("Menlo");
+const CLAUDE_DISPLAY = claude.cssVars.theme["font-display"];
+
+const fontLine = (
+	page: string,
+	code: string,
+	codeSize: number,
+	display: string,
+) => `page ${page}, code ${code} ${codeSize}, display ${display}`;
 
 const LODY = { light: "#ffffffff", dark: "#101010ff" };
 const CLAUDE = { light: "#fcfcfcff", dark: "#151515ff" };
@@ -129,30 +147,40 @@ test("the shell shows the saved fonts instead of the theme's", async () => {
 		{ pageFontFamily: "Georgia", codeFontFamily: "Menlo", codeFontSize: 16 },
 	);
 	expect(background(app)).toBe(CLAUDE.light);
-	expect(fonts(app)).toBe("page Georgia, code Menlo 16, display Copernicus");
+	expect(fonts(app)).toBe(
+		fontLine(GEORGIA_SANS, MENLO_MONO, 16, CLAUDE_DISPLAY),
+	);
 });
 
 test("the shell follows saved font changes in the theme it shows", async () => {
 	const app = await openSaved("en-US", { theme: "light", themeFamily: "lody" });
-	expect(fonts(app)).toBe("page system, code ui-monospace 14, display system");
+	expect(fonts(app)).toBe(fontLine(SYSTEM_SANS, SYSTEM_MONO, 14, SYSTEM_SANS));
 
 	await app.press("Save Georgia and Menlo");
-	await becomes(app, fonts, "page Georgia, code Menlo 16, display Georgia");
+	await becomes(
+		app,
+		fonts,
+		fontLine(GEORGIA_SANS, MENLO_MONO, 16, GEORGIA_SANS),
+	);
 
 	await app.press("Save Claude system");
-	await becomes(app, fonts, "page Georgia, code Menlo 16, display Copernicus");
+	await becomes(
+		app,
+		fonts,
+		fontLine(GEORGIA_SANS, MENLO_MONO, 16, CLAUDE_DISPLAY),
+	);
 
 	await app.press("Save system fonts");
 	await becomes(
 		app,
 		fonts,
-		"page system, code ui-monospace 16, display Copernicus",
+		fontLine(SYSTEM_SANS, SYSTEM_MONO, 16, CLAUDE_DISPLAY),
 	);
 	await app.press("Save Lody light");
 	await becomes(
 		app,
 		fonts,
-		"page system, code ui-monospace 16, display system",
+		fontLine(SYSTEM_SANS, SYSTEM_MONO, 16, SYSTEM_SANS),
 	);
 	await becomes(app, background, LODY.light);
 });
@@ -163,17 +191,21 @@ test("saved fonts replace a custom theme's, and its display font stays", async (
 	await becomes(
 		app,
 		fonts,
-		"page system, code ui-monospace 14, display Times New Roman",
+		fontLine(SYSTEM_SANS, SYSTEM_MONO, 14, "Times New Roman"),
 	);
 
 	await app.press("Save Georgia and Menlo");
 	await becomes(
 		app,
 		fonts,
-		"page Georgia, code Menlo 16, display Times New Roman",
+		fontLine(GEORGIA_SANS, MENLO_MONO, 16, "Times New Roman"),
 	);
 	await app.press("Save invalid custom");
-	await becomes(app, fonts, "page Georgia, code Menlo 16, display Georgia");
+	await becomes(
+		app,
+		fonts,
+		fontLine(GEORGIA_SANS, MENLO_MONO, 16, GEORGIA_SANS),
+	);
 });
 
 test("Grove, Ocean, Ember, and Iris themes apply light/dark palettes and follow saved fonts", async () => {
@@ -192,7 +224,7 @@ test("Grove, Ocean, Ember, and Iris themes apply light/dark palettes and follow 
 	await becomes(
 		app,
 		fonts,
-		"page Georgia, code ui-monospace 14, display Georgia",
+		fontLine(GEORGIA_SANS, SYSTEM_MONO, 14, GEORGIA_SANS),
 	);
 	await becomes(app, geometry, dockedGeometry);
 	await app.setColorScheme("light");

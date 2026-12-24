@@ -18,7 +18,7 @@ import { HOST_DEFAULT_VALUES, scriptedClient } from "./scripted-app-client";
  * gives with `open`'s `storage` (`fixture.locale`, and `fixture.fonts` and
  * `fixture.theme` as JSON), and changes afterwards with the buttons under the
  * shell. The line under the buttons names the fonts the theme now holds, as
- * nsh reads them: the first family of each, `system` for the system's own.
+ * nsh reads them (full CSS font stacks).
  */
 const theme = (revision: number, settings: Partial<ThemeSettings>) =>
 	({ revision, ...settings }) as ThemeSettings;

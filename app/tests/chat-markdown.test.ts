@@ -332,20 +332,20 @@ test("smooth streaming paces bursty deltas across layouts", async () => {
 
 test("settling flushes a still-buffered streaming tail immediately", async () => {
 	const app = await openSmoothChat();
-	await app.press("id:burst");
-	expect(app.shows("text:TAIL_END")).toBe(false);
+	const before = readLayoutCount(app.texts());
 
-	await app.press("id:settle");
+	await app.press("id:burst-settle");
 	expect(app.shows("text:TAIL_END")).toBe(true);
+	expect(readLayoutCount(app.texts()) - before).toBeLessThanOrEqual(2);
 });
 
 test("recycling a streaming row replaces a still-buffered tail", async () => {
 	const app = await openSmoothChat();
-	await app.press("id:burst");
-	expect(app.shows("text:SHARED_END")).toBe(false);
+	const before = readLayoutCount(app.texts());
 
-	await app.press("id:recycle");
+	await app.press("id:burst-recycle");
 	expect(app.shows("text:RECYCLED_END")).toBe(true);
+	expect(readLayoutCount(app.texts()) - before).toBeLessThanOrEqual(2);
 	await app.wait(50);
 	expect(app.shows("text:RECYCLED_END")).toBe(true);
 	expect(app.shows("text:TAIL_END")).toBe(false);
@@ -353,12 +353,15 @@ test("recycling a streaming row replaces a still-buffered tail", async () => {
 
 test("manual reveal flushes once without disabling smoothing for later deltas", async () => {
 	const app = await openSmoothChat();
+	const beforeReveal = readLayoutCount(app.texts());
 	await app.press("id:reveal");
 	expect(app.shows("text:REVEALED_END")).toBe(true);
+	expect(readLayoutCount(app.texts()) - beforeReveal).toBeLessThanOrEqual(2);
 
+	const beforeBurst = readLayoutCount(app.texts());
 	await app.press("id:burst");
-	expect(app.shows("text:TAIL_END")).toBe(false);
 	await app.waitFor("text:TAIL_END");
+	expect(readLayoutCount(app.texts()) - beforeBurst).toBeGreaterThan(2);
 });
 
 test("smooth streaming bypasses buffering when reduced motion is enabled", async () => {
