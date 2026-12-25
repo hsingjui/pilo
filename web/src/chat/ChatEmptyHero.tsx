@@ -47,6 +47,9 @@ export function ChatEmptyHero({
 		? projectDisplayName(activeProject)
 		: projectName;
 	const envLabel = activeProject ? connectionEnvLabel(activeProject) : null;
+	const visibleProjects = projects?.filter(
+		({ connection }) => connection.shownInHome !== false,
+	);
 
 	useEffect(() => {
 		const container = containerRef.current;
@@ -135,7 +138,7 @@ export function ChatEmptyHero({
 					{t("chat.todayPrompt")}
 				</h1>
 
-				{projects && projects.length > 0 && onSelectProject ? (
+				{visibleProjects && visibleProjects.length > 0 && onSelectProject ? (
 					<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 						<DropdownMenuTrigger asChild>
 							<button
@@ -169,7 +172,7 @@ export function ChatEmptyHero({
 							align="center"
 							className="scrollbar-none max-h-[min(18rem,40dvh)] min-w-[220px] max-w-[calc(100vw-2rem)] space-y-0.5 overflow-y-auto"
 						>
-							{projects.map((proj) => {
+							{visibleProjects.map((proj) => {
 								const selected = proj.id === activeProject?.id;
 								return (
 									<DropdownMenuItem

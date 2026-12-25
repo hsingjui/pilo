@@ -38,8 +38,11 @@ export function SessionLanding(
 		  },
 ) {
 	const loading = "loading" in props;
-	const projects = computed(() =>
+	const catalog = computed(() =>
 		"store" in props ? props.store.state().projects : [],
+	);
+	const projects = computed(() =>
+		catalog().filter(({ connection }) => connection.shownInHome !== false),
 	);
 	const layout = ConversationColumnLayout();
 	return (
@@ -83,7 +86,7 @@ export function SessionLanding(
 						project={props.project}
 						onSelect={(projectId) => props.store.selectProject(projectId)}
 					/>
-				) : props.onAddProject ? (
+				) : catalog().length > 0 ? null : props.onAddProject ? (
 					<>
 						<Text class="font-sans text-center text-sm text-muted-foreground">
 							{() => t("app.addProjectFirst")}
@@ -104,7 +107,7 @@ export function SessionLanding(
 
 /**
  * A borderless trigger with the project and its connection, and a lazily loaded
- * menu of every project.
+ * menu of projects on connections shown in home.
  */
 export function LandingProjectPicker(props: {
 	projects: Accessor<Project[]>;
