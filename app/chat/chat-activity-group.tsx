@@ -292,16 +292,14 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 											}
 										</Each>
 									</View>
-									{() =>
-										props.topLevel ? (
-											<ChatWorkCollapseFooter
-												testID="chat-activity-collapse-bottom"
-												parentOpen={open()}
-												tall={tall()}
-												entry={stickyEntry}
-											/>
-										) : null
-									}
+									{props.topLevel ? (
+										<ChatWorkCollapseFooter
+											testID="chat-activity-collapse-bottom"
+											parentOpen={open()}
+											tall={tall()}
+											entry={stickyEntry}
+										/>
+									) : null}
 								</View>
 							) : null
 						}
