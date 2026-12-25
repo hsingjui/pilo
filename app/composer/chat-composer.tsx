@@ -78,7 +78,7 @@ import {
 } from "./composer-rich-input";
 import type { ComposerStore } from "./composer-store";
 
-/** The React composer grows to 12 lines, then scrolls. */
+/** The composer grows to 12 lines, then scrolls. */
 const MAX_ROWS = 12;
 
 const composerShadow = () => {
@@ -228,6 +228,18 @@ export function ChatComposer(props: ChatComposerProps) {
 
 	const inputLeading = () => inputLineHeight(readingFont().fontSize);
 	const inputPadding = () => chatPx(2);
+	const inputBaseHeight = () =>
+		Math.max(
+			inputMinHeight(),
+			Math.ceil(inputLeading() * 2 + inputPadding() * 2),
+		);
+	const inputMaxHeight = () =>
+		Math.max(inputBaseHeight(), inputLeading() * MAX_ROWS + inputPadding() * 2);
+	// A draft with this many explicit lines already fills the viewport. Keep
+	// its height pinned while the editor lays out and reveals the pasted text.
+	const inputHasMaxRows = computed(
+		() => state().value.split("\n", MAX_ROWS).length === MAX_ROWS,
+	);
 
 	const query = computed<RichSuggestionMatch | null>(() => activeSuggestion(), {
 		equals: (previous, next) =>
@@ -752,12 +764,9 @@ export function ChatComposer(props: ChatComposerProps) {
 						placeholder={placeholder}
 						accessibilityLabel={() => t("chat.composerPlaceholder")}
 						minHeight={() =>
-							Math.max(
-								inputMinHeight(),
-								Math.ceil(inputLeading() * 2 + inputPadding() * 2),
-							)
+							inputHasMaxRows() ? inputMaxHeight() : inputBaseHeight()
 						}
-						maxHeight={() => inputLeading() * MAX_ROWS + inputPadding() * 2}
+						maxHeight={inputMaxHeight}
 						paddingVertical={inputPadding}
 						paddingRight={inputRightPadding}
 						modEnter={modEnter}
