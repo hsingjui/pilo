@@ -837,8 +837,6 @@ const zhCN = {
 		contextUsagePending: "上下文占用待更新",
 		contextUsageKnownPending: "上下文占用待更新（显示上次已知值）",
 		contextUsage: "上下文占用 {{percent}}",
-		contextUsageEstimated: "上下文占用估算 {{percent}}",
-		contextUsageEstimateNote: "当前显示基于会话内容的估算值。",
 		contextUsageUnknown: "当前还没有可用的上下文占用数据。",
 		contextUsageAfterCompaction:
 			"压缩后占用待下一次模型响应更新，当前显示上一次已知值。",

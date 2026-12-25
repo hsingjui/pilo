@@ -169,12 +169,7 @@ export function ComposerContextUsage({
 			? t("chat.contextUsagePending")
 			: stale
 				? t("chat.contextUsageKnownPending")
-				: t(
-						context.estimated
-							? "chat.contextUsageEstimated"
-							: "chat.contextUsage",
-						{ percent: context.displayPercent },
-					);
+				: t("chat.contextUsage", { percent: formatPercent(percent) });
 
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
@@ -191,7 +186,7 @@ export function ComposerContextUsage({
 				>
 					{percent !== undefined ? (
 						<>
-							<span>{context.displayPercent}</span>
+							<span>{formatPercent(percent)}</span>
 							<ContextRing percent={percent} spinning={spinning} />
 						</>
 					) : (
@@ -244,7 +239,7 @@ export function ComposerContextUsage({
 					<div className="space-y-1.5">
 						<div className="flex items-baseline justify-between gap-2">
 							<span className="text-base font-semibold leading-none tracking-tight tabular-nums text-popover-foreground">
-								{context.displayPercent}
+								{formatPercent(percent)}
 							</span>
 							<span className="font-mono text-2xs leading-none tabular-nums text-muted-foreground">
 								{formatCompactTokens(context.contextTokens)} /{" "}
@@ -269,10 +264,6 @@ export function ComposerContextUsage({
 					) : stale ? (
 						<p className="text-2xs leading-snug text-muted-foreground">
 							{t("chat.contextUsageAfterCompaction")}
-						</p>
-					) : context.estimated ? (
-						<p className="text-2xs leading-snug text-muted-foreground">
-							{t("chat.contextUsageEstimateNote")}
 						</p>
 					) : null}
 				</div>

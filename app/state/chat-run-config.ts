@@ -88,7 +88,6 @@ export class ChatRunConfigStore {
 	private opens = 0;
 	private requests = 0;
 	private statsRequests = 0;
-	private modelContextTokens: number | null = null;
 	private compactedContextTokens: number | undefined;
 	private config: RunConfig | null = null;
 	private syncing: { through: number } | null = null;
@@ -342,7 +341,6 @@ export class ChatRunConfigStore {
 		this.unsubscribeSession?.();
 		this.unsubscribeSession = undefined;
 		this.syncing = null;
-		this.modelContextTokens = null;
 		this.compactedContextTokens = undefined;
 		this.config = null;
 		this.streamVersion = 0;
@@ -388,7 +386,7 @@ export class ChatRunConfigStore {
 					? (previous?.cost ?? stats?.cost)
 					: (stats?.cost ?? previous?.cost),
 				contextTokens:
-					live || previous?.contextEstimated !== undefined
+					live || previous?.contextStale !== undefined
 						? (previous?.contextTokens ?? stats?.contextTokens)
 						: (stats?.contextTokens ?? previous?.contextTokens),
 			},
@@ -524,7 +522,6 @@ export class ChatRunConfigStore {
 		switch (event.type) {
 			case "compaction_end": {
 				if (!event.aborted && event.result) {
-					this.modelContextTokens = null;
 					const estimate = finiteNumber(event.result.estimatedTokensAfter);
 					this.compactedContextTokens =
 						estimate !== undefined && estimate >= 0 ? estimate : undefined;
@@ -534,7 +531,6 @@ export class ChatRunConfigStore {
 								...this.current()?.session,
 								contextTokens: this.compactedContextTokens,
 								contextPercent: null,
-								contextEstimated: true,
 								contextStale: false,
 							},
 						});
@@ -552,10 +548,8 @@ export class ChatRunConfigStore {
 			case "assistant_message_end":
 				return true;
 			case "rpc_message": {
-				const modelTokens = chatRpcMessageContextTokens(event.message);
-				if (modelTokens !== undefined) {
+				if (chatRpcMessageContextTokens(event.message) !== undefined) {
 					// message_end covers persisted prompts and tool results, not just visible text.
-					this.modelContextTokens = modelTokens;
 					return true;
 				}
 				if (chatRpcRenamesSession(event.message)) void this.refresh();
@@ -586,7 +580,6 @@ export class ChatRunConfigStore {
 			session: mergeSessionStats(
 				this.current()?.session ?? null,
 				stats,
-				this.modelContextTokens,
 				compactedTokens,
 			),
 		});

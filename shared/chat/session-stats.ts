@@ -1,5 +1,5 @@
 import type { PiSessionStats } from "@shared/api/pi-runtime-types";
-import { finiteNumber, formatPercent } from "../format-numbers";
+import { finiteNumber } from "../format-numbers";
 
 /** 会话头与 composer 展示用的会话运行态覆盖层。 */
 export type ChatSessionRuntimeState = {
@@ -16,8 +16,6 @@ export type ChatSessionRuntimeState = {
 	contextTokens?: number | null;
 	contextWindow?: number;
 	contextPercent?: number | null;
-	/** 当前读数是 Pi 的估算，未与单次模型响应的用量吻合。 */
-	contextEstimated?: boolean;
 	/** Pi 暂无占用也没有压缩估算时，保留上一次已知值并标为待更新。 */
 	contextStale?: boolean;
 };
@@ -45,15 +43,10 @@ export function getComposerContextUsage(
 	if (contextWindow === reportedWindow) {
 		contextPercent ??= finiteNumber(usage?.contextPercent);
 	}
-	const estimated =
-		contextPercent !== undefined && usage?.contextEstimated === true;
-	const displayPercent = `${estimated ? "≈" : ""}${formatPercent(contextPercent)}`;
 	return {
 		contextTokens,
 		contextWindow,
 		contextPercent,
-		estimated,
-		displayPercent,
 	};
 }
 
@@ -83,7 +76,6 @@ export function mergeRefreshedSessionState(
 		contextTokens: previous.contextTokens,
 		contextPercent: previous.contextPercent,
 		contextWindow: state.contextWindow ?? previous.contextWindow,
-		contextEstimated: previous.contextEstimated,
 		contextStale: true,
 	};
 }
@@ -91,7 +83,6 @@ export function mergeRefreshedSessionState(
 export function mergeSessionStats(
 	previous: ChatSessionRuntimeState | null,
 	stats: PiSessionStats,
-	modelTokens: number | null,
 	compactedTokens: number | undefined,
 ) {
 	const context = stats.contextUsage;
@@ -106,9 +97,5 @@ export function mergeSessionStats(
 		contextTokens: fallback ?? context?.tokens,
 		contextWindow: context?.contextWindow ?? previous?.contextWindow,
 		contextPercent: context?.percent,
-		contextEstimated:
-			tokens !== undefined
-				? tokens !== modelTokens
-				: percent !== undefined || fallback !== undefined,
 	});
 }

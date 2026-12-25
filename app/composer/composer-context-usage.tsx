@@ -155,12 +155,7 @@ export function ComposerContextUsage(props: {
 			? t("chat.contextUsagePending")
 			: stale()
 				? t("chat.contextUsageKnownPending")
-				: t(
-						context().estimated
-							? "chat.contextUsageEstimated"
-							: "chat.contextUsage",
-						{ percent: context().displayPercent },
-					);
+				: t("chat.contextUsage", { percent: formatPercent(percent()) });
 	const triggerColor = () => {
 		const tone = usageTone();
 		if (tone === "danger") return token("destructive");
@@ -188,9 +183,7 @@ export function ComposerContextUsage(props: {
 			? "chat.contextUsageUnknown"
 			: stale()
 				? "chat.contextUsageAfterCompaction"
-				: context().estimated
-					? "chat.contextUsageEstimateNote"
-					: null,
+				: null,
 	);
 	const hasCost = computed(() => cost() !== undefined);
 	const pendingCompact = computed(() => Boolean(props.pendingCompact?.()));
@@ -203,7 +196,7 @@ export function ComposerContextUsage(props: {
 							class={triggerTextClass()}
 							style={{ fontSize: chatPx(12), lineHeight: chatPx(12) }}
 						>
-							{() => context().displayPercent}
+							{() => formatPercent(percent())}
 						</Text>
 						<ContextRing percent={ringPercent} animatedRatio={animatedRatio} />
 					</>
@@ -272,7 +265,7 @@ export function ComposerContextUsage(props: {
 				<View class="gap-1.5">
 					<View class="flex-row items-baseline justify-between gap-2">
 						<Text class="font-sans text-base font-semibold leading-none tracking-tight tabular-nums text-popover-foreground">
-							{() => context().displayPercent}
+							{() => formatPercent(percent())}
 						</Text>
 						<Text class="font-mono text-[11px] leading-none tabular-nums text-muted-foreground">
 							{() => {
