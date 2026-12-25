@@ -102,16 +102,16 @@ export function ExtensionPromptCard({
 								{parsed.badge}
 							</span>
 						) : null}
-						<div className="text-sm font-semibold text-foreground">
+						<div className="text-sm font-semibold text-balance text-foreground">
 							{parsed.heading}
 						</div>
 						{parsed.details ? (
-							<p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+							<p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-pretty text-muted-foreground">
 								{parsed.details}
 							</p>
 						) : null}
 						{request.message ? (
-							<p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+							<p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-pretty text-muted-foreground">
 								{request.message}
 							</p>
 						) : null}

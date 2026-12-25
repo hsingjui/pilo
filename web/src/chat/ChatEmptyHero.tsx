@@ -134,7 +134,7 @@ export function ChatEmptyHero({
 				className="flex max-w-full flex-col items-center gap-3"
 			>
 				<PiLogo className="size-16 text-foreground" />
-				<h1 className="font-display text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+				<h1 className="font-display text-2xl font-semibold tracking-tight text-balance text-foreground sm:text-3xl">
 					{t("chat.todayPrompt")}
 				</h1>
 

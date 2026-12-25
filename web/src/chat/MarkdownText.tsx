@@ -78,10 +78,10 @@ export const MarkdownText = memo(function MarkdownText({
 	}
 
 	if (status === "error" || typeof window === "undefined") {
-		const fallbackClass = `min-w-0 whitespace-pre-wrap font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] [overflow-wrap:anywhere] text-[length:var(--pilo-reading-font-size)] ${
+		const fallbackClass = `min-w-0 whitespace-pre-wrap font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] break-words text-pretty text-[length:var(--pilo-reading-font-size)] ${
 			compact
 				? "leading-[1.5] text-muted-foreground"
-				: "leading-[1.75] text-foreground"
+				: "leading-[1.6] text-foreground sm:leading-[1.75]"
 		} ${className ?? ""}`;
 		return <div className={fallbackClass}>{text}</div>;
 	}

@@ -47,10 +47,10 @@ export function RemoteAuthRequiredView({
 						) : null}
 					</div>
 
-					<h1 className="mt-4 font-display text-xl font-semibold tracking-tight text-foreground">
+					<h1 className="mt-4 font-display text-xl font-semibold tracking-tight text-balance text-foreground">
 						{title}
 					</h1>
-					<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+					<p className="mt-2 text-sm leading-relaxed text-pretty text-muted-foreground">
 						{subtitle}
 					</p>
 				</div>

@@ -95,11 +95,11 @@ export function RemotePairingPage({
 						aria-hidden="true"
 						className="size-7 text-muted-foreground"
 					/>
-					<h1 className="text-lg leading-snug font-semibold text-foreground">
+					<h1 className="text-lg leading-snug font-semibold text-balance text-foreground">
 						{translate.pageTitle}
 					</h1>
 					{showAddressList ? (
-						<p className="text-sm leading-normal text-muted-foreground">
+						<p className="text-sm leading-normal text-pretty text-muted-foreground">
 							{translate.pageHint}
 						</p>
 					) : null}

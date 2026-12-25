@@ -116,22 +116,22 @@ function markdownStyles(
 				heading4: { ...text(1, 1.5), letterSpacing: 0 },
 				heading5: {
 					...text(0.92, 1.5),
-					letterSpacing: size * 0.92 * 0.025,
+					letterSpacing: size * 0.92 * 0.06,
 					textTransform: "uppercase",
 				},
 				heading6: {
 					...text(0.92, 1.5),
-					letterSpacing: size * 0.92 * 0.025,
+					letterSpacing: size * 0.92 * 0.06,
 					textTransform: "uppercase",
 				},
 			};
 	return {
 		root: { fontFamily, ...text(1, compact ? 1.5 : 1.75) },
 		...headings,
-		code: { fontSize: codeSize },
-		keyboard: { fontSize: codeSize },
+		code: { fontSize: "0.875em" },
+		keyboard: { fontSize: "0.875em" },
 		codeBlock: { fontSize: codeSize, lineHeight: codeSize * 1.4 },
-		table: text(0.92, 1.5),
+		table: { ...text(0.92, 1.5), fontVariant: ["tabular-nums"] },
 	};
 }
 

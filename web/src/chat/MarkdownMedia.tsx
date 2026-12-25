@@ -95,7 +95,7 @@ export function MarkdownFileLinkButton({
 				title={rawUrl}
 				disabled={!interactive}
 				onClick={handleClick}
-				className={`inline rounded-(--pilo-radius-sm) bg-foreground/[0.06] px-1.5 py-0.5 text-left font-mono text-[length:var(--pilo-code-font-size)] text-foreground transition-colors dark:bg-foreground/[0.09] ${
+				className={`inline rounded-(--pilo-radius-sm) bg-foreground/[0.06] px-1.5 py-0.5 text-left font-mono text-[0.875em] [overflow-wrap:anywhere] text-foreground transition-colors dark:bg-foreground/[0.09] ${
 					interactive
 						? "cursor-pointer underline decoration-primary/45 underline-offset-2 hover:bg-primary/10 hover:text-primary hover:decoration-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 						: "cursor-default"

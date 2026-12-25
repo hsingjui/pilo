@@ -61,12 +61,12 @@ export function RenameSessionDialog({
 				}}
 			>
 				<div className="flex items-center justify-between gap-2">
-					<DialogTitle className="text-base font-semibold tracking-tight text-foreground">
+					<DialogTitle className="text-base font-semibold tracking-tight text-balance text-foreground">
 						{t("chat.renameDialogTitle")}
 					</DialogTitle>
 					<DialogCloseButton label={t("common.close")} disabled={busy} />
 				</div>
-				<DialogDescription className="mt-1 text-xs text-muted-foreground">
+				<DialogDescription className="mt-1 text-xs text-pretty text-muted-foreground">
 					{t("chat.renameDialogDescription")}
 				</DialogDescription>
 				<form onSubmit={handleSubmit} className="mt-4 space-y-4">
@@ -150,12 +150,12 @@ export function DeleteSessionDialog({
 				}}
 			>
 				<div className="flex items-center justify-between gap-2">
-					<DialogTitle className="text-base font-semibold tracking-tight text-foreground">
+					<DialogTitle className="text-base font-semibold tracking-tight text-balance text-foreground">
 						{t("chat.deleteSession")}
 					</DialogTitle>
 					<DialogCloseButton label={t("common.close")} disabled={busy} />
 				</div>
-				<DialogDescription className="mt-2 text-sm text-muted-foreground">
+				<DialogDescription className="mt-2 text-sm text-pretty text-muted-foreground">
 					{sessionTitle}
 				</DialogDescription>
 				<div className="mt-4 flex justify-end gap-2">

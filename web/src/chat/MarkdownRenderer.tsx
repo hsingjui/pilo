@@ -55,10 +55,10 @@ function hasActiveTextSelection(): boolean {
 }
 
 const INLINE_CODE_BASE_CLASS =
-	"rounded-(--pilo-radius-sm) bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[length:var(--pilo-code-font-size)] text-foreground dark:bg-foreground/[0.09]";
+	"rounded-(--pilo-radius-sm) bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[0.875em] [overflow-wrap:anywhere] text-foreground dark:bg-foreground/[0.09]";
 
 const COMPACT_INLINE_CODE_BASE_CLASS =
-	"rounded-(--pilo-radius-sm) bg-foreground/[0.05] px-1 py-0.5 font-mono text-[length:var(--pilo-code-font-size)] text-muted-foreground dark:bg-foreground/[0.08]";
+	"rounded-(--pilo-radius-sm) bg-foreground/[0.05] px-1 py-0.5 font-mono text-[0.875em] [overflow-wrap:anywhere] text-muted-foreground dark:bg-foreground/[0.08]";
 
 const INLINE_CODE_INTERACTIVE_CLASS =
 	"cursor-pointer transition-colors duration-[var(--dur-1)] hover:bg-foreground/[0.11] dark:hover:bg-foreground/[0.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/60";
@@ -170,7 +170,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	kbd({ children, ...props }) {
 		return (
 			<kbd
-				className="rounded-(--pilo-radius-sm) border border-border/80 bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[length:var(--pilo-code-font-size)] text-foreground dark:bg-foreground/[0.09]"
+				className="rounded-(--pilo-radius-sm) border border-border/80 bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[0.875em] text-foreground dark:bg-foreground/[0.09]"
 				{...props}
 			>
 				{children}
@@ -206,7 +206,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	td({ children, ...props }) {
 		return (
 			<td
-				className="border-b border-border/60 px-3 py-2 align-top text-foreground/90"
+				className="border-b border-border/60 px-3 py-2 align-top tabular-nums text-foreground/90"
 				{...props}
 			>
 				{children}
@@ -240,7 +240,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 					href={href}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
+					className="[overflow-wrap:anywhere] text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
 					{...props}
 				>
 					{children}
@@ -300,7 +300,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	h1({ children, ...props }) {
 		return (
 			<h1
-				className="mt-4 mb-2 text-[1.3em] leading-[1.35] font-semibold tracking-[-0.025em] text-foreground first:mt-0"
+				className="mt-6 mb-2 text-[1.3em] leading-[1.35] font-semibold tracking-[-0.025em] text-balance text-foreground first:mt-0"
 				{...props}
 			>
 				{children}
@@ -310,7 +310,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	h2({ children, ...props }) {
 		return (
 			<h2
-				className="mt-3.5 mb-1.5 text-[1.15em] leading-[1.4] font-semibold tracking-[-0.025em] text-foreground first:mt-0"
+				className="mt-5 mb-1.5 text-[1.15em] leading-[1.4] font-semibold tracking-[-0.025em] text-balance text-foreground first:mt-0"
 				{...props}
 			>
 				{children}
@@ -320,7 +320,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	h3({ children, ...props }) {
 		return (
 			<h3
-				className="mt-3 mb-1 text-[1em] leading-[1.5] font-semibold text-foreground first:mt-0"
+				className="mt-4 mb-1 text-[1em] leading-[1.5] font-semibold text-balance text-foreground first:mt-0"
 				{...props}
 			>
 				{children}
@@ -330,7 +330,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	h4({ children, ...props }) {
 		return (
 			<h4
-				className="mt-2.5 mb-1 text-[1em] leading-[1.5] font-semibold text-foreground first:mt-0"
+				className="mt-3.5 mb-1 text-[1em] leading-[1.5] font-semibold text-balance text-foreground first:mt-0"
 				{...props}
 			>
 				{children}
@@ -340,7 +340,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	h5({ children, ...props }) {
 		return (
 			<h5
-				className="mt-2.5 mb-1 text-[0.92em] leading-[1.5] font-semibold tracking-[0.025em] text-foreground uppercase first:mt-0"
+				className="mt-3.5 mb-1 text-[0.92em] leading-[1.5] font-semibold tracking-[0.06em] text-balance text-foreground uppercase first:mt-0"
 				{...props}
 			>
 				{children}
@@ -350,7 +350,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 	h6({ children, ...props }) {
 		return (
 			<h6
-				className="mt-2.5 mb-1 text-[0.92em] leading-[1.5] font-semibold tracking-[0.025em] text-muted-foreground uppercase first:mt-0"
+				className="mt-3.5 mb-1 text-[0.92em] leading-[1.5] font-semibold tracking-[0.06em] text-balance text-muted-foreground uppercase first:mt-0"
 				{...props}
 			>
 				{children}
@@ -359,7 +359,10 @@ const STREAMDOWN_COMPONENTS: Components = {
 	},
 	p({ children, ...props }) {
 		return (
-			<p className="my-2.5 leading-[1.75] first:mt-0 last:mb-0" {...props}>
+			<p
+				className="my-2.5 leading-[1.6] text-pretty sm:leading-[1.75] first:mt-0 last:mb-0"
+				{...props}
+			>
 				{children}
 			</p>
 		);
@@ -367,7 +370,7 @@ const STREAMDOWN_COMPONENTS: Components = {
 };
 
 const COMPACT_HEADING_CLASS =
-	"my-1 text-[1em] leading-[1.5] font-medium text-muted-foreground first:mt-0";
+	"mt-2.5 mb-0.5 text-[1em] leading-[1.5] font-medium text-balance text-muted-foreground first:mt-0";
 
 const COMPACT_STREAMDOWN_COMPONENTS: Components = {
 	...STREAMDOWN_COMPONENTS,
@@ -428,7 +431,10 @@ const COMPACT_STREAMDOWN_COMPONENTS: Components = {
 	),
 	p({ children, ...props }) {
 		return (
-			<p className="my-1 leading-[1.5] first:mt-0 last:mb-0" {...props}>
+			<p
+				className="my-1 leading-[1.5] text-pretty first:mt-0 last:mb-0"
+				{...props}
+			>
 				{children}
 			</p>
 		);
@@ -476,10 +482,10 @@ export function MarkdownRenderer({
 		<MarkdownStreamingContext.Provider value={streaming}>
 			<MarkdownInlineCopyHintContext.Provider value={inlineCopyHintId}>
 				<div
-					className={`min-w-0 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] [overflow-wrap:anywhere] text-[length:var(--pilo-reading-font-size)] ${
+					className={`min-w-0 font-[family-name:var(--pilo-reading-font-family,var(--pilo-page-font-family))] break-words text-[length:var(--pilo-reading-font-size)] ${
 						compact
 							? "leading-[1.5] text-muted-foreground"
-							: "leading-[1.75] text-foreground"
+							: "leading-[1.6] text-foreground sm:leading-[1.75]"
 					} ${className ?? ""}`}
 				>
 					<span id={inlineCopyHintId} className="sr-only select-none">
