@@ -112,7 +112,7 @@ export function SettingsRow(props: {
 	const label = (
 		<View
 			class={classNames(
-				"min-w-0",
+				"min-w-0 gap-1",
 				!isNarrowSettings() && props.helper ? "max-w-[520px]" : undefined,
 				!isNarrowSettings() && "flex-1",
 			)}
@@ -142,7 +142,7 @@ export function SettingsRow(props: {
 	return (
 		<View
 			class={classNames(
-				"gap-2 px-3 py-2 border-b border-border/60 last:border-b-0",
+				"gap-2 px-3 py-2.5 border-b border-border/60 last:border-b-0",
 				props.class,
 			)}
 		>

@@ -74,7 +74,7 @@ export function ConnectionRow(props: {
 					<Text class="font-sans truncate text-sm font-medium">
 						{props.label}
 					</Text>
-					<View class="mt-0.5 flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
+					<View class="mt-1 flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
 						{props.description}
 						{props.projectCount === undefined ? null : (
 							<Text class="font-sans text-[11px] text-muted-foreground">
