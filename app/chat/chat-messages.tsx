@@ -200,6 +200,29 @@ export function ChatMessages(props: ChatMessagesProps) {
 		cancelAnimationFrame(resumeFollowFrame);
 		resumeFollowFrame = undefined;
 	};
+	let lastContentHeight = 0;
+	let lastMaxOffset = 0;
+	let catchingUpToEnd = false;
+	let catchUpStartMaxOffset = 0;
+	let reachedEndDuringScroll = false;
+	let contentGrewSinceEndIntent = false;
+	const cancelEndReconcile = () => {
+		catchingUpToEnd = false;
+		reachedEndDuringScroll = false;
+		contentGrewSinceEndIntent = false;
+	};
+	const scrollToLatestEnd = (animated: boolean) => {
+		if (!list) return;
+		if (animated) {
+			catchingUpToEnd = true;
+			reachedEndDuringScroll = false;
+			catchUpStartMaxOffset = lastMaxOffset;
+			contentGrewSinceEndIntent = false;
+		} else {
+			cancelEndReconcile();
+		}
+		list.scrollToEnd({ animated });
+	};
 	const followsEnd = () => !restoring && atEnd() && !followPaused();
 	let suspendedFollowing: boolean | undefined;
 	// Stable positional indices keep `List.each` identical while a reply streams
@@ -218,6 +241,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		if (expanding) {
 			// Let details grow below the trigger instead of following the new end.
 			cancelDisclosureScroll();
+			cancelEndReconcile();
 			disclosureFollow.onExpand(
 				untracked(followsEnd),
 				untracked(atEnd),
@@ -251,11 +275,12 @@ export function ChatMessages(props: ChatMessagesProps) {
 			resumeFollowFrame = requestAnimationFrame(() => {
 				resumeFollowFrame = undefined;
 				if (stopped || untracked(followPaused)) return;
-				list?.scrollToEnd({ animated: !reduceMotion() });
+				scrollToLatestEnd(!reduceMotion());
 			});
 		} else if (options?.scrollTarget) {
 			const target = options.scrollTarget;
 			cancelDisclosureScroll();
+			cancelEndReconcile();
 			pendingScrollTarget = target;
 			// The two views move together with the list, so their difference is row-relative.
 			void Promise.all([target.row.ref.measure(), target.anchor.measure()])
@@ -370,16 +395,40 @@ export function ChatMessages(props: ChatMessagesProps) {
 		},
 		notifyLayout: schedulePinnedCheck,
 	};
+	const updateViewportHeight = (height: number) => {
+		if (height <= 0) return;
+		if (Math.abs(untracked(viewportHeight) - height) >= 1) {
+			viewportHeight.set(height);
+		}
+		if (lastContentHeight > 0) {
+			lastMaxOffset = Math.max(0, lastContentHeight - height);
+		}
+	};
+	const noteContentHeight = (height: number) => {
+		if (
+			lastContentHeight > 0 &&
+			height > lastContentHeight + 0.5 &&
+			(catchingUpToEnd || reachedEndDuringScroll)
+		) {
+			contentGrewSinceEndIntent = true;
+		}
+		lastContentHeight = height;
+		const viewport = untracked(viewportHeight);
+		if (viewport > 0) {
+			lastMaxOffset = Math.max(0, height - viewport);
+		}
+	};
+	const handleContentSizeChange = ({ size }: { size: { height: number } }) => {
+		noteContentHeight(size.height);
+		schedulePinnedCheck();
+	};
 	const follow = ({ offset, contentSize, size }: ScrollEvent) => {
 		if (suspendedFollowing !== undefined) return;
-		if (
-			size.height > 0 &&
-			Math.abs(untracked(viewportHeight) - size.height) >= 1
-		) {
-			viewportHeight.set(size.height);
-		}
+		updateViewportHeight(size.height);
+		noteContentHeight(contentSize.height);
 		schedulePinnedCheck();
 		const maxOffset = Math.max(0, contentSize.height - size.height);
+		lastMaxOffset = maxOffset;
 		const isAtEnd = maxOffset - offset.y <= followThreshold;
 		const scrollResult = disclosureFollow.onScroll({
 			offsetY: offset.y,
@@ -387,6 +436,14 @@ export function ChatMessages(props: ChatMessagesProps) {
 			isAtEnd,
 		});
 		if (scrollResult.cancelPendingResume) cancelDisclosureScroll();
+		if (scrollResult.scrolledUp) {
+			cancelEndReconcile();
+		} else if (isAtEnd && !scrollResult.followPaused && !catchingUpToEnd) {
+			if (!reachedEndDuringScroll) {
+				reachedEndDuringScroll = true;
+				contentGrewSinceEndIntent = false;
+			}
+		}
 		atEnd.set(isAtEnd);
 		followPaused.set(scrollResult.followPaused);
 		away.set(
@@ -438,9 +495,36 @@ export function ChatMessages(props: ChatMessagesProps) {
 				if (measureAgain) keepPosition();
 			});
 	};
+	const handleScrollEnd = ({ offset }: { offset: { y: number } }) => {
+		const wasCatchingUp = catchingUpToEnd;
+		const wasReachedEnd = reachedEndDuringScroll;
+		const contentGrew = contentGrewSinceEndIntent;
+		cancelEndReconcile();
+		if (
+			!stopped &&
+			suspendedFollowing === undefined &&
+			!untracked(followPaused) &&
+			lastMaxOffset > 0
+		) {
+			const remaining = lastMaxOffset - offset.y;
+			const shouldSnapCatchUp =
+				wasCatchingUp &&
+				remaining > 1 &&
+				(contentGrew || offset.y >= catchUpStartMaxOffset - followThreshold);
+			const shouldSnapManualEnd =
+				wasReachedEnd && contentGrew && remaining > 1;
+			if (shouldSnapCatchUp || shouldSnapManualEnd) {
+				// Reconcile a moving bottom after smooth scrollToEnd or wheel glide ends.
+				list?.scrollToEnd({ animated: false });
+				return;
+			}
+		}
+		keepPosition();
+	};
 	cleanup(() => {
 		stopped = true;
 		cancelDisclosureScroll();
+		cancelEndReconcile();
 	});
 	let visible: { start: number; end: number } | undefined;
 	const reportVisible = (info: {
@@ -473,6 +557,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const entry = untracked(outline)[index];
 		if (!entry) return;
 		cancelDisclosureScroll();
+		cancelEndReconcile();
 		disclosureFollow.onJumpAway();
 		list?.scrollToIndex({
 			index: entry.messageIndex,
@@ -485,7 +570,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		cancelDisclosureScroll();
 		disclosureFollow.onJumpToLatest();
 		followPaused.set(false);
-		list?.scrollToEnd({ animated });
+		scrollToLatestEnd(animated);
 	};
 	let hasBeenActive = false;
 	effect(() => {
@@ -523,13 +608,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 					}}
 					class="min-h-0 flex-1"
 					onLayout={({ bounds }) => {
-						const height = bounds.size.height;
-						if (
-							height > 0 &&
-							Math.abs(untracked(viewportHeight) - height) >= 1
-						) {
-							viewportHeight.set(height);
-						}
+						updateViewportHeight(bounds.size.height);
 						schedulePinnedCheck();
 					}}
 				>
@@ -555,8 +634,9 @@ export function ChatMessages(props: ChatMessagesProps) {
 						scrollValue={scrollOffset}
 						footer={props.footer}
 						onScroll={follow}
-						onScrollEnd={keepPosition}
-						onContentSizeChange={schedulePinnedCheck}
+						onScrollDragStart={cancelEndReconcile}
+						onScrollEnd={handleScrollEnd}
+						onContentSizeChange={handleContentSizeChange}
 						onViewableItemsChange={reportVisible}
 					>
 						{(item, index) => {

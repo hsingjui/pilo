@@ -9,6 +9,7 @@ export interface ChatDisclosureFollowScrollInput {
 export interface ChatDisclosureFollowScrollResult {
 	followPaused: boolean;
 	cancelPendingResume: boolean;
+	scrolledUp: boolean;
 }
 
 export interface ChatDisclosureCollapseResult {
@@ -40,6 +41,8 @@ export function createChatDisclosureFollow(): ChatDisclosureFollowState {
 	let wasFollowingBeforeDisclosure = false;
 	let pausedNearBottom = false;
 	let pausedAtMaxOffset: number | null = null;
+	let minOffsetYSincePause: number | null = null;
+	let maxOffsetYForUpCheck: number | null = null;
 	let lastOffsetY: number | null = null;
 	let lastMaxOffset: number | null = null;
 	const openKeys = new Set<string>();
@@ -50,6 +53,7 @@ export function createChatDisclosureFollow(): ChatDisclosureFollowState {
 		wasFollowingBeforeDisclosure = false;
 		pausedNearBottom = false;
 		pausedAtMaxOffset = null;
+		minOffsetYSincePause = null;
 		openKeys.clear();
 		unnamedOpenCount = 0;
 	};
@@ -66,6 +70,8 @@ export function createChatDisclosureFollow(): ChatDisclosureFollowState {
 				pausedAtMaxOffset = lastMaxOffset;
 			}
 			followPaused = true;
+			minOffsetYSincePause = lastOffsetY;
+			maxOffsetYForUpCheck = lastOffsetY;
 			if (key !== undefined) {
 				openKeys.add(key);
 			} else {
@@ -92,17 +98,37 @@ export function createChatDisclosureFollow(): ChatDisclosureFollowState {
 			wasFollowingBeforeDisclosure = false;
 			pausedNearBottom = false;
 			pausedAtMaxOffset = null;
+			minOffsetYSincePause = null;
+			if (shouldCatchUpToEnd) {
+				maxOffsetYForUpCheck = null;
+			}
 			return { followPaused: false, shouldCatchUpToEnd };
 		},
 
 		onScroll({ offsetY, maxOffset, isAtEnd }) {
-			const prevOffsetY = lastOffsetY;
+			const prevMaxOffset = lastMaxOffset;
+			const clampedByShrink =
+				isAtEnd &&
+				prevMaxOffset !== null &&
+				maxOffset < prevMaxOffset - SCROLL_DIRECTION_EPSILON_PX;
 			const scrolledUp =
-				prevOffsetY !== null &&
-				offsetY < prevOffsetY - SCROLL_DIRECTION_EPSILON_PX;
-			const scrolledDown =
-				prevOffsetY !== null &&
-				offsetY > prevOffsetY + SCROLL_DIRECTION_EPSILON_PX;
+				!clampedByShrink &&
+				maxOffsetYForUpCheck !== null &&
+				offsetY < maxOffsetYForUpCheck - SCROLL_DIRECTION_EPSILON_PX;
+			if (
+				maxOffsetYForUpCheck === null ||
+				offsetY > maxOffsetYForUpCheck ||
+				scrolledUp ||
+				clampedByShrink
+			) {
+				maxOffsetYForUpCheck = offsetY;
+			}
+			if (
+				followPaused &&
+				(minOffsetYSincePause === null || offsetY < minOffsetYSincePause)
+			) {
+				minOffsetYSincePause = offsetY;
+			}
 			lastOffsetY = offsetY;
 			lastMaxOffset = maxOffset;
 
@@ -110,17 +136,20 @@ export function createChatDisclosureFollow(): ChatDisclosureFollowState {
 				pausedNearBottom = false;
 				if (scrolledUp) {
 					wasFollowingBeforeDisclosure = false;
-					return { followPaused, cancelPendingResume: true };
+					return { followPaused, cancelPendingResume: true, scrolledUp };
 				}
-				return { followPaused, cancelPendingResume: false };
+				return { followPaused, cancelPendingResume: false, scrolledUp };
 			}
 
 			if (followPaused) {
 				if (pausedNearBottom && pausedAtMaxOffset === null) {
-					pausedAtMaxOffset = maxOffset;
+					pausedAtMaxOffset = offsetY;
 				}
+				const movedDownSincePause =
+					minOffsetYSincePause !== null &&
+					offsetY > minOffsetYSincePause + SCROLL_DIRECTION_EPSILON_PX;
 				const reachedNewBottom =
-					scrolledDown &&
+					movedDownSincePause &&
 					(!pausedNearBottom ||
 						(pausedAtMaxOffset !== null &&
 							offsetY > pausedAtMaxOffset + SCROLL_DIRECTION_EPSILON_PX));
@@ -128,11 +157,12 @@ export function createChatDisclosureFollow(): ChatDisclosureFollowState {
 					resetPauseTracking();
 				}
 			}
-			return { followPaused, cancelPendingResume: false };
+			return { followPaused, cancelPendingResume: false, scrolledUp };
 		},
 
 		onJumpToLatest() {
 			resetPauseTracking();
+			maxOffsetYForUpCheck = null;
 		},
 
 		onJumpAway() {
