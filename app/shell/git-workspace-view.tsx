@@ -1,4 +1,5 @@
 import {
+	type Bounds,
 	cleanup,
 	computed,
 	effect,
@@ -27,6 +28,7 @@ import { classNames } from "../ui/class-names";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { Icon } from "../ui/icon";
 import { tactileTransition, useEnterFade } from "../ui/motion";
+import { RowGlide, type RowGlideController } from "../ui/row-glide";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Skeleton } from "../ui/skeleton";
 import { EmptyState, ErrorState } from "../ui/state-view";
@@ -723,99 +725,134 @@ function GitWorkspacePanel(props: {
 								</View>
 
 								{/* Changed files list */}
-								<List
-									testID="git-file-list"
-									class="min-h-0 flex-1"
-									contentClass="px-2"
-									contentStyle={{ gap: 2 }}
-									bounces={false}
-									scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
-									each={visibleFiles()}
-									keyExtractor={(file) => file.path}
-									estimatedItemSize={34}
-									empty={() => (
-										<EmptyState
-											testID="git-files-empty"
-											variant="compact"
-											icon={
-												<Icon
-													name="CheckCheck"
-													size={16}
-													color={token("status-success")}
-												/>
-											}
-											title={() => t("file.noChanges")}
-											description={() =>
-												mode() === "working"
-													? t("file.workingClean")
-													: t("file.stagedClean")
-											}
+								{(() => {
+									let fileGlide: RowGlideController | undefined;
+									return (
+										<RowGlide
+											pillClass="rounded-(--pilo-radius-md) bg-hover/70"
+											viewportPillInsetClass="inset-x-2"
+											resetKey={mode}
+											controller={(controller) => {
+												fileGlide = controller;
+											}}
+											viewport={(onScroll) => (
+												<List
+													testID="git-file-list"
+													class="min-h-0 flex-1"
+													contentClass="px-2"
+													contentStyle={{ gap: 2 }}
+													bounces={false}
+													onScroll={onScroll}
+													scrollbar={scrollbarTheme({
+														vertical: scrollbarLook(),
+													})}
+													each={visibleFiles()}
+													keyExtractor={(file) => file.path}
+													estimatedItemSize={34}
+													empty={() => (
+														<EmptyState
+															testID="git-files-empty"
+															variant="compact"
+															icon={
+																<Icon
+																	name="CheckCheck"
+																	size={16}
+																	color={token("status-success")}
+																/>
+															}
+															title={() => t("file.noChanges")}
+															description={() =>
+																mode() === "working"
+																	? t("file.workingClean")
+																	: t("file.stagedClean")
+															}
+														/>
+													)}
+												>
+													{(entry) => {
+														const path = () => entry().path;
+														const name = () => {
+															const currentPath = path();
+															return currentPath.slice(
+																currentPath.lastIndexOf("/") + 1,
+															);
+														};
+														const hintText = () => {
+															const current = entry();
+															return current.originalPath
+																? `${current.originalPath} → ${current.path}`
+																: current.path;
+														};
+														const selected = () => activePath() === path();
+														const counts = computed(() =>
+															lineChanges(entry(), mode()),
+														);
+														const label = () => {
+															const changes = counts();
+															return changes
+																? `${hintText()} · ${t("file.lineChanges", changes)}`
+																: hintText();
+														};
+														const pointerBlur = blurOnPointerPress();
+														let bounds: Bounds | null = null;
+														return (
+															<BaseButton
+																testID={`git-file-row:${path()}`}
+																ref={pointerBlur.ref}
+																onMouseUp={pointerBlur.onMouseUp}
+																onLayout={(event) => {
+																	bounds = event.bounds;
+																}}
+																onMouseMove={(event) =>
+																	fileGlide?.trackViewportRow?.(bounds, event)
+																}
+																onMouseLeave={() =>
+																	fileGlide?.leaveViewportRow?.()
+																}
+																selected={selected()}
+																accessibilityLabel={label()}
+																tooltip={
+																	<Tooltip>
+																		<Text class="font-mono text-xs">
+																			{hintText}
+																		</Text>
+																	</Tooltip>
+																}
+																class="min-h-8 w-full flex-row items-center gap-2.5 rounded-(--pilo-radius-md) bg-transparent px-3 py-1.5 focus-visible:outline-hidden aria-selected:bg-muted"
+																focusVisibleStyle={focusRingStyle(
+																	token("ring"),
+																)}
+																onPress={() => {
+																	fileGlide?.dismiss();
+																	props.onViewChange({
+																		selectedPath: path(),
+																		showDetail: true,
+																	});
+																}}
+															>
+																<Icon
+																	name="FileCode"
+																	size={16}
+																	color={token("muted-foreground")}
+																/>
+																<Text class="min-w-0 flex-1 truncate font-sans text-xs font-medium text-foreground">
+																	{name}
+																</Text>
+																{() => {
+																	const changes = counts();
+																	return changes ? (
+																		<LineChangeCounts {...changes} />
+																	) : null;
+																}}
+																<FileStatusBadge file={entry} mode={mode} />
+															</BaseButton>
+														);
+													}}
+												</List>
+											)}
 										/>
-									)}
-								>
-									{(entry) => {
-										const path = () => entry().path;
-										const name = () => {
-											const currentPath = path();
-											return currentPath.slice(
-												currentPath.lastIndexOf("/") + 1,
-											);
-										};
-										const hintText = () => {
-											const current = entry();
-											return current.originalPath
-												? `${current.originalPath} → ${current.path}`
-												: current.path;
-										};
-										const selected = () => activePath() === path();
-										const counts = computed(() => lineChanges(entry(), mode()));
-										const label = () => {
-											const changes = counts();
-											return changes
-												? `${hintText()} · ${t("file.lineChanges", changes)}`
-												: hintText();
-										};
-										const pointerBlur = blurOnPointerPress();
-										return (
-											<BaseButton
-												testID={`git-file-row:${path()}`}
-												ref={pointerBlur.ref}
-												onMouseUp={pointerBlur.onMouseUp}
-												selected={selected()}
-												accessibilityLabel={label()}
-												tooltip={
-													<Tooltip>
-														<Text class="font-mono text-xs">{hintText}</Text>
-													</Tooltip>
-												}
-												class="min-h-8 w-full flex-row items-center gap-2.5 rounded-(--pilo-radius-md) bg-transparent px-3 py-1.5 hover:bg-hover/70 focus-visible:outline-hidden aria-selected:bg-muted"
-												focusVisibleStyle={focusRingStyle(token("ring"))}
-												onPress={() =>
-													props.onViewChange({
-														selectedPath: path(),
-														showDetail: true,
-													})
-												}
-											>
-												<Icon
-													name="FileCode"
-													size={16}
-													color={token("muted-foreground")}
-												/>
-												<Text class="min-w-0 flex-1 truncate font-sans text-xs font-medium text-foreground">
-													{name}
-												</Text>
-												{() => {
-													const changes = counts();
-													return changes ? (
-														<LineChangeCounts {...changes} />
-													) : null;
-												}}
-												<FileStatusBadge file={entry} mode={mode} />
-											</BaseButton>
-										);
-									}}
-								</List>
+									);
+								})()}
 							</View>
 						</ResizablePanel>
 

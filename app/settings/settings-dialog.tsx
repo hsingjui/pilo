@@ -1,5 +1,6 @@
 import {
 	type Accessor,
+	type Bounds,
 	cleanup,
 	createMotion,
 	effect,
@@ -25,6 +26,7 @@ import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { createHover } from "../ui/hover";
 import { Icon, type IconName } from "../ui/icon";
 import { MOTION, tactileTransition, useMountedDialog } from "../ui/motion";
+import { RowGlide, type RowGlideController } from "../ui/row-glide";
 import { scrollbarLook } from "../ui/scrollbar";
 import { styleVar } from "../ui/theme-style";
 import type { DesktopShell, DesktopWindowShell } from "../shell/desktop-shell";
@@ -302,79 +304,111 @@ export function SettingsDialog(props: SettingsDialogProps) {
 									>
 										<Scroll
 											class="min-h-0 flex-1"
-											contentClass="p-3 gap-4"
+											contentClass="p-3"
 											bounces={false}
 											scrollbar={{ mode: "always", vertical: scrollbarLook() }}
 										>
-											{SECTIONS.map((section) => {
-												const tabs = shownTabs.filter(
-													(tab) => tab.section === section.id,
-												);
+											{(() => {
+												let navGlide: RowGlideController | undefined;
 												return (
-													<View>
-														{section.labelKey ? (
-															<Text class="font-sans px-2.5 pb-1 text-xs text-(length:--pilo-ui-text-xs) font-medium text-muted-foreground">
-																{() => t(section.labelKey ?? "")}
-															</Text>
-														) : null}
-														<View class="gap-0.5">
-															{tabs.map((tab) => {
-																const hover = createHover();
-																const pointerBlur = blurOnPointerPress();
-																const highlighted = () =>
-																	active() === tab.id || hover.hovered();
-																// A plain press target, as React's `<button>`: focusable,
-																// with a keyboard ring, without Button's press scale.
-																return (
-																	<BaseButton
-																		testID={`settings-nav-${tab.id}`}
-																		ref={pointerBlur.ref}
-																		onMouseUp={pointerBlur.onMouseUp}
-																		class={classNames(
-																			"w-full flex-row items-center gap-2.5 rounded-md px-2.5 py-1.5",
-																			active() === tab.id
-																				? "bg-secondary"
-																				: hover.hovered()
-																					? "bg-secondary/50"
-																					: "bg-transparent",
-																		)}
-																		style={tactileTransition(
-																			"background-color, color",
-																		)}
-																		focusVisibleStyle={focusRingStyle(
-																			token("ring"),
-																		)}
-																		accessibilityLabel={String(t(tab.labelKey))}
-																		{...hover.props}
-																		onPress={() => active.set(tab.id)}
-																	>
-																		<Icon
-																			name={tab.icon}
-																			size={16}
-																			color={token(
-																				highlighted()
-																					? "secondary-foreground"
-																					: "muted-foreground",
-																			)}
-																			class="shrink-0 opacity-80"
-																		/>
+													<RowGlide
+														class="gap-0.5"
+														pillClass="rounded-md bg-secondary/50"
+														controller={(controller) => {
+															navGlide = controller;
+														}}
+													>
+														{SECTIONS.map((section, sectionIndex) => {
+															const tabs = shownTabs.filter(
+																(tab) => tab.section === section.id,
+															);
+															if (tabs.length === 0) return null;
+															return (
+																<>
+																	{section.labelKey ? (
 																		<Text
 																			class={classNames(
-																				"flex-1 truncate font-sans text-sm text-(length:--pilo-ui-text-sm) font-medium",
-																				highlighted()
-																					? "text-secondary-foreground"
-																					: "text-muted-foreground",
+																				"font-sans px-2.5 pb-1 text-xs text-(length:--pilo-ui-text-xs) font-medium text-muted-foreground",
+																				sectionIndex > 0 && "pt-3.5",
 																			)}
 																		>
-																			{() => String(t(tab.labelKey))}
+																			{() => t(section.labelKey ?? "")}
 																		</Text>
-																	</BaseButton>
-																);
-															})}
-														</View>
-													</View>
+																	) : null}
+																	{tabs.map((tab) => {
+																		const hover = createHover();
+																		const pointerBlur = blurOnPointerPress();
+																		let bounds: Bounds | null = null;
+																		const highlighted = () =>
+																			active() === tab.id || hover.hovered();
+																		// A plain press target, as React's `<button>`: focusable,
+																		// with a keyboard ring, without Button's press scale.
+																		return (
+																			<BaseButton
+																				testID={`settings-nav-${tab.id}`}
+																				ref={pointerBlur.ref}
+																				onMouseUp={pointerBlur.onMouseUp}
+																				onLayout={(event) => {
+																					bounds = event.bounds;
+																				}}
+																				onMouseEnter={() => {
+																					hover.props.onMouseEnter();
+																					navGlide?.show(bounds);
+																				}}
+																				onMouseLeave={() => {
+																					hover.props.onMouseLeave();
+																					navGlide?.leave();
+																				}}
+																				onFocusIn={() =>
+																					navGlide?.show(bounds)
+																				}
+																				onFocusOut={() => navGlide?.leave()}
+																				class={classNames(
+																					"w-full flex-row items-center gap-2.5 rounded-md px-2.5 py-1.5",
+																					active() === tab.id
+																						? "bg-secondary"
+																						: "bg-transparent",
+																				)}
+																				style={tactileTransition(
+																					"background-color, color",
+																				)}
+																				focusVisibleStyle={focusRingStyle(
+																					token("ring"),
+																				)}
+																				accessibilityLabel={String(
+																					t(tab.labelKey),
+																				)}
+																				onPress={() => active.set(tab.id)}
+																			>
+																				<Icon
+																					name={tab.icon}
+																					size={16}
+																					color={token(
+																						highlighted()
+																							? "secondary-foreground"
+																							: "muted-foreground",
+																					)}
+																					class="shrink-0 opacity-80"
+																				/>
+																				<Text
+																					class={classNames(
+																						"flex-1 truncate font-sans text-sm text-(length:--pilo-ui-text-sm) font-medium",
+																						highlighted()
+																							? "text-secondary-foreground"
+																							: "text-muted-foreground",
+																					)}
+																				>
+																					{() => String(t(tab.labelKey))}
+																				</Text>
+																			</BaseButton>
+																		);
+																	})}
+																</>
+															);
+														})}
+													</RowGlide>
 												);
-											})}
+											})()}
 										</Scroll>
 									</View>
 								)
