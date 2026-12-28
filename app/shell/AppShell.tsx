@@ -81,9 +81,11 @@ import {
 	SidebarPanel,
 	sidebarSurface,
 	TITLE_BAR_HEIGHT,
+	usesCustomWindowControls,
 	windowTitleBarOptions,
 } from "./sidebar-panel";
 import { SidebarSettingsStore } from "./sidebar-settings";
+import { WindowControls } from "./window-controls";
 import type { AppShellProps } from "./app-shell-props";
 
 export type { AppShellProps };
@@ -422,6 +424,7 @@ export function AppShell(props: AppShellProps) {
 	const titleBar = () => window.titleBar();
 	const barHeight = () =>
 		titleBar().height || titleBarOptions().height || TITLE_BAR_HEIGHT;
+	const showWindowControls = usesCustomWindowControls();
 	const newChat = () => {
 		const current = activeProject(store.state());
 		props.terminals?.select(null);
@@ -918,8 +921,18 @@ export function AppShell(props: AppShellProps) {
 									</View>
 								}
 							/>
-						) : null
+						) : (
+							<View class="flex-1" />
+						)
 					}
+					{showWindowControls ? (
+						<View class="shrink-0 flex-row items-center gap-2">
+							{() =>
+								headerShown() ? <View class="h-3.5 w-px bg-border/80" /> : null
+							}
+							<WindowControls />
+						</View>
+					) : null}
 				</View>
 				<View testID="workspace" class="relative min-h-0 min-w-0 flex-1">
 					{() => {
@@ -1286,6 +1299,9 @@ export function AppShell(props: AppShellProps) {
 							left: titleBar().left,
 							right: titleBar().right,
 						})}
+						windowControls={
+							showWindowControls ? <WindowControls tone="overlay" /> : undefined
+						}
 						onClose={() => previewImage.set(null)}
 						onSaveImage={props.saveImage}
 						openExternal={props.shell?.openExternal}

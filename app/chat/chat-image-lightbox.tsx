@@ -4,6 +4,7 @@ import {
 	createMotion,
 	effect,
 	Image,
+	type JSX,
 	linkedSignal,
 	openUrl,
 	reduceMotion,
@@ -85,6 +86,7 @@ function LightboxIconButton(props: {
 export interface ChatImageLightboxProps {
 	image: () => ChatImagePreview | null;
 	titleBar?: () => TitleBarArea;
+	windowControls?: JSX.Element;
 	onClose: () => void;
 	onSaveImage?: (suggestedName: string, bytes: Uint8Array) => Promise<boolean>;
 	openExternal?: (url: string) => Promise<unknown>;
@@ -237,16 +239,21 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 								paddingRight: titleBarArea().right,
 							}}
 						>
-							<Text
-								testID="lightbox-title"
-								class="min-w-0 shrink truncate font-sans text-sm text-white/90"
-							>
-								{label}
-							</Text>
-							{current.size ? (
-								<Text class="shrink-0 font-sans text-xs tabular-nums text-white/65">
-									{formatChatImageSize(current.size)}
+							<View class="min-w-0 flex-1 flex-row items-center gap-2">
+								<Text
+									testID="lightbox-title"
+									class="min-w-0 shrink truncate font-sans text-sm text-white/90"
+								>
+									{label}
 								</Text>
+								{current.size ? (
+									<Text class="shrink-0 font-sans text-xs tabular-nums text-white/65">
+										{formatChatImageSize(current.size)}
+									</Text>
+								) : null}
+							</View>
+							{props.windowControls ? (
+								<View class="-mr-2 shrink-0">{props.windowControls}</View>
 							) : null}
 						</View>
 						<View

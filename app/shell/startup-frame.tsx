@@ -13,8 +13,10 @@ import {
 	sidebarSurface,
 	StartupSidebar,
 	TITLE_BAR_HEIGHT,
+	usesCustomWindowControls,
 	windowTitleBarOptions,
 } from "./sidebar-panel";
+import { WindowControls } from "./window-controls";
 
 /** The first frame, before the Host theme is available to mount AppShell. */
 export function StartupFrame(props: {
@@ -50,8 +52,14 @@ export function StartupFrame(props: {
 			>
 				<View
 					desktop={{ windowDrag: true }}
-					style={{ height: titleBar().height }}
-				/>
+					class="flex-row items-center justify-end px-2"
+					style={{
+						height: titleBar().height,
+						paddingRight: window.titleBar().right + 8,
+					}}
+				>
+					{usesCustomWindowControls() ? <WindowControls /> : null}
+				</View>
 				<View testID="workspace" class="min-h-0 flex-1">
 					<ConversationColumnLayout.Provider value={columnLayout}>
 						<StartupLoading />

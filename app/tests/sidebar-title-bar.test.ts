@@ -4,6 +4,7 @@ import {
 	sidebarTitleBarHeight,
 	sidebarTitleBarMarginTop,
 	TITLE_BAR_HEIGHT,
+	usesCustomWindowControls,
 	windowTitleBarOptions,
 } from "../shell/sidebar-panel";
 
@@ -25,6 +26,7 @@ const dockedCard = {
 };
 
 test("macOS floating sidebar cards inset traffic lights inside the card frame", () => {
+	expect(usesCustomWindowControls("macos")).toBe(false);
 	const options = windowTitleBarOptions(lodyCard, "macos");
 	expect(options).toEqual({
 		style: "hidden",
@@ -59,13 +61,15 @@ test("docked themes keep the standard macOS title bar with default traffic light
 	);
 });
 
-test("Windows and Linux align floating sidebar headers with the window title bar midpoint", () => {
+test("Windows and Linux use app-drawn window controls and align floating sidebar headers with the title bar midpoint", () => {
 	for (const os of ["windows", "linux"]) {
+		expect(usesCustomWindowControls(os)).toBe(true);
 		const floating = windowTitleBarOptions(lodyCard, os);
 		expect(floating).toEqual({
 			style: "hidden",
 			height: 54,
 			controlsOffset: null,
+			controls: "app",
 		});
 		const rowHeight = sidebarTitleBarHeight(floating.height, lodyCard, os);
 		expect(rowHeight).toBe(36);
@@ -79,6 +83,7 @@ test("Windows and Linux align floating sidebar headers with the window title bar
 			style: "hidden",
 			height: TITLE_BAR_HEIGHT,
 			controlsOffset: null,
+			controls: "app",
 		});
 		expect(sidebarTitleBarHeight(docked.height, dockedCard, os)).toBe(
 			TITLE_BAR_HEIGHT,

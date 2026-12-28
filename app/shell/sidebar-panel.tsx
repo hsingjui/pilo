@@ -175,16 +175,23 @@ export function sidebarSurface() {
 	};
 }
 
+/** Platforms where Pilo draws its own title bar window buttons instead of OS chrome. */
+export function usesCustomWindowControls(os: string = platform.os): boolean {
+	return os === "windows" || os === "linux";
+}
+
 /**
  * Hidden title bar options matched to the sidebar surface: floating cards keep
  * the same vertical midpoint between the sidebar header and main header on all
- * platforms, while macOS also insets the traffic lights inside the card frame.
+ * platforms, while macOS keeps inset native traffic lights and Windows/Linux
+ * hide OS caption buttons so the app draws its own `WindowControls`.
  */
 export function windowTitleBarOptions(
 	card: SidebarSurfaceFrame,
 	os: string = platform.os,
 ) {
 	const floating = card.frameTop > 0 || card.frameLeft > 0;
+	const controls = usesCustomWindowControls(os) ? ("app" as const) : undefined;
 	if (floating) {
 		const height = card.frameTop * 2 + FLOATING_SIDEBAR_TITLE_BAR_HEIGHT;
 		return {
@@ -199,12 +206,14 @@ export function windowTitleBarOptions(
 							y: Math.round((height - MACOS_TRAFFIC_LIGHT_HEIGHT) / 2),
 						}
 					: null,
+			...(controls ? { controls } : {}),
 		};
 	}
 	return {
 		style: "hidden" as const,
 		height: TITLE_BAR_HEIGHT,
 		controlsOffset: null,
+		...(controls ? { controls } : {}),
 	};
 }
 
