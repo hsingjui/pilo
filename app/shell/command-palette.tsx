@@ -459,13 +459,9 @@ export function CommandPalette(props: CommandPaletteProps) {
 						}
 						listClass="min-h-0 flex-1 mx-2 mt-0.5 mb-2"
 						groupClass="px-2.5 pt-2.5 pb-1 text-[11px] leading-4 font-medium text-muted-foreground"
-						itemClass={`group flex-col items-stretch justify-center rounded-(--pilo-radius-md) px-2.5 text-[13px] leading-[18px] text-foreground outline-hidden hover:bg-hover focus:bg-hover hover:text-hover-foreground focus:text-hover-foreground disabled:opacity-50 ${
-							props.touch ? "min-h-11 py-2.5" : "py-2"
-						}`}
-						itemStyle={[
-							tactileTransition("background-color, color"),
-							{ marginBottom: 2 },
-						]}
+						itemClass="group flex-col items-stretch justify-center rounded-(--pilo-radius-md) text-[13px] leading-[18px] text-foreground outline-hidden hover:text-hover-foreground focus:text-hover-foreground disabled:opacity-50"
+						rowClass={`px-2.5 ${props.touch ? "min-h-11 py-2.5" : "py-2"}`}
+						itemStyle={[tactileTransition("color"), { marginBottom: 2 }]}
 						renderItem={(entry) => {
 							const row = results().rows.get(entry.id);
 							if (!row) return <Text class="font-sans">{entry.label}</Text>;
