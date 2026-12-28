@@ -359,9 +359,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
 																					hover.props.onMouseLeave();
 																					navGlide?.leave();
 																				}}
-																				onFocusIn={() =>
-																					navGlide?.show(bounds)
-																				}
+																				onFocusIn={() => navGlide?.show(bounds)}
 																				onFocusOut={() => navGlide?.leave()}
 																				class={classNames(
 																					"w-full flex-row items-center gap-2.5 rounded-md px-2.5 py-1.5",
