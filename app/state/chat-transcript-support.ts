@@ -11,7 +11,10 @@ import type {
 } from "@shared/chat/conversation-types";
 import type { ChatTranscriptWindow } from "@shared/api/host-methods";
 import type { SessionHistoryMetadata } from "./chat-run-config";
-import type { ChatTranscriptTarget } from "./chat-transcript-store";
+import type {
+	ChatTranscriptHistoryMetadata,
+	ChatTranscriptTarget,
+} from "./chat-transcript-store";
 
 export function historyMetadata({
 	model,
@@ -39,6 +42,25 @@ export type CachedTranscript = {
 	saved: SavedHistory | undefined;
 	historyPrefix: readonly ChatMessage[];
 	history: SessionHistoryMetadata;
+};
+
+export type CachedLiveTranscript = {
+	version: number;
+	projectId: string;
+	sessionPath?: string | null;
+	conversation: ConversationState;
+	older: ChatHistoryWindowStore;
+	saved: SavedHistory | undefined;
+	historyPrefix: readonly ChatMessage[];
+	historyMetadata: ChatTranscriptHistoryMetadata | null;
+	liveTail:
+		| { turnId: number; base: ConversationState; userCount: number }
+		| undefined;
+	running: boolean;
+	waiting: boolean;
+	waitingClockStartedAtMs?: number;
+	abortUnconfirmed: boolean;
+	liveTurn: boolean;
 };
 
 export const noMessages: readonly ChatMessage[] = [];

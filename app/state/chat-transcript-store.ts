@@ -52,6 +52,7 @@ import {
 } from "./chat-transcript";
 import type { SessionHistoryMetadata } from "./chat-run-config";
 import {
+	type CachedLiveTranscript,
 	type CachedTranscript,
 	type LocalTurn,
 	type SavedHistory,
@@ -250,6 +251,8 @@ export class ChatTranscriptStore {
 	private older: ChatHistoryWindowStore = createChatHistoryWindowStore();
 	/** LRU cache of recently opened settled saved histories for instant switching. */
 	private readonly historyCache = new Map<string, CachedTranscript>();
+	/** LRU cache of recently viewed live snapshots so switching back avoids blanking. */
+	private readonly liveCache = new Map<string, CachedLiveTranscript>();
 	/** Where the placeholders of the last read can be loaded from, if anywhere. */
 	private saved: SavedHistory | undefined;
 	/** The range of messages last asked for, loaded again after each read. */
@@ -340,10 +343,54 @@ export class ChatTranscriptStore {
 		options?: ChatTranscriptOpenOptions,
 	) {
 		const freshDraft = options?.freshDraft;
+		this.saveLiveSnapshot();
 		this.reset();
 		this.target = target;
 		this.watchedKey.set(target.sessionKey);
 		this.external = options?.external ?? false;
+		if (
+			!freshDraft &&
+			!this.local &&
+			connected &&
+			options?.knownRunning === true
+		) {
+			const cached = this.liveCache.get(target.sessionKey);
+			if (
+				cached &&
+				cached.projectId === target.projectId &&
+				(!target.sessionPath ||
+					!cached.sessionPath ||
+					runtimeSessionPathKey(cached.sessionPath) ===
+						runtimeSessionPathKey(target.sessionPath))
+			) {
+				// Refresh LRU order.
+				this.liveCache.delete(target.sessionKey);
+				this.liveCache.set(target.sessionKey, cached);
+				this.older = cached.older;
+				this.saved = cached.saved
+					? { ...cached.saved, pages: new Set() }
+					: undefined;
+				this.historyMetaSignal.set(cached.historyMetadata);
+				this.liveTail = cached.liveTail ? { ...cached.liveTail } : undefined;
+				this.running = cached.running;
+				this.waiting = cached.waiting;
+				this.abortUnconfirmed.set(cached.abortUnconfirmed);
+				this.liveTurnSignal.set(cached.liveTurn);
+				this.current.set({
+					sessionKey: target.sessionKey,
+					status: "ready",
+					conversation: cached.conversation,
+					historyPrefix: cached.historyPrefix,
+					source: "snapshot",
+					...(cached.waitingClockStartedAtMs !== undefined && {
+						waitingClockStartedAtMs: cached.waitingClockStartedAtMs,
+					}),
+				});
+				this.cursor.version = cached.version;
+				void this.resync();
+				return Promise.resolve();
+			}
+		}
 		if (
 			!freshDraft &&
 			!this.local &&
@@ -399,7 +446,14 @@ export class ChatTranscriptStore {
 		// A draft reads once Pi starts. If disconnected, `refresh()` reads
 		// once the event stream is back.
 		return connected && !freshDraft
-			? this.read(false, options?.knownRunning === false)
+			? this.read(
+					false,
+					options?.knownRunning === false,
+					false,
+					false,
+					undefined,
+					options?.knownRunning === true,
+				)
 			: Promise.resolve();
 	}
 
@@ -423,6 +477,7 @@ export class ChatTranscriptStore {
 	}
 
 	private closeTarget() {
+		this.saveLiveSnapshot();
 		this.reset();
 		this.watchedKey.set(undefined);
 		this.current.set(closed);
@@ -714,6 +769,26 @@ export class ChatTranscriptStore {
 			this.dropLocal(this.local.prompt.clientMessageId);
 		for (const [key, local] of this.localTurns) {
 			if (matches(local.target)) this.localTurns.delete(key);
+		}
+		for (const [key, cached] of this.historyCache) {
+			if (
+				matches({
+					sessionKey: key,
+					projectId: cached.projectId,
+					sessionPath: cached.sessionPath,
+				})
+			)
+				this.historyCache.delete(key);
+		}
+		for (const [key, cached] of this.liveCache) {
+			if (
+				matches({
+					sessionKey: key,
+					projectId: cached.projectId,
+					sessionPath: cached.sessionPath,
+				})
+			)
+				this.liveCache.delete(key);
 		}
 	}
 
@@ -1267,6 +1342,47 @@ export class ChatTranscriptStore {
 		}
 	}
 
+	private rememberLive(sessionKey: string, entry: CachedLiveTranscript) {
+		this.liveCache.delete(sessionKey);
+		this.liveCache.set(sessionKey, entry);
+		while (this.liveCache.size > TRANSCRIPT_CACHE_CAPACITY) {
+			const oldest = this.liveCache.keys().next().value;
+			if (oldest === undefined) break;
+			this.liveCache.delete(oldest);
+		}
+	}
+
+	private saveLiveSnapshot() {
+		const target = this.target;
+		if (!target || isTemporarySessionKey(target.sessionKey) || this.local)
+			return;
+		const state = this.current();
+		if (
+			state.status !== "ready" ||
+			state.source !== "snapshot" ||
+			state.conversation === null ||
+			this.cursor.version <= 0
+		) {
+			return;
+		}
+		this.rememberLive(target.sessionKey, {
+			version: this.cursor.version,
+			projectId: target.projectId,
+			sessionPath: target.sessionPath,
+			conversation: state.conversation,
+			older: this.older,
+			saved: this.saved ? { ...this.saved, pages: new Set() } : undefined,
+			historyPrefix: state.historyPrefix,
+			historyMetadata: this.historyMetaSignal(),
+			liveTail: this.liveTail ? { ...this.liveTail } : undefined,
+			running: this.running,
+			waiting: this.waiting,
+			waitingClockStartedAtMs: state.waitingClockStartedAtMs,
+			abortUnconfirmed: this.abortUnconfirmed(),
+			liveTurn: this.liveTurnSignal(),
+		});
+	}
+
 	/**
 	 * Takes the message index a read came with, and gives the messages
 	 * before the read's window, none of them loaded yet. A read with no
@@ -1320,12 +1436,14 @@ export class ChatTranscriptStore {
 		reloadWaitingHistory = false,
 		forceSnapshot = false,
 		recoveryVersion?: number,
+		preloadSnapshot = false,
 	) {
 		const read = ++this.reads;
 		const target = this.target;
 		if (!target) return;
 		const { sessionKey } = target;
 		this.historyCache.delete(sessionKey);
+		this.liveCache.delete(sessionKey);
 		const shown = this.current();
 		const cursor = this.cursor;
 		this.clearResyncRetry();
@@ -1381,6 +1499,19 @@ export class ChatTranscriptStore {
 				// Prevent unhandled rejection if a newer read supersedes this one or Pi is running.
 				void prefetchedHistory.catch(() => {});
 			}
+			// For sessions already known to be running, overlap the transcript snapshot
+			// with the runtime check to eliminate a sequential IPC round-trip.
+			let prefetchedSnapshot:
+				| ReturnType<ChatTranscriptClient["chatTranscriptSnapshot"]>
+				| undefined;
+			if (preloadSnapshot) {
+				prefetchedSnapshot = this.client.chatTranscriptSnapshot(
+					sessionKey,
+					firstWindow,
+				);
+				// Prevent unhandled rejection if Pi stopped meanwhile or a newer read supersedes this one.
+				void prefetchedSnapshot.catch(() => {});
+			}
 			const runtime = await runtimePromise;
 			if (this.reads !== read) return;
 			const clearAcceptedIfIdle = () => {
@@ -1396,10 +1527,8 @@ export class ChatTranscriptStore {
 			if (runtime && (this.running || forceSnapshot)) {
 				prefetchedHistory = undefined;
 				this.historyRead = undefined;
-				const snapshot = await this.client.chatTranscriptSnapshot(
-					sessionKey,
-					firstWindow,
-				);
+				const snapshot = await (prefetchedSnapshot ??
+					this.client.chatTranscriptSnapshot(sessionKey, firstWindow));
 				if (this.reads !== read) return;
 				cursor.version = snapshot.version;
 				this.abortUnconfirmed.set(snapshot.abortUnconfirmed === true);
@@ -1424,40 +1553,42 @@ export class ChatTranscriptStore {
 					}
 					this.liveTail = undefined;
 					this.waitingHistoryStale = false;
-					finish({
-						status: "ready",
-						conversation: this.withLocal(base),
-						historyPrefix: this.prefixOf(
-							target.projectId,
-							snapshot.history,
-							snapshotPath,
-							temporary ? sessionKey : undefined,
-						),
-						source: "snapshot",
-					});
-					this.waiting = snapshot.live.type === "truncated";
-					this.liveTurnSignal.set(this.waiting || this.local !== undefined);
-					if (
-						snapshot.live.type === "active" &&
-						snapshot.turnId !== undefined
-					) {
-						this.startTurn({
-							turnId: snapshot.turnId,
-							generation: snapshot.generation,
-							events: snapshot.live.events,
-							userImages: snapshot.liveUserImages,
-							startedAtMs: snapshot.liveStartedAtMs,
-						});
-						const conversation = this.current().conversation!;
-						this.showConversation(
-							applyTurnTiming(
-								conversation,
-								this.context,
-								snapshot.liveStartedAtMs,
-								snapshot.liveElapsedMs,
+					batch(() => {
+						finish({
+							status: "ready",
+							conversation: this.withLocal(base),
+							historyPrefix: this.prefixOf(
+								target.projectId,
+								snapshot.history,
+								snapshotPath,
+								temporary ? sessionKey : undefined,
 							),
-						);
-					}
+							source: "snapshot",
+						});
+						this.waiting = snapshot.live.type === "truncated";
+						this.liveTurnSignal.set(this.waiting || this.local !== undefined);
+						if (
+							snapshot.live.type === "active" &&
+							snapshot.turnId !== undefined
+						) {
+							this.startTurn({
+								turnId: snapshot.turnId,
+								generation: snapshot.generation,
+								events: snapshot.live.events,
+								userImages: snapshot.liveUserImages,
+								startedAtMs: snapshot.liveStartedAtMs,
+							});
+							const conversation = this.current().conversation!;
+							this.showConversation(
+								applyTurnTiming(
+									conversation,
+									this.context,
+									snapshot.liveStartedAtMs,
+									snapshot.liveElapsedMs,
+								),
+							);
+						}
+					});
 					this.fill();
 					return;
 				}
@@ -1589,10 +1720,12 @@ export class ChatTranscriptStore {
 				};
 			}
 			// Pi may have come up, or a turn started or ended, meanwhile.
-			this.liveTurnSignal.set(
-				Boolean(this.local || (waitingFallback && runtime?.activeTurn)),
-			);
-			finish(result);
+			batch(() => {
+				this.liveTurnSignal.set(
+					Boolean(this.local || (waitingFallback && runtime?.activeTurn)),
+				);
+				finish(result);
+			});
 			this.fill();
 		} catch (error) {
 			if (this.reads !== read) return;
