@@ -492,7 +492,11 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 
 	return (
 		<TextView
-			class={props.class ?? "text-foreground"}
+			class={
+				props.class
+					? `min-w-0 max-w-full ${props.class}`
+					: "min-w-0 max-w-full text-foreground"
+			}
 			// The root's font reaches every part: code keeps the bundled mono,
 			// with pill padding and theme-adaptive tint (`nsh`'s default has no padding).
 			classes={{

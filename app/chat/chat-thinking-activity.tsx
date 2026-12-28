@@ -70,6 +70,12 @@ export function ChatThinkingActivity(props: {
 		return end;
 	});
 	const hasHiddenText = computed(() => visibleEnd() < activity().text.length);
+	const visibleText = computed(() => {
+		const { text } = activity();
+		const end = visibleEnd();
+		return end < text.length ? text.slice(0, end) : text;
+	});
+	const streamingVisibleText = computed(() => running() && !hasHiddenText());
 	const label = computed(() => {
 		if (running()) return t("chat.thinking");
 		const { startedAtMs, endedAtMs } = activity();
@@ -130,18 +136,19 @@ export function ChatThinkingActivity(props: {
 									bounces={false}
 									scrollbar={scrollbarTheme()}
 								>
-									<View class="w-full items-start pr-3 pb-0.5">
+									<View class="w-full pr-3 pb-0.5">
 										<ChatMarkdown
 											class="text-muted-foreground"
 											compact
-											text={() => activity().text.slice(0, visibleEnd())}
+											text={visibleText}
 											textKey={activityId}
-											streaming={running}
+											streaming={streamingVisibleText}
 											flushKey={revealed}
 										/>
 										{() =>
 											hasHiddenText() ? (
 												<Button
+													class="self-start"
 													variant="ghost"
 													size="sm"
 													onPress={() =>
