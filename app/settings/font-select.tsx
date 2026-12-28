@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, View, windowSize } from "nsh";
 import type { CommandItem } from "nsh/base";
 
 import { t } from "../state/i18n";
@@ -16,6 +16,9 @@ export type FontSelectGroup = {
 
 /** The id the "use the typed name" item carries: no font family is NUL. */
 const CUSTOM_ITEM_ID = "\x00custom";
+
+/** Minimum popup width so long system and Nerd Font family names stay readable. */
+const FONT_SELECT_MIN_POPUP_WIDTH = 280;
 
 /**
  * A searchable picker of font families grouped by section: a trigger opens a
@@ -82,6 +85,14 @@ export function FontSelect(props: {
 		if (id === CUSTOM_ITEM_ID) return customName();
 		return optionByValue().get(id)?.family;
 	};
+	const popupWidth = () => {
+		const preferred = Math.max(
+			triggerWidth() ?? 0,
+			FONT_SELECT_MIN_POPUP_WIDTH,
+		);
+		const viewportMax = windowSize().width - 32;
+		return viewportMax > 0 ? Math.min(preferred, viewportMax) : preferred;
+	};
 	return (
 		<Popover
 			open={open()}
@@ -89,7 +100,7 @@ export function FontSelect(props: {
 			align="start"
 			offset={4}
 			popupClass="p-0 overflow-hidden"
-			popupStyle={{ width: triggerWidth() }}
+			popupStyle={{ width: popupWidth() }}
 			trigger={
 				<SelectTrigger
 					testID={props.testID}

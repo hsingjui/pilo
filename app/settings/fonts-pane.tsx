@@ -152,7 +152,7 @@ export function FontsPane(props: {
 	) => (
 		<FontSelect
 			testID={testID}
-			class={monospace ? "w-[200px] font-mono" : "w-[200px]"}
+			class={monospace ? "w-[240px] font-mono" : "w-[240px]"}
 			accessibilityLabel={label}
 			groups={groups}
 			value={value ?? fallback}
