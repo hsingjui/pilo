@@ -369,7 +369,6 @@ export function WorkspaceComposer({
 					}}
 				/>
 
-				{/* Textarea (adoption action lives in the toolbar so placeholder width never reflows) */}
 				{!locked || hasDraftText ? (
 					<div className="relative">
 						<textarea
@@ -393,7 +392,9 @@ export function WorkspaceComposer({
 									? t("chat.composerPlaceholder")
 									: "")
 							}
-							className={`${COMPOSER_TEXTAREA_CLASS} input-scrollbar min-h-12 bg-transparent text-input-foreground placeholder:text-input-placeholder focus:outline-none disabled:opacity-50`}
+							className={`${COMPOSER_TEXTAREA_CLASS} input-scrollbar min-h-12 bg-transparent text-input-foreground placeholder:text-input-placeholder focus:outline-none disabled:opacity-50 ${
+								ghostSuggestion ? "pr-28" : ""
+							}`}
 						/>
 						<textarea
 							ref={textareaMeasureRef}
@@ -404,6 +405,24 @@ export function WorkspaceComposer({
 							value={draftText}
 							className={`${COMPOSER_TEXTAREA_CLASS} pointer-events-none invisible absolute inset-x-0 top-0 h-12 overflow-hidden`}
 						/>
+						{ghostSuggestion ? (
+							<button
+								type="button"
+								data-keep-keyboard=""
+								onPointerDown={(e) => e.preventDefault()}
+								onClick={() => {
+									composer.adoptSuggestion();
+									requestAnimationFrame(() => textareaRef.current?.focus());
+								}}
+								aria-label={t("chat.adoptNextPrompt", {
+									text: ghostSuggestion,
+								})}
+								title={t("chat.acceptNextPrompt")}
+								className="absolute top-0 right-0 z-10 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 lg:min-h-7 lg:min-w-0"
+							>
+								{t("chat.acceptNextPrompt")}
+							</button>
+						) : null}
 					</div>
 				) : null}
 
@@ -412,13 +431,10 @@ export function WorkspaceComposer({
 					effectiveDisabled={effectiveDisabled}
 					sending={state.sending}
 					enhancing={state.enhancing}
-					enhanceEnabled={enhanceEnabled}
+					enhanceEnabled={
+						enhanceEnabled && (state.enhancing || !ghostSuggestion)
+					}
 					hasDraftText={hasDraftText}
-					ghostSuggestion={ghostSuggestion}
-					onAdoptSuggestion={() => {
-						composer.adoptSuggestion();
-						requestAnimationFrame(() => textareaRef.current?.focus());
-					}}
 					isRunning={isRunning}
 					sendMode={state.sendMode}
 					primaryIsStop={primaryIsStop}
