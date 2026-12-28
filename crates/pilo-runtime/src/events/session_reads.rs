@@ -31,115 +31,6 @@ struct SessionCompletion {
     completion_id: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        events::{EventBatch, EventQueueLimits},
-        host_paths::HostPaths,
-    };
-
-    #[test]
-    fn completion_worker_runs_without_a_current_or_initialized_runtime() {
-        assert!(tokio::runtime::Handle::try_current().is_err());
-        let root = std::env::temp_dir().join(format!(
-            "pilo-completion-worker-{}-{}",
-            std::process::id(),
-            storage::now_ms()
-        ));
-        let paths = HostPaths::new(root.clone(), root.join("resources")).unwrap();
-        let runtime = Runtime::new(paths).unwrap();
-        runtime.db.write_blocking(|db| {
-        storage::ensure_local_connection(db)?;
-        db.execute_batch(
-            "INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
-             VALUES('project','local','test','/test','{\"cwd\":\"/test\",\"gitBranch\":null,\"piVersion\":\"test\",\"refreshedAtMs\":0}',0,0);",
-        ).unwrap();
-        Ok(())
-        }).unwrap();
-        let mut stream = runtime.subscribe_events(EventQueueLimits {
-            max_events: 16,
-            max_bytes: 64 * 1024,
-        });
-        runtime
-            .events
-            .record_session_completion("project".into(), "session".into());
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let mut completed = false;
-        while std::time::Instant::now() < deadline {
-            if let Some(EventBatch::Events(events)) = stream.try_next_batch(16)
-                && events.iter().any(|event| {
-                    matches!(
-                        event.event.event,
-                        RuntimeEvent::SessionReadStateChanged { .. }
-                    )
-                })
-            {
-                completed = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            completed,
-            "timed out waiting for session_read_state_changed"
-        );
-        let states = runtime
-            .db
-            .read_blocking(storage::list_session_read_states)
-            .unwrap();
-        assert_eq!(states.len(), 1);
-        assert_eq!(states[0].completed_revision, 1);
-        drop(runtime);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn claim_owned_session_activity_clears_without_recording_completion() {
-        let bus = RuntimeEventBus::default();
-        let tracked = Arc::new(Mutex::new(HashSet::from([
-            r"C:\Users\dev\.pi/agent\sessions\--D-work--\draft.jsonl".to_owned(),
-            r"C:\Users\dev\.pi/agent\sessions\--D-work--\other.jsonl".to_owned(),
-        ])));
-        bus.external_read_activity
-            .lock()
-            .unwrap()
-            .insert("project".to_owned(), tracked);
-
-        let mut stream = bus.subscribe_events(EventQueueLimits {
-            max_events: 16,
-            max_bytes: 64 * 1024,
-        });
-        bus.claim_owned_session_activity(
-            "project",
-            r"c:\Users\dev\.pi\agent\sessions\--D-work--\draft.jsonl",
-            true,
-        )
-        .await;
-
-        let Some(EventBatch::Events(events)) = stream.try_next_batch(16) else {
-            panic!("expected external_session_activity_changed event");
-        };
-        assert_eq!(events.len(), 1);
-        match &events[0].event.event {
-            RuntimeEvent::ExternalSessionActivityChanged {
-                project_id,
-                activities,
-            } => {
-                assert_eq!(project_id, "project");
-                assert_eq!(
-                    activities,
-                    &vec![SessionExternalActivity {
-                        path: r"C:\Users\dev\.pi/agent\sessions\--D-work--\other.jsonl".to_owned(),
-                        turn_open: true,
-                    }]
-                );
-            }
-            other => panic!("unexpected event: {other:?}"),
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct SessionCompletionQueue {
     worker_running: bool,
@@ -577,5 +468,114 @@ impl RuntimeEventBus {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        events::{EventBatch, EventQueueLimits},
+        host_paths::HostPaths,
+    };
+
+    #[test]
+    fn completion_worker_runs_without_a_current_or_initialized_runtime() {
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        let root = std::env::temp_dir().join(format!(
+            "pilo-completion-worker-{}-{}",
+            std::process::id(),
+            storage::now_ms()
+        ));
+        let paths = HostPaths::new(root.clone(), root.join("resources")).unwrap();
+        let runtime = Runtime::new(paths).unwrap();
+        runtime.db.write_blocking(|db| {
+        storage::ensure_local_connection(db)?;
+        db.execute_batch(
+            "INSERT INTO projects(id,connection_id,name,path,metadata_json,created_at_ms,last_opened_at_ms)
+             VALUES('project','local','test','/test','{\"cwd\":\"/test\",\"gitBranch\":null,\"piVersion\":\"test\",\"refreshedAtMs\":0}',0,0);",
+        ).unwrap();
+        Ok(())
+        }).unwrap();
+        let mut stream = runtime.subscribe_events(EventQueueLimits {
+            max_events: 16,
+            max_bytes: 64 * 1024,
+        });
+        runtime
+            .events
+            .record_session_completion("project".into(), "session".into());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut completed = false;
+        while std::time::Instant::now() < deadline {
+            if let Some(EventBatch::Events(events)) = stream.try_next_batch(16)
+                && events.iter().any(|event| {
+                    matches!(
+                        event.event.event,
+                        RuntimeEvent::SessionReadStateChanged { .. }
+                    )
+                })
+            {
+                completed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            completed,
+            "timed out waiting for session_read_state_changed"
+        );
+        let states = runtime
+            .db
+            .read_blocking(storage::list_session_read_states)
+            .unwrap();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].completed_revision, 1);
+        drop(runtime);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn claim_owned_session_activity_clears_without_recording_completion() {
+        let bus = RuntimeEventBus::default();
+        let tracked = Arc::new(Mutex::new(HashSet::from([
+            r"C:\Users\dev\.pi/agent\sessions\--D-work--\draft.jsonl".to_owned(),
+            r"C:\Users\dev\.pi/agent\sessions\--D-work--\other.jsonl".to_owned(),
+        ])));
+        bus.external_read_activity
+            .lock()
+            .unwrap()
+            .insert("project".to_owned(), tracked);
+
+        let mut stream = bus.subscribe_events(EventQueueLimits {
+            max_events: 16,
+            max_bytes: 64 * 1024,
+        });
+        bus.claim_owned_session_activity(
+            "project",
+            r"c:\Users\dev\.pi\agent\sessions\--D-work--\draft.jsonl",
+            true,
+        )
+        .await;
+
+        let Some(EventBatch::Events(events)) = stream.try_next_batch(16) else {
+            panic!("expected external_session_activity_changed event");
+        };
+        assert_eq!(events.len(), 1);
+        match &events[0].event.event {
+            RuntimeEvent::ExternalSessionActivityChanged {
+                project_id,
+                activities,
+            } => {
+                assert_eq!(project_id, "project");
+                assert_eq!(
+                    activities,
+                    &vec![SessionExternalActivity {
+                        path: r"C:\Users\dev\.pi/agent\sessions\--D-work--\other.jsonl".to_owned(),
+                        turn_open: true,
+                    }]
+                );
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }
