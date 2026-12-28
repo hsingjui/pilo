@@ -1,9 +1,8 @@
 import { computed, context, Text, View, type ViewRef } from "nsh";
-import { Collapsible } from "nsh/base";
 
 import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
-import { chevronRotateStyle, collapsibleRevealProps } from "../ui/motion";
+import { chevronRotateStyle } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import type { ChatDisclosureScrollRow } from "./chat-expansion";
@@ -160,35 +159,32 @@ export function ChatWorkCollapseFooter(props: {
 		},
 	);
 
-	return (
-		<Collapsible
-			open={visibility().open}
-			{...collapsibleRevealProps()}
-			content={
-				<View class="mt-1 border-t border-border/40 pt-1">
-					<ChatDisclosureRow
-						testID={props.testID}
-						expanded
-						disclosureKey={props.entry.key()}
-						scrollTarget={() => workScrollTarget(props.entry)}
-						onPress={() => props.entry.collapse()}
+	const visible = computed(() => visibility().open);
+
+	return () =>
+		visible() ? (
+			<View class="mt-1 border-t border-border/40 pt-1">
+				<ChatDisclosureRow
+					testID={props.testID}
+					expanded
+					disclosureKey={props.entry.key()}
+					scrollTarget={() => workScrollTarget(props.entry)}
+					onPress={() => props.entry.collapse()}
+				>
+					<View
+						class="shrink-0 items-center justify-center"
+						style={iconAlignment.style()}
 					>
-						<View
-							class="shrink-0 items-center justify-center"
-							style={iconAlignment.style()}
-						>
-							<Icon name="ChevronUp" size={14} />
-						</View>
-						<Text
-							class="min-w-0 flex-1 truncate font-sans font-medium leading-snug text-muted-foreground"
-							style={readingTextStyle(readingFont())}
-							onTextLayout={iconAlignment.onTextLayout}
-						>
-							{() => t("chat.collapseWorkActivity")}
-						</Text>
-					</ChatDisclosureRow>
-				</View>
-			}
-		/>
-	);
+						<Icon name="ChevronUp" size={14} />
+					</View>
+					<Text
+						class="min-w-0 flex-1 truncate font-sans font-medium leading-snug text-muted-foreground"
+						style={readingTextStyle(readingFont())}
+						onTextLayout={iconAlignment.onTextLayout}
+					>
+						{() => t("chat.collapseWorkActivity")}
+					</Text>
+				</ChatDisclosureRow>
+			</View>
+		) : null;
 }

@@ -188,7 +188,20 @@ function WorkedRegion(
 		showBody();
 		return 0;
 	});
+	// Active turns wrap trailing answer text inside `WorkedRegion`, so do not
+	// show sticky/bottom work-collapse controls underneath streaming or stopped answers.
+	const hasTrailingText = computed(() => {
+		if (!props.active) return false;
+		const items = props.content();
+		for (let i = items.length - 1; i >= 0; i -= 1) {
+			const item = items[i];
+			if (item.type !== "text") return false;
+			if (item.text.trim().length > 0) return true;
+		}
+		return false;
+	});
 	const tall = computed(() => {
+		if (hasTrailingText()) return false;
 		const viewport = stickyWork.viewportHeight();
 		return open() && viewport > 0 && bodyHeight() > viewport;
 	});
