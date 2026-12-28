@@ -52,8 +52,8 @@ function ContextRing({
 				r={r}
 				fill="none"
 				stroke="currentColor"
-				strokeWidth="2.2"
-				opacity="0.22"
+				strokeWidth="3"
+				opacity="0.25"
 			/>
 			{clamped > 0 ? (
 				<circle
@@ -62,7 +62,7 @@ function ContextRing({
 					r={r}
 					fill="none"
 					stroke="currentColor"
-					strokeWidth="2.2"
+					strokeWidth="3"
 					strokeLinecap="round"
 					strokeDasharray={circumference}
 					strokeDashoffset={dashOffset}

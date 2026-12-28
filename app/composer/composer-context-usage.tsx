@@ -47,16 +47,16 @@ function ContextRing(props: {
 			draw={(cx, canvasSize) => {
 				cx.scale(canvasSize.width / 24, canvasSize.height / 24);
 				cx.strokeStyle = color();
-				cx.lineWidth = 2;
+				cx.lineWidth = 3;
 				cx.lineCap = "round";
 				cx.globalAlpha = 0.25;
 				cx.beginPath();
-				cx.arc(12, 12, 10, 0, Math.PI * 2);
+				cx.arc(12, 12, 9, 0, Math.PI * 2);
 				cx.stroke();
 				if (props.percent() <= 0) return;
-				cx.globalAlpha = 0.7;
+				cx.globalAlpha = 0.85;
 				cx.beginPath();
-				cx.arc(12, 12, 10, -Math.PI / 2, endAngle);
+				cx.arc(12, 12, 9, -Math.PI / 2, endAngle);
 				cx.stroke();
 			}}
 		/>
