@@ -22,9 +22,10 @@ import {
 	findMatchingPiModel,
 	getNextPiScopeModel,
 	getPiModelThinkingLevels,
-	getPiQuickCycleThinkingLevel,
 	getProjectScopeModels,
+	getProjectScopeModelThinkingLevel,
 	isPiScopeCatalogResolved,
+	resolveEffectivePiThinkingLevel,
 } from "@shared/pi-model-selection";
 import type { PiloClientEvent } from "@shared/api/pilo-client";
 import { requestPiRpcReply, type PiCommandClient } from "../client/chat-rpc";
@@ -83,6 +84,7 @@ export class ChatRunConfigStore {
 
 	private readonly client: ChatRunConfigClient;
 	private readonly catalog: Accessor<ModelCatalogState | null>;
+	private readonly defaultThinkingLevel: Accessor<PiThinkingLevel | null>;
 	private disconnect: (() => void) | undefined;
 	private unsubscribeSession: (() => void) | undefined;
 	private opens = 0;
@@ -99,9 +101,11 @@ export class ChatRunConfigStore {
 	constructor(
 		client: ChatRunConfigClient,
 		catalog: Accessor<ModelCatalogState | null>,
+		defaultThinkingLevel: Accessor<PiThinkingLevel | null> = () => null,
 	) {
 		this.client = client;
 		this.catalog = catalog;
+		this.defaultThinkingLevel = defaultThinkingLevel;
 	}
 
 	/** Opens the chat's configuration and subscribes to its session events. */
@@ -586,10 +590,25 @@ export class ChatRunConfigStore {
 	}
 
 	async setModel(model: PiModel): Promise<void> {
-		await this.choose({
-			model: { provider: model.provider, id: model.id },
-			thinking: model.defaultThinkingLevel ?? null,
+		const selection = { provider: model.provider, id: model.id };
+		if (getPiModelThinkingLevels(model).length === 0) {
+			// A provisional catalog cannot resolve defaults; let the Host use Pi's capabilities.
+			await this.choose({ model: selection });
+			return;
+		}
+		const catalogState = this.catalog();
+		const modelDefault = getProjectScopeModelThinkingLevel(
+			catalogState?.scope,
+			model,
+			catalogState?.catalog?.models,
+		);
+		const thinking = resolveEffectivePiThinkingLevel({
+			model,
+			modelDefault,
+			globalDefault: this.defaultThinkingLevel(),
+			fallback: model.defaultThinkingLevel ?? null,
 		});
+		await this.choose({ model: selection, thinking });
 	}
 
 	async setThinkingLevel(thinking: PiThinkingLevel): Promise<void> {
@@ -607,11 +626,7 @@ export class ChatRunConfigStore {
 			this.scopeModels,
 			this.current()?.model ?? null,
 		);
-		if (!next) return;
-		await this.choose({
-			model: { provider: next.provider, id: next.id },
-			thinking: getPiQuickCycleThinkingLevel(next) ?? undefined,
-		});
+		if (next) await this.setModel(next);
 	}
 
 	private async choose(partial: RunConfigPartial): Promise<void> {

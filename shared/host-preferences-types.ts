@@ -1,3 +1,4 @@
+import type { PiThinkingLevel } from "@shared/api/pi-runtime-types";
 import type { AppLocale } from "@shared/i18n/locale-types";
 import type {
 	CodeFontSize,
@@ -14,6 +15,8 @@ export type SendMessageShortcut = "enter" | "mod-enter";
 export type PiloPreferences = {
 	defaultWorkspaceVisibility: Record<string, boolean>;
 	sendMessageShortcut: SendMessageShortcut;
+	/** Global default thinking level for new chats and model switches; null follows Pi. Older Hosts omit it. */
+	defaultThinkingLevel?: PiThinkingLevel | null;
 	keyboardShortcuts: KeyboardShortcutMap;
 	collapseCompletedActivity: boolean;
 	collapseLongMessages: boolean;

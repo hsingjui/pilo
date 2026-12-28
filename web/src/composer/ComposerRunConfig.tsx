@@ -1,8 +1,11 @@
 import type { PiModel, PiThinkingLevel } from "@shared/api/pi-runtime-types";
 import {
+	getProjectScopeModelThinkingLevel,
 	piModelKey,
+	piModelsMatch,
 	piThinkingLevelLabel,
 	toggleProjectScopeDefaultModel,
+	toggleProjectScopeModelThinkingLevel,
 } from "@shared/pi-model-selection";
 import type {
 	ProjectModelScope,
@@ -102,6 +105,22 @@ export function ComposerRunConfig({
 		return entry ? piModelKey(entry.provider, entry.modelId) : null;
 	}, [scope]);
 
+	const modelDefaultThinking = useMemo(
+		() => getProjectScopeModelThinkingLevel(scope, activeModel, models),
+		[scope, activeModel, models],
+	);
+
+	const canToggleDefaultThinking = useMemo(
+		() =>
+			Boolean(
+				onSaveScope &&
+				hasScopeReady &&
+				activeModel &&
+				scopeModels.some((candidate) => piModelsMatch(candidate, activeModel)),
+			),
+		[onSaveScope, hasScopeReady, activeModel, scopeModels],
+	);
+
 	const normalizedSearch = query.trim().toLowerCase();
 	const showModels = view === "all" || hasScopeReady;
 
@@ -146,6 +165,32 @@ export function ComposerRunConfig({
 			await onSaveScope(
 				toggleProjectScopeDefaultModel(scopeModels, scope, model),
 			);
+		} catch (err) {
+			setSaveError(err instanceof Error ? err.message : String(err));
+		}
+	};
+
+	const handleToggleDefaultThinking = async (level: PiThinkingLevel) => {
+		if (
+			!scope ||
+			!activeModel ||
+			!hasScopeReady ||
+			busy ||
+			triggerDisabled ||
+			!onSaveScope
+		) {
+			return;
+		}
+		const next = toggleProjectScopeModelThinkingLevel(
+			scopeModels,
+			scope,
+			activeModel,
+			level,
+		);
+		if (!next) return;
+		setSaveError(null);
+		try {
+			await onSaveScope(next);
 		} catch (err) {
 			setSaveError(err instanceof Error ? err.message : String(err));
 		}
@@ -377,6 +422,9 @@ export function ComposerRunConfig({
 						touchLayout={touchLayout}
 						thinkingLevels={thinkingLevels}
 						activeThinking={activeThinking}
+						defaultThinking={modelDefaultThinking}
+						canToggleDefault={canToggleDefaultThinking}
+						defaultDisabled={busy || triggerDisabled}
 						thinkingPending={thinkingPending}
 						configReady={configReady}
 						disabled={savingScope}
@@ -384,6 +432,7 @@ export function ComposerRunConfig({
 							onSelectThinking(level);
 							if (!touchLayout) handleOpenChange(false);
 						}}
+						onToggleDefaultThinking={handleToggleDefaultThinking}
 					/>
 				</>
 			)}

@@ -114,7 +114,11 @@ export class HostSession {
 		);
 		const store = this.store;
 		this.catalog = new ModelCatalogStore(client);
-		this.runConfig = new ChatRunConfigStore(client, this.catalog.state);
+		this.runConfig = new ChatRunConfigStore(
+			client,
+			this.catalog.state,
+			() => store.state().preferences?.values.defaultThinkingLevel ?? null,
+		);
 		this.queue = new ChatQueueStore(client);
 		const queue = this.queue;
 		const extensionUi = new ChatExtensionUi(client, this.toasts, {

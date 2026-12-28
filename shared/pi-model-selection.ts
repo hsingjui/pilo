@@ -1,4 +1,8 @@
-import type { PiModel, PiThinkingLevel } from "@shared/api/pi-runtime-types";
+import {
+	PI_THINKING_LEVELS,
+	type PiModel,
+	type PiThinkingLevel,
+} from "@shared/api/pi-runtime-types";
 import type {
 	ProjectModelScope,
 	ProjectScopedModel,
@@ -229,6 +233,91 @@ export function toggleProjectScopeDefaultModel(
 			!wasDefault && scopeMemberMatches(entry, model.provider, model.id);
 	}
 	return next;
+}
+
+export function getProjectScopeModelThinkingLevel(
+	scope: ProjectModelScope | null | undefined,
+	model:
+		| (Pick<PiModel, "provider" | "id"> & {
+				scopeThinkingLevel?: PiThinkingLevel | null;
+		  })
+		| null
+		| undefined,
+	catalogModels?: readonly PiModel[],
+): PiThinkingLevel | null {
+	if (!scope || !model) return null;
+	if (scope.models === null) {
+		const matched = catalogModels
+			? (findMatchingPiModel(catalogModels, model) ?? model)
+			: model;
+		return matched.scopeThinkingLevel ?? null;
+	}
+	const entry = scope.models.find((candidate) =>
+		scopeMemberMatches(candidate, model.provider, model.id),
+	);
+	return entry?.thinkingLevel ?? null;
+}
+
+export function toggleProjectScopeModelThinkingLevel(
+	models: readonly PiModel[],
+	scope: ProjectModelScope,
+	model: Pick<PiModel, "provider" | "id">,
+	level: PiThinkingLevel,
+): ProjectScopedModel[] | null {
+	const next = getProjectScopeDraft(models, scope);
+	const entry = next.find((candidate) =>
+		scopeMemberMatches(candidate, model.provider, model.id),
+	);
+	if (!entry) return null;
+	entry.thinkingLevel = entry.thinkingLevel === level ? null : level;
+	return next;
+}
+
+function thinkingLevelRank(level: PiThinkingLevel): number {
+	return PI_THINKING_LEVELS.indexOf(level);
+}
+
+/**
+ * Clamps a preferred thinking level to the closest level a model supports.
+ * Non-off preferences stay reasoning-enabled when any non-off level exists.
+ */
+export function clampPiThinkingLevel(
+	target: PiThinkingLevel,
+	available: readonly PiThinkingLevel[],
+): PiThinkingLevel | null {
+	if (available.length === 0) return null;
+	if (available.includes(target)) return target;
+	const byRankAsc = PI_THINKING_LEVELS.filter((level) =>
+		available.includes(level),
+	);
+	if (target === "off") return byRankAsc[0] ?? null;
+	const nonOff = byRankAsc.filter((level) => level !== "off");
+	if (nonOff.length === 0) return byRankAsc[0] ?? null;
+	const targetRank = thinkingLevelRank(target);
+	let lowerOrEqual: PiThinkingLevel | null = null;
+	for (const level of nonOff) {
+		if (thinkingLevelRank(level) <= targetRank) lowerOrEqual = level;
+	}
+	return lowerOrEqual ?? nonOff[0] ?? null;
+}
+
+export function resolveEffectivePiThinkingLevel(options: {
+	model: PiModel | null | undefined;
+	modelDefault?: PiThinkingLevel | null;
+	globalDefault?: PiThinkingLevel | null;
+	fallback?: PiThinkingLevel | null;
+}): PiThinkingLevel | null {
+	const levels = getPiModelThinkingLevels(options.model);
+	if (options.modelDefault) {
+		return levels.length > 0
+			? (clampPiThinkingLevel(options.modelDefault, levels) ??
+					options.modelDefault)
+			: options.modelDefault;
+	}
+	if (options.globalDefault && levels.length > 0) {
+		return clampPiThinkingLevel(options.globalDefault, levels);
+	}
+	return options.fallback ?? options.model?.defaultThinkingLevel ?? null;
 }
 
 /** Cycle the supplied list as-is, including an empty or custom Scope. */

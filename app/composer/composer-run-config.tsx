@@ -1,5 +1,6 @@
 import {
 	computed,
+	type JSX,
 	Overlay,
 	platform,
 	Scroll,
@@ -13,13 +14,20 @@ import {
 } from "nsh";
 
 import type { PiModel, PiThinkingLevel } from "@shared/api/pi-runtime-types";
-import { piThinkingLevelLabel } from "@shared/pi-model-selection";
+import { userErrorMessage } from "@shared/app-error";
+import {
+	getProjectScopeModelThinkingLevel,
+	piModelsMatch,
+	piThinkingLevelLabel,
+	toggleProjectScopeModelThinkingLevel,
+} from "@shared/pi-model-selection";
 import type {
 	ProjectModelScope,
 	ProjectScopedModel,
 } from "@shared/project-model-scope";
 
 import { t } from "../state/i18n";
+import { AppToaster, showToast } from "../ui/app-toasts";
 import { PiLogo } from "../ui/pi-logo";
 import { chatPx } from "../chat/layout";
 import type { ChatRunConfigState } from "../state/chat-run-config";
@@ -70,13 +78,38 @@ export interface ComposerRunConfigProps {
 	readOnly?: () => boolean;
 }
 
+function GlideThinkingRow(props: {
+	class?: string;
+	disabled?: boolean;
+	children: JSX.Element;
+}) {
+	const glide = RowGlideContext();
+	let bounds: Bounds | null = null;
+	return (
+		<View
+			class={props.class}
+			onLayout={(event) => {
+				bounds = event.bounds;
+			}}
+			onMouseEnter={() => {
+				if (!props.disabled) glide?.show(bounds);
+			}}
+			onMouseLeave={() => glide?.leave()}
+			onFocusIn={() => {
+				if (!props.disabled) glide?.show(bounds);
+			}}
+			onFocusOut={() => glide?.leave()}
+		>
+			{props.children}
+		</View>
+	);
+}
+
 /** A submenu trigger row: its label and the current value, dimmed. */
 function SubTrigger(props: { label: () => string; value: () => string }) {
 	const glide = RowGlideContext();
 	return (
-		<View
-			class={classNames(glide ? menuRowBaseClass : menuRowClass, "pr-1.5")}
-		>
+		<View class={classNames(glide ? menuRowBaseClass : menuRowClass, "pr-1.5")}>
 			<Text class="min-w-0 flex-1 truncate font-sans">{props.label}</Text>
 			<Text class="ml-4 max-w-40 truncate font-sans text-xs text-muted-foreground">
 				{props.value}
@@ -129,6 +162,7 @@ export function ComposerRunConfig(
 		toolbarWidth: () => number;
 	},
 ) {
+	const toasts = AppToaster();
 	const menuOpen = signal(false);
 	const menuBounds = signal<Bounds | null>(null);
 	const sidePopup = useSidePopup;
@@ -151,6 +185,50 @@ export function ComposerRunConfig(
 	const showThinkingInTrigger = computed(
 		() => thinkingPending() || (hasReasoning() && thinking() !== null),
 	);
+	const canStarThinking = () => {
+		const model = selected();
+		return (
+			props.onSaveScope !== undefined &&
+			props.scope() !== null &&
+			props.scopeReady() &&
+			model !== null &&
+			props.scopeModels().some((candidate) => piModelsMatch(candidate, model))
+		);
+	};
+	const modelDefaultThinking = () =>
+		getProjectScopeModelThinkingLevel(
+			props.scope(),
+			selected(),
+			props.models(),
+		);
+	const toggleDefaultThinking = (level: PiThinkingLevel) => {
+		const scope = props.scope();
+		const model = selected();
+		if (
+			!scope ||
+			!model ||
+			!props.onSaveScope ||
+			!props.scopeReady() ||
+			props.savingScope() ||
+			props.loading()
+		) {
+			return;
+		}
+		const next = toggleProjectScopeModelThinkingLevel(
+			props.scopeModels(),
+			scope,
+			model,
+			level,
+		);
+		if (!next) return;
+		void props.onSaveScope(next).catch((error: unknown) => {
+			showToast(toasts, {
+				variant: "error",
+				title: t("settings.preferencesSaveFailed"),
+				description: userErrorMessage(error),
+			});
+		});
+	};
 	const triggerStyle = () => composerRunConfigStyle(props.toolbarWidth());
 	return (
 		<Menu
@@ -283,7 +361,6 @@ export function ComposerRunConfig(
 					<RunConfigSubmenu
 						anchor={menuBounds}
 						sidePopup={sidePopup}
-						disabled={props.savingScope()}
 						trigger={
 							<SubTrigger
 								label={() => t("chat.reasoning")}
@@ -294,22 +371,64 @@ export function ComposerRunConfig(
 						<RowGlide style={menuListSpacing()}>
 							{() => {
 								const levels = thinkingLevels();
+								const showStar = canStarThinking();
 								return untracked(() =>
-									levels.map((level) => (
-										<MenuItem
-											testID={`run-config-thinking:${level}`}
-											role="menuitemradio"
-											checked={thinking() === level}
-											indicatorClass="hidden"
-											class="min-w-40 justify-between"
-											onSelect={() => props.onThinking(level)}
-										>
-											<Text class="font-sans">
-												{piThinkingLevelLabel(level)}
-											</Text>
-											<MenuCheck checked={() => thinking() === level} />
-										</MenuItem>
-									)),
+									levels.map((level) => {
+										const isDefault = () => modelDefaultThinking() === level;
+										const label = piThinkingLevelLabel(level);
+										return (
+											<GlideThinkingRow
+												class="group relative flex-row items-center"
+												disabled={props.savingScope()}
+											>
+												<MenuItem
+													testID={`run-config-thinking:${level}`}
+													role="menuitemradio"
+													glide={false}
+													checked={thinking() === level}
+													disabled={props.savingScope()}
+													indicatorClass="hidden"
+													class={classNames(
+														"min-w-44 flex-1 justify-between",
+														showStar && "pr-9",
+													)}
+													onSelect={() => props.onThinking(level)}
+												>
+													<Text class="font-sans">{label}</Text>
+													<MenuCheck checked={() => thinking() === level} />
+												</MenuItem>
+												{showStar ? (
+													<Button
+														testID={`run-config-thinking-default:${level}`}
+														variant="ghost"
+														size="icon"
+														class={classNames(
+															"absolute right-1 size-7",
+															!isDefault() &&
+																"opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+														)}
+														disabled={
+															props.savingScope() ||
+															props.loading() ||
+															!props.config()?.ready
+														}
+														accessibilityLabel={t(
+															"chat.scopeDefaultThinkingLabel",
+															{ level: label },
+														)}
+														onPress={() => toggleDefaultThinking(level)}
+													>
+														<Icon
+															name="Star"
+															size={14}
+															fill={isDefault()}
+															color={token("muted-foreground")}
+														/>
+													</Button>
+												) : null}
+											</GlideThinkingRow>
+										);
+									}),
 								);
 							}}
 							{() =>

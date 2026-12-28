@@ -46,10 +46,17 @@ or session JSONL. Both transports use the Host's database.
   retaining its actual Scope order. Missing/inherited/empty/unmarked Scope or an
   unavailable marked member leaves the model to Pi; never implicitly select the
   first or another member. Existing unmarked lists now follow Pi, with no
-  automatic promotion of their former first member. Apply the marked member's
-  thinking override or model profile default unless the user picked another level.
-  The probed Pi default is only a draft preview: never send it back as an
-  override. Replace it with the live selection from Pi's `get_state`.
+  automatic promotion of their former first member. For startup reasoning, a
+  session-level choice wins, then the selected model's Scope level, then the
+  Host's `defaultThinkingLevel`, then the Pi model profile. The probed Pi default
+  is only a draft preview: when following Pi, look up reasoning for the model
+  from live `get_state`, not the cached default, and leave Pi's level unchanged
+  if neither Scope nor Host provides a preference.
+- With a provisional catalog that lacks reasoning capabilities, send only the
+  model in `chat.runConfig.set`. The Host resolves the preferred level for that
+  model and clamps automatic defaults against Pi's live capabilities after
+  model selection. An explicit `thinking` level in the patch is still strict;
+  `thinking: null` clears the override instead of requesting a default.
 - Drafts store only explicit selections; derive project defaults from the current
   Scope/catalog so late responses and menu reloads cannot overwrite user intent.
   Without an explicit model selection, wait for Scope loading and (when a Scope

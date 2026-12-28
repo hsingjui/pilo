@@ -1,8 +1,13 @@
 import { type Accessor, computed, View } from "nsh";
 
+import {
+	PI_THINKING_LEVELS,
+	type PiThinkingLevel,
+} from "@shared/api/pi-runtime-types";
 import { userErrorMessage } from "@shared/app-error";
 import { isAppLocale } from "@shared/i18n/locale-types";
 import type { PreferencePatch } from "@shared/host-preferences-types";
+import { piThinkingLevelLabel } from "@shared/pi-model-selection";
 import { AppToaster, showToast } from "../ui/app-toasts";
 import type { DesktopWindowShell } from "../shell/desktop-shell";
 import type { AppState } from "../state/app-state";
@@ -12,6 +17,8 @@ import { Switch } from "../ui/switch";
 import { DesktopStartupSection } from "./desktop-startup-section";
 import { SettingsRow, SettingsSection } from "./layout";
 import type { SettingsClient } from "./settings-dialog";
+
+const FOLLOW_PI_THINKING = "__follow_pi__";
 
 export function PreferencesPane(props: {
 	state: Accessor<AppState>;
@@ -23,6 +30,10 @@ export function PreferencesPane(props: {
 	const supportsSessionTime = computed(
 		() => typeof values()?.showSessionTime === "boolean",
 	);
+	const supportsDefaultThinking = computed(() => {
+		const current = values();
+		return current !== undefined && "defaultThinkingLevel" in current;
+	});
 	const save = (patch: PreferencePatch) => {
 		void props.client.savePreferences(patch).catch((error: unknown) => {
 			console.error(t("settings.preferencesSaveFailed"), error);
@@ -36,6 +47,13 @@ export function PreferencesPane(props: {
 	const sendShortcut = (value: string | null) => {
 		if (value === "enter" || value === "mod-enter")
 			save({ sendMessageShortcut: value });
+	};
+	const defaultThinking = (value: string | null) => {
+		if (value === FOLLOW_PI_THINKING) {
+			save({ defaultThinkingLevel: null });
+		} else if (value && PI_THINKING_LEVELS.includes(value as PiThinkingLevel)) {
+			save({ defaultThinkingLevel: value as PiThinkingLevel });
+		}
 	};
 	const locale = (value: string | null) => {
 		if (isAppLocale(value)) save({ locale: value });
@@ -56,6 +74,29 @@ export function PreferencesPane(props: {
 						onChange={(event) => sendShortcut(event.value)}
 					/>
 				</SettingsRow>
+				{() =>
+					supportsDefaultThinking() ? (
+						<SettingsRow label={t("settings.defaultThinkingLevel")}>
+							<Select
+								testID="settings-default-thinking"
+								size="sm"
+								class="w-[180px]"
+								items={[
+									{
+										value: FOLLOW_PI_THINKING,
+										title: t("settings.defaultThinkingFollowPi"),
+									},
+									...PI_THINKING_LEVELS.map((level) => ({
+										value: level,
+										title: piThinkingLevelLabel(level),
+									})),
+								]}
+								value={values()?.defaultThinkingLevel ?? FOLLOW_PI_THINKING}
+								onChange={(event) => defaultThinking(event.value)}
+							/>
+						</SettingsRow>
+					) : null
+				}
 				<SettingsRow label={t("settings.collapseLongMessages")}>
 					<Switch
 						testID="settings-collapse-long"

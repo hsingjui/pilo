@@ -115,7 +115,11 @@ export function createWorkspaceRuntime(
 	const store = new AppStore(client, chat);
 	const transcripts = createTranscriptSubscriptions(client, chat);
 	const catalog = new ModelCatalogStore(client);
-	const runConfig = new ChatRunConfigStore(client, catalog.state);
+	const runConfig = new ChatRunConfigStore(
+		client,
+		catalog.state,
+		() => store.state().preferences?.values.defaultThinkingLevel ?? null,
+	);
 	const toasts = new WebAppToasts();
 	const workspace = new WorkspaceStore();
 	const terminals = new TerminalStore(client);

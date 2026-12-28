@@ -34,6 +34,8 @@ enum SendMode {
 pub(crate) struct RunConfigIntent {
     model: Option<Model>,
     thinking: Option<ModelScopeThinkingLevel>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    thinking_best_effort: bool,
     send_mode: SendMode,
     version: u64,
 }
@@ -45,6 +47,8 @@ pub(crate) struct PartialIntent {
     #[serde(default, deserialize_with = "nullable_thinking")]
     thinking: Option<Option<ModelScopeThinkingLevel>>,
     send_mode: Option<SendMode>,
+    #[serde(skip)]
+    thinking_best_effort: bool,
 }
 
 fn nullable_thinking<'de, D: serde::Deserializer<'de>>(
@@ -76,6 +80,7 @@ impl RunConfig {
             desired.model = Some(model);
         }
         if let Some(thinking) = partial.thinking {
+            desired.thinking_best_effort = partial.thinking_best_effort;
             desired.thinking = thinking;
         }
         desired.send_mode = partial.send_mode.unwrap_or(desired.send_mode);
@@ -91,7 +96,8 @@ impl RunConfig {
 
     fn update_pending(&mut self) {
         self.applied.send_mode = self.desired.send_mode;
-        self.pending = self.applied.model != self.desired.model
+        self.pending = self.desired.thinking_best_effort
+            || self.applied.model != self.desired.model
             || self.applied.thinking != self.desired.thinking;
         if !self.pending {
             self.applied.version = self.desired.version;
@@ -137,6 +143,112 @@ fn key_parts(key: &str) -> Result<[String; 2], String> {
         .ok_or_else(|| "invalid chat session key".to_owned())
 }
 
+fn thinking_rank(level: &ModelScopeThinkingLevel) -> u8 {
+    match level {
+        ModelScopeThinkingLevel::Off => 0,
+        ModelScopeThinkingLevel::Minimal => 1,
+        ModelScopeThinkingLevel::Low => 2,
+        ModelScopeThinkingLevel::Medium => 3,
+        ModelScopeThinkingLevel::High => 4,
+        ModelScopeThinkingLevel::Xhigh => 5,
+        ModelScopeThinkingLevel::Max => 6,
+    }
+}
+
+fn clamp_thinking_level(
+    target: &ModelScopeThinkingLevel,
+    available: &[ModelScopeThinkingLevel],
+) -> Option<ModelScopeThinkingLevel> {
+    if available.is_empty() {
+        return None;
+    }
+    if available.contains(target) {
+        return Some(target.clone());
+    }
+    if *target == ModelScopeThinkingLevel::Off {
+        return available
+            .iter()
+            .min_by_key(|level| thinking_rank(level))
+            .cloned();
+    }
+    let target_rank = thinking_rank(target);
+    available
+        .iter()
+        .filter(|level| {
+            **level != ModelScopeThinkingLevel::Off && thinking_rank(level) <= target_rank
+        })
+        .max_by_key(|level| thinking_rank(level))
+        .or_else(|| {
+            available
+                .iter()
+                .filter(|level| **level != ModelScopeThinkingLevel::Off)
+                .min_by_key(|level| thinking_rank(level))
+        })
+        .or_else(|| available.iter().min_by_key(|level| thinking_rank(level)))
+        .cloned()
+}
+
+fn global_default_thinking(
+    db: &rusqlite::Connection,
+) -> Result<Option<ModelScopeThinkingLevel>, String> {
+    let prefs = storage::get_preferences(db)?;
+    Ok(prefs
+        .values
+        .get("defaultThinkingLevel")
+        .and_then(|value| serde_json::from_value(value.clone()).ok()))
+}
+
+fn default_thinking_for_model(
+    scope: &pilo_domain::ProjectModelScope,
+    cache: Option<&pilo_domain::ProjectModelCache>,
+    global: Option<ModelScopeThinkingLevel>,
+    model: &Model,
+    selected_model: bool,
+) -> Option<ModelScopeThinkingLevel> {
+    let catalog_model = cache.and_then(|catalog| {
+        catalog
+            .models
+            .iter()
+            .find(|entry| entry["provider"] == model.provider && entry["id"] == model.id)
+    });
+    let scoped = match &scope.models {
+        Some(models) => models
+            .iter()
+            .find(|item| item.provider == model.provider && item.model_id == model.id)
+            .and_then(|item| item.thinking_level.clone()),
+        None => catalog_model
+            .and_then(|entry| serde_json::from_value(entry["scopeThinkingLevel"].clone()).ok()),
+    };
+    scoped.or(global).or_else(|| {
+        // The cached Pi profile is a fallback for an explicit model choice, not for Pi's own choice.
+        if !selected_model {
+            return None;
+        }
+        catalog_model
+            .and_then(|entry| serde_json::from_value(entry["defaultThinkingLevel"].clone()).ok())
+    })
+}
+
+async fn read_default_thinking(
+    runtime: &Runtime,
+    project: String,
+    model: Model,
+    selected_model: bool,
+) -> Result<Option<ModelScopeThinkingLevel>, String> {
+    runtime
+        .db
+        .read(move |db| {
+            Ok(default_thinking_for_model(
+                &storage::get_project_model_scope(db, &project)?,
+                storage::get_project_model_cache(db, &project)?.as_ref(),
+                global_default_thinking(db)?,
+                &model,
+                selected_model,
+            ))
+        })
+        .await
+}
+
 async fn load(
     runtime: &Runtime,
     key: &str,
@@ -172,43 +284,62 @@ async fn load(
                 if process.is_none() && !draft {
                     return Err("chat session was not found".to_owned());
                 }
-                let scope = storage::get_project_model_scope(db, &project)?;
-                let default = scope
-                    .models
-                    .into_iter()
-                    .flatten()
-                    .find(|model| use_scope && draft && model.is_default);
-                if let Some(model) = default {
-                    let cache = storage::get_project_model_cache(db, &project)?;
-                    let catalog_model = cache.as_ref().and_then(|catalog| {
-                        catalog.models.iter().find(|entry| {
-                            entry["provider"] == model.provider && entry["id"] == model.model_id
-                        })
-                    });
-                    if cache.is_none() || catalog_model.is_some() {
-                        RunConfigIntent {
-                            model: Some(Model {
-                                provider: model.provider,
-                                id: model.model_id,
-                            }),
-                            thinking: model.thinking_level.or_else(|| {
-                                serde_json::from_value(
-                                    catalog_model?["defaultThinkingLevel"].clone(),
-                                )
-                                .ok()
-                            }),
-                            ..RunConfigIntent::default()
-                        }
-                    } else {
-                        RunConfigIntent::default()
-                    }
-                } else {
+                if !use_scope || !draft {
                     RunConfigIntent::default()
+                } else {
+                    let scope = storage::get_project_model_scope(db, &project)?;
+                    let cache = storage::get_project_model_cache(db, &project)?;
+                    let model = scope
+                        .models
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .find(|model| model.is_default)
+                        .filter(|model| {
+                            cache.as_ref().is_none_or(|catalog| {
+                                catalog.models.iter().any(|entry| {
+                                    entry["provider"] == model.provider
+                                        && entry["id"] == model.model_id
+                                })
+                            })
+                        })
+                        .map(|model| Model {
+                            provider: model.provider.clone(),
+                            id: model.model_id.clone(),
+                        });
+                    let global = global_default_thinking(db)?;
+                    let (thinking, thinking_best_effort) = if let Some(model) = &model {
+                        let thinking =
+                            default_thinking_for_model(&scope, cache.as_ref(), global, model, true);
+                        let best_effort = thinking.is_some();
+                        (thinking, best_effort)
+                    } else {
+                        let has_scope_thinking = match &scope.models {
+                            Some(models) => models.iter().any(|item| item.thinking_level.is_some()),
+                            None => cache.as_ref().is_some_and(|catalog| {
+                                catalog
+                                    .models
+                                    .iter()
+                                    .any(|entry| !entry["scopeThinkingLevel"].is_null())
+                            }),
+                        };
+                        // Pi picks the model; look up its preference after startup.
+                        (None, has_scope_thinking || global.is_some())
+                    };
+                    RunConfigIntent {
+                        model,
+                        thinking,
+                        thinking_best_effort,
+                        ..RunConfigIntent::default()
+                    }
                 }
             };
             let mut config = if let Some(mut config) = live {
                 config.desired.model = desired.model;
-                config.desired.thinking = config.desired.thinking.or(desired.thinking);
+                if config.desired.thinking.is_none() {
+                    config.desired.thinking = desired.thinking;
+                    config.desired.thinking_best_effort = desired.thinking_best_effort;
+                }
                 config
             } else {
                 RunConfig {
@@ -233,7 +364,7 @@ pub(crate) async fn get(runtime: &Runtime, key: &str) -> Result<RunConfig, Strin
 pub(crate) async fn set(
     runtime: &Runtime,
     key: String,
-    partial: PartialIntent,
+    mut partial: PartialIntent,
 ) -> Result<Value, String> {
     let runtime = runtime.clone();
     tokio::spawn(async move {
@@ -242,6 +373,13 @@ pub(crate) async fn set(
         let gate = gate(&runtime, &key).await;
         let _guard = gate.lock().await;
         let (mut config, path) = load(&runtime, &key, &project, id, false).await?;
+        if partial.thinking.is_none()
+            && let Some(model) = partial.model.clone()
+        {
+            let thinking = read_default_thinking(&runtime, project.clone(), model, true).await?;
+            partial.thinking_best_effort = thinking.is_some();
+            partial.thinking = Some(thinking);
+        }
         if config.select(partial)? {
             if let Some(path) = path {
                 let desired = config.desired.clone();
@@ -333,16 +471,37 @@ async fn reconcile_locked(runtime: &Runtime, key: &str, config: &mut RunConfig) 
     if !config.pending {
         return;
     }
+    if !idle(runtime, key).await {
+        return;
+    }
     let before = config.clone();
-    let Some(result) = apply_when_idle(config, idle(runtime, key).await, |command| async move {
+    let call = |command| async move {
         session_ops::call(runtime, key, command, true)
             .await
             .map_err(super::PiCommandError::into_message)
-    })
-    .await
-    else {
-        return;
     };
+    let result = async {
+        if config.desired.thinking_best_effort && config.desired.thinking.is_none() {
+            let state = call(json!({ "type": "get_state" })).await?;
+            if let (Some(provider), Some(id)) = (
+                state["model"]["provider"].as_str(),
+                state["model"]["id"].as_str(),
+            ) {
+                let [project, _] = key_parts(key)?;
+                let model = Model {
+                    provider: provider.to_owned(),
+                    id: id.to_owned(),
+                };
+                config.desired.thinking =
+                    read_default_thinking(runtime, project, model, false).await?;
+            }
+            config.desired.thinking_best_effort = config.desired.thinking.is_some();
+        }
+        apply_when_idle(config, idle(runtime, key).await, call)
+            .await
+            .unwrap_or(Ok(()))
+    }
+    .await;
     match result {
         Ok(()) => config.error = None,
         Err(error) if error != "SSH_LOCAL_PI_RESOURCES_BUSY" && idle(runtime, key).await => {
@@ -389,22 +548,43 @@ async fn apply<F: Future<Output = Result<Value, String>> + Send>(
         config.applied.model = Some(model.clone());
         config.applied.thinking = None;
     }
-    if config.desired.thinking != config.applied.thinking {
-        if let Some(thinking) = &config.desired.thinking {
-            call(json!({ "type": "set_thinking_level", "level": thinking })).await?;
-            let state = call(json!({ "type": "get_state" })).await?;
-            let actual = serde_json::from_value(state["thinkingLevel"].clone()).ok();
-            let matches = actual.as_ref() == Some(thinking);
-            config.applied.thinking = actual;
-            if !matches {
-                return Err(format!(
-                    "Pi did not apply thinking level {}",
-                    json!(thinking)
-                ));
+    let best_effort = config.desired.thinking_best_effort;
+    let mut target = config.desired.thinking.clone();
+    if !best_effort && target == config.applied.thinking {
+        return Ok(());
+    }
+    if best_effort
+        && let Some(thinking) = &target
+        && let Ok(reply) = call(json!({ "type": "get_available_thinking_levels" })).await
+        && let Some(raw_levels) = reply["levels"].as_array()
+    {
+        let levels: Vec<ModelScopeThinkingLevel> = raw_levels
+            .iter()
+            .filter_map(|value| serde_json::from_value(value.clone()).ok())
+            .collect();
+        target = clamp_thinking_level(thinking, &levels);
+    }
+    let actual = if let Some(thinking) = &target {
+        match call(json!({ "type": "set_thinking_level", "level": thinking })).await {
+            Ok(_) => {
+                let state = call(json!({ "type": "get_state" })).await?;
+                serde_json::from_value(state["thinkingLevel"].clone()).ok()
             }
-        } else {
-            config.applied.thinking = None;
+            Err(error) if !best_effort || error == "SSH_LOCAL_PI_RESOURCES_BUSY" => {
+                return Err(error);
+            }
+            Err(_) => None,
         }
+    } else {
+        None
+    };
+    if best_effort {
+        config.desired.thinking = actual.clone();
+        config.desired.thinking_best_effort = false;
+    }
+    config.applied.thinking = actual;
+    if !best_effort && config.applied.thinking != target {
+        return Err(format!("Pi did not apply thinking level {}", json!(target)));
     }
     Ok(())
 }

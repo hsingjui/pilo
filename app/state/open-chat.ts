@@ -1,11 +1,13 @@
 import { cleanup, computed, effect, untracked } from "@pilo-reactive";
 
+import type { PiThinkingLevel } from "@shared/api/pi-runtime-types";
 import { chatSessionKey } from "@shared/api/chat-session-key";
 import { runtimeSessionPathKey } from "@shared/chat/chat-session-runtime-model";
 import type { ConversationReducerContext } from "@shared/chat/conversation-types";
 import {
-	getPiQuickCycleThinkingLevel,
+	getProjectScopeModelThinkingLevel,
 	isPiScopeCatalogResolved,
+	resolveEffectivePiThinkingLevel,
 } from "@shared/pi-model-selection";
 import {
 	type AppState,
@@ -341,6 +343,7 @@ export function endLeftTemporaryChats(
 function initialRunConfig(
 	catalog: ModelCatalogStore,
 	projectId: string,
+	globalDefaultThinking: PiThinkingLevel | null,
 ): ChatRunConfigOptions {
 	const state = catalog.state();
 	if (!state?.loaded || !state.scope || state.projectId !== projectId) {
@@ -355,11 +358,27 @@ function initialRunConfig(
 	) {
 		return {};
 	}
+	const effectiveModel = projectDefault ?? snapshot?.defaultModel ?? null;
+	const scopeThinking = effectiveModel
+		? (getProjectScopeModelThinkingLevel(
+				state.scope,
+				effectiveModel,
+				snapshot?.models,
+			) ??
+			(projectDefault ? (projectDefault.scopeThinkingLevel ?? null) : null))
+		: null;
+	const fallbackThinking = projectDefault
+		? (projectDefault.defaultThinkingLevel ?? null)
+		: (snapshot?.defaultThinkingLevel ?? null);
+	const initialThinkingLevel = resolveEffectivePiThinkingLevel({
+		model: effectiveModel,
+		modelDefault: scopeThinking,
+		globalDefault: globalDefaultThinking,
+		fallback: fallbackThinking,
+	});
 	return {
-		initialModel: projectDefault ?? snapshot?.defaultModel ?? undefined,
-		initialThinkingLevel: projectDefault
-			? (getPiQuickCycleThinkingLevel(projectDefault) ?? undefined)
-			: (snapshot?.defaultThinkingLevel ?? undefined),
+		initialModel: effectiveModel ?? undefined,
+		initialThinkingLevel: initialThinkingLevel ?? undefined,
 	};
 }
 
@@ -407,7 +426,11 @@ export function followRunConfig(
 						: readLiveDraft
 							? {}
 							: {
-									...initialRunConfig(catalog, next.projectId),
+									...initialRunConfig(
+										catalog,
+										next.projectId,
+										state.preferences?.values.defaultThinkingLevel ?? null,
+									),
 									freshDraft: true,
 								},
 				);
@@ -430,7 +453,8 @@ export function followRunConfig(
 	// A late catalog still enriches saved models or supplies new-chat defaults.
 	effect(() => {
 		const state = catalog.state();
-		const next = openChatTarget(store.state());
+		const appState = store.state();
+		const next = openChatTarget(appState);
 		if (!next || !state?.loaded || state.projectId !== next.projectId) return;
 		if (next.sessionPath) {
 			untracked(() => runConfig.enrichSavedModel());
@@ -438,6 +462,7 @@ export function followRunConfig(
 			const { initialModel, initialThinkingLevel } = initialRunConfig(
 				catalog,
 				next.projectId,
+				appState.preferences?.values.defaultThinkingLevel ?? null,
 			);
 			untracked(() =>
 				runConfig.adoptInitial(

@@ -19,6 +19,7 @@ pub(crate) fn defaults() -> Map<String, Value> {
     // Keep these defaults aligned with font-settings / keyboard-shortcuts.
     json!({
         "locale": "en-US", "sendMessageShortcut": "enter",
+        "defaultThinkingLevel": null,
         "defaultWorkspaceVisibility": {},
         "keyboardShortcuts": {
             "new-chat": "mod+n", "toggle-sidebar": "mod+b", "open-settings": "mod+,",
@@ -44,6 +45,13 @@ pub(crate) fn validate(patch: &Map<String, Value>) -> Result<(), String> {
         let valid = match key.as_str() {
             "locale" => matches!(value.as_str(), Some("en-US" | "zh-CN")),
             "sendMessageShortcut" => matches!(value.as_str(), Some("enter" | "mod-enter")),
+            "defaultThinkingLevel" => {
+                value.is_null()
+                    || matches!(
+                        value.as_str(),
+                        Some("off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")
+                    )
+            }
             "uiFontSize" | "readingFontSize" | "codeFontSize" | "terminalFontSize" => value
                 .as_f64()
                 .is_some_and(|size| size.is_finite() && size > 0.0),
