@@ -132,6 +132,10 @@ export interface ChatMessagesProps {
 	onVisibleRangeChange?: (startIndex: number, endIndex: number) => void;
 	/** Where the chat was read to when it was open before; at its end without it. */
 	restorePosition?: ChatScrollPosition | null;
+	/** Let the native list settle its initial position before showing history. */
+	settleInitialScroll?: boolean;
+	/** Fade the list in once ready (used when transitioning out of a loading skeleton). */
+	fadeIn?: boolean;
 	/** Where the chat is read to, or null to reopen at the latest end. */
 	onScrollPositionChange?: (position: ChatScrollPosition | null) => void;
 	isPlaceholderFailed?: (index: number) => boolean;
@@ -158,6 +162,53 @@ export function ChatMessages(props: ChatMessagesProps) {
 	// `initialScrollIndex`, and its offset, from the first viewable report.
 	const restore = props.restorePosition ?? null;
 	let restoring = restore !== null;
+	let visible: { start: number; end: number } | undefined;
+	const initialScrollPending = signal(props.settleInitialScroll === true);
+	const revealMotion =
+		props.fadeIn === true && !reduceMotion()
+			? createMotion(
+					props.settleInitialScroll === true
+						? { initial: { opacity: 0 } }
+						: {
+								initial: { opacity: 0 },
+								enter: {
+									keyframes: { opacity: [0, 1] },
+									duration: MOTION.duration.view,
+									easing: MOTION.easing.standardTuple,
+								},
+							},
+				)
+			: null;
+	let initialRevealFrame: number | undefined;
+	const cancelInitialReveal = () => {
+		if (initialRevealFrame === undefined) return;
+		cancelAnimationFrame(initialRevealFrame);
+		initialRevealFrame = undefined;
+	};
+	const finishInitialReveal = () => {
+		cancelInitialReveal();
+		if (!untracked(initialScrollPending)) return;
+		initialScrollPending.set(false);
+		if (revealMotion) {
+			void revealMotion.play({
+				keyframes: { opacity: [0, 1] },
+				duration: MOTION.duration.view,
+				easing: MOTION.easing.standardTuple,
+			});
+		}
+	};
+	const scheduleInitialReveal = () => {
+		if (!untracked(initialScrollPending) || !visible || restoring) return;
+		cancelInitialReveal();
+		// Row measurements can correct the offset on the next native commit.
+		// Wait for a quiet frame after the last layout or scroll change.
+		initialRevealFrame = requestAnimationFrame(() => {
+			initialRevealFrame = requestAnimationFrame(() => {
+				initialRevealFrame = undefined;
+				finishInitialReveal();
+			});
+		});
+	};
 	const scrollOffset = createAnimatedValue(
 		restore !== null
 			? restore.index > 0
@@ -202,6 +253,37 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	let lastContentHeight = 0;
 	let lastMaxOffset = 0;
+	let lastScrollMaxOffset: number | null = null;
+	let dragging = false;
+	let settlingInitialEnd = restore === null;
+	let initialEndSettleFrame: number | undefined;
+	const cancelInitialEndSettle = () => {
+		settlingInitialEnd = false;
+		if (initialEndSettleFrame === undefined) return;
+		cancelAnimationFrame(initialEndSettleFrame);
+		initialEndSettleFrame = undefined;
+	};
+	const scheduleInitialEndSettle = () => {
+		if (!settlingInitialEnd || initialEndSettleFrame !== undefined) return;
+		// Reopen at the true measured end if initial row sizing or a queued live
+		// patch shifts the bottom right after mount.
+		initialEndSettleFrame = requestAnimationFrame(() => {
+			initialEndSettleFrame = requestAnimationFrame(() => {
+				initialEndSettleFrame = undefined;
+				if (!settlingInitialEnd) return;
+				settlingInitialEnd = false;
+				if (
+					stopped ||
+					suspendedFollowing !== undefined ||
+					dragging ||
+					!untracked(followsEnd)
+				) {
+					return;
+				}
+				scrollToLatestEnd(false);
+			});
+		});
+	};
 	let catchingUpToEnd = false;
 	let catchUpStartMaxOffset = 0;
 	let reachedEndDuringScroll = false;
@@ -211,8 +293,18 @@ export function ChatMessages(props: ChatMessagesProps) {
 		reachedEndDuringScroll = false;
 		contentGrewSinceEndIntent = false;
 	};
+	// Following the end invalidates measurements of earlier reading positions.
+	let readingEpoch = 0;
+	let stopped = false;
+	const savePosition = props.onScrollPositionChange;
+	const clearSavedPosition = () => {
+		if (stopped || !savePosition) return;
+		readingEpoch++;
+		savePosition(null);
+	};
 	const scrollToLatestEnd = (animated: boolean) => {
 		if (!list) return;
+		clearSavedPosition();
 		if (animated) {
 			catchingUpToEnd = true;
 			reachedEndDuringScroll = false;
@@ -240,6 +332,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const expanding = options?.expanding ?? true;
 		if (expanding) {
 			// Let details grow below the trigger instead of following the new end.
+			cancelInitialEndSettle();
 			cancelDisclosureScroll();
 			cancelEndReconcile();
 			disclosureFollow.onExpand(
@@ -279,6 +372,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 			});
 		} else if (options?.scrollTarget) {
 			const target = options.scrollTarget;
+			cancelInitialEndSettle();
 			cancelDisclosureScroll();
 			cancelEndReconcile();
 			pendingScrollTarget = target;
@@ -399,6 +493,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		if (height <= 0) return;
 		if (Math.abs(untracked(viewportHeight) - height) >= 1) {
 			viewportHeight.set(height);
+			scheduleInitialReveal();
 		}
 		if (lastContentHeight > 0) {
 			lastMaxOffset = Math.max(0, lastContentHeight - height);
@@ -421,14 +516,19 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const handleContentSizeChange = ({ size }: { size: { height: number } }) => {
 		noteContentHeight(size.height);
 		schedulePinnedCheck();
+		scheduleInitialReveal();
 	};
 	const follow = ({ offset, contentSize, size }: ScrollEvent) => {
 		if (suspendedFollowing !== undefined) return;
+		const prevScrollMaxOffset = lastScrollMaxOffset;
+		const wasFollowing = untracked(followsEnd);
 		updateViewportHeight(size.height);
 		noteContentHeight(contentSize.height);
 		schedulePinnedCheck();
+		scheduleInitialReveal();
 		const maxOffset = Math.max(0, contentSize.height - size.height);
 		lastMaxOffset = maxOffset;
+		lastScrollMaxOffset = maxOffset;
 		const isAtEnd = maxOffset - offset.y <= followThreshold;
 		const scrollResult = disclosureFollow.onScroll({
 			offsetY: offset.y,
@@ -436,8 +536,39 @@ export function ChatMessages(props: ChatMessagesProps) {
 			isAtEnd,
 		});
 		if (scrollResult.cancelPendingResume) cancelDisclosureScroll();
+		const contentGrew =
+			prevScrollMaxOffset !== null && maxOffset > prevScrollMaxOffset + 0.5;
+		const initialLayoutLag =
+			settlingInitialEnd &&
+			visible === undefined &&
+			!isAtEnd &&
+			!dragging &&
+			!scrollResult.scrolledUp &&
+			!scrollResult.followPaused &&
+			maxOffset > 0 &&
+			(prevScrollMaxOffset === null || contentGrew);
+		const contentOutpacedFollow =
+			wasFollowing &&
+			!isAtEnd &&
+			!dragging &&
+			!catchingUpToEnd &&
+			!scrollResult.scrolledUp &&
+			!scrollResult.followPaused &&
+			contentGrew;
+		if (initialLayoutLag || contentOutpacedFollow) {
+			batch(() => {
+				atEnd.set(true);
+				away.set(false);
+				followPaused.set(false);
+			});
+			scrollToLatestEnd(false);
+			return;
+		}
 		if (scrollResult.scrolledUp) {
+			cancelInitialEndSettle();
 			cancelEndReconcile();
+		} else if (!isAtEnd && !catchingUpToEnd && visible !== undefined) {
+			cancelInitialEndSettle();
 		} else if (isAtEnd && !scrollResult.followPaused && !catchingUpToEnd) {
 			if (!reachedEndDuringScroll) {
 				reachedEndDuringScroll = true;
@@ -460,17 +591,12 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	let measuring = false;
 	let measureAgain = false;
-	// Following the end invalidates measurements of earlier reading positions.
-	let readingEpoch = 0;
-	let stopped = false;
-	const savePosition = props.onScrollPositionChange;
 	// Measure while the list is still mounted; a session switch can remove it at any time.
 	const keepPosition = () => {
 		if (stopped || !savePosition || !list) return;
 		if (suspendedFollowing !== undefined || restoring) return;
-		if (followsEnd()) {
-			readingEpoch++;
-			savePosition(null);
+		if (followsEnd() || catchingUpToEnd) {
+			clearSavedPosition();
 			return;
 		}
 		if (measuring) {
@@ -484,7 +610,12 @@ export function ChatMessages(props: ChatMessagesProps) {
 			.measureScrollPosition()
 			.then(
 				(position) => {
-					if (position && epoch === readingEpoch && !followsEnd()) {
+					if (
+						position &&
+						epoch === readingEpoch &&
+						!followsEnd() &&
+						!catchingUpToEnd
+					) {
 						savePosition(position);
 					}
 				},
@@ -496,6 +627,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 			});
 	};
 	const handleScrollEnd = ({ offset }: { offset: { y: number } }) => {
+		dragging = false;
 		const wasCatchingUp = catchingUpToEnd;
 		const wasReachedEnd = reachedEndDuringScroll;
 		const contentGrew = contentGrewSinceEndIntent;
@@ -511,11 +643,14 @@ export function ChatMessages(props: ChatMessagesProps) {
 				wasCatchingUp &&
 				remaining > 1 &&
 				(contentGrew || offset.y >= catchUpStartMaxOffset - followThreshold);
-			const shouldSnapManualEnd =
-				wasReachedEnd && contentGrew && remaining > 1;
+			const shouldSnapManualEnd = wasReachedEnd && contentGrew && remaining > 1;
 			if (shouldSnapCatchUp || shouldSnapManualEnd) {
 				// Reconcile a moving bottom after smooth scrollToEnd or wheel glide ends.
-				list?.scrollToEnd({ animated: false });
+				batch(() => {
+					atEnd.set(true);
+					away.set(false);
+				});
+				scrollToLatestEnd(false);
 				return;
 			}
 		}
@@ -523,10 +658,13 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	cleanup(() => {
 		stopped = true;
+		dragging = false;
 		cancelDisclosureScroll();
 		cancelEndReconcile();
+		cancelInitialEndSettle();
+		cancelInitialReveal();
+		revealMotion?.stop();
 	});
-	let visible: { start: number; end: number } | undefined;
 	const reportVisible = (info: {
 		viewableItems: ViewToken<ChatMessage | number>[];
 	}) => {
@@ -547,18 +685,23 @@ export function ChatMessages(props: ChatMessagesProps) {
 			});
 		}
 		if (visible?.start === start && visible?.end === end) return;
+		const firstReport = visible === undefined;
 		visible = { start, end };
 		firstVisibleIndex.set(start);
 		props.onVisibleRangeChange?.(start, end);
+		if (firstReport) scheduleInitialEndSettle();
+		scheduleInitialReveal();
 	};
 	// Jump to the prompt, even if its row is still a placeholder. The visible
 	// range report then asks the transcript store for that page.
 	const jumpToOutline = (index: number) => {
 		const entry = untracked(outline)[index];
 		if (!entry) return;
+		cancelInitialEndSettle();
 		cancelDisclosureScroll();
 		cancelEndReconcile();
 		disclosureFollow.onJumpAway();
+		atEnd.set(false);
 		list?.scrollToIndex({
 			index: entry.messageIndex,
 			viewPosition: 0,
@@ -567,6 +710,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	const jumpToLatest = (animated: boolean) => {
 		restoring = false;
+		cancelInitialEndSettle();
 		cancelDisclosureScroll();
 		disclosureFollow.onJumpToLatest();
 		followPaused.set(false);
@@ -596,7 +740,10 @@ export function ChatMessages(props: ChatMessagesProps) {
 		lastSubmission = submission;
 		if (!submission) return;
 		// Let the newly submitted rows reach the list before scrolling to them.
-		const frame = requestAnimationFrame(() => jumpToLatest(!reduceMotion()));
+		const frame = requestAnimationFrame(() => {
+			finishInitialReveal();
+			jumpToLatest(!reduceMotion());
+		});
 		return () => cancelAnimationFrame(frame);
 	});
 	return (
@@ -607,6 +754,17 @@ export function ChatMessages(props: ChatMessagesProps) {
 						listContainer = node;
 					}}
 					class="min-h-0 flex-1"
+					style={
+						revealMotion
+							? [
+									revealMotion.style,
+									{ pointerEvents: initialScrollPending() ? "none" : "auto" },
+								]
+							: {
+									opacity: initialScrollPending() ? 0 : 1,
+									pointerEvents: initialScrollPending() ? "none" : "auto",
+								}
+					}
 					onLayout={({ bounds }) => {
 						updateViewportHeight(bounds.size.height);
 						schedulePinnedCheck();
@@ -634,7 +792,14 @@ export function ChatMessages(props: ChatMessagesProps) {
 						scrollValue={scrollOffset}
 						footer={props.footer}
 						onScroll={follow}
-						onScrollDragStart={cancelEndReconcile}
+						onScrollDragStart={() => {
+							dragging = true;
+							cancelInitialEndSettle();
+							cancelEndReconcile();
+						}}
+						onScrollDragEnd={() => {
+							dragging = false;
+						}}
 						onScrollEnd={handleScrollEnd}
 						onContentSizeChange={handleContentSizeChange}
 						onViewableItemsChange={reportVisible}

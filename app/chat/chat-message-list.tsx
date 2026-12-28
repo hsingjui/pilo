@@ -91,21 +91,65 @@ const SKELETON_DELAY_MS = 150;
  */
 export function ChatMessageList(props: ChatMessageListProps) {
 	const { transcript } = props;
-	const sessionKey = computed(() => transcript().sessionKey);
+	const rawView = computed(() => {
+		const current = transcript();
+		const count =
+			current.historyPrefix.length +
+			(current.conversation?.messages.length ?? 0);
+		return chatListView(current, count);
+	});
+	// Track the session as well as the view to restart the delay on a switch.
+	const loadingSession = computed(() =>
+		rawView() === "loading" ? transcript().sessionKey : undefined,
+	);
+	const showLoadingSkeleton = linkedSignal(() => {
+		loadingSession();
+		return false;
+	});
+	effect(() => {
+		if (loadingSession() === undefined) return;
+		const timer = setTimeout(() => {
+			showLoadingSkeleton.set(true);
+		}, SKELETON_DELAY_MS);
+		return () => clearTimeout(timer);
+	});
+	// Keep showing the outgoing chat's messages during the brief skeleton delay
+	// so fast cold switches do not flash a blank pane before the next chat lands.
+	const displayed = computed(
+		(previous: ChatTranscriptState | undefined): ChatTranscriptState => {
+			const current = transcript();
+			if (
+				rawView() === "loading" &&
+				!showLoadingSkeleton() &&
+				previous &&
+				previous.sessionKey !== current.sessionKey &&
+				previous.conversation !== null &&
+				previous.historyPrefix.length + previous.conversation.messages.length >
+					0
+			) {
+				return previous;
+			}
+			return current;
+		},
+	);
+	const holdingPrevious = computed(
+		() => displayed().sessionKey !== transcript().sessionKey,
+	);
+	const sessionKey = computed(() => displayed().sessionKey);
 	// Reading anchors only: without one, the list opens at the latest end.
 	const positions = new Map<string, { position: ChatScrollPosition | null }>();
-	const historyPrefix = computed(() => transcript().historyPrefix);
+	const historyPrefix = computed(() => displayed().historyPrefix);
 	const liveMessages = computed(
-		() => transcript().conversation?.messages ?? noMessages,
+		() => displayed().conversation?.messages ?? noMessages,
 	);
-	const waitingForReply = computed(() => transcript().waitingForReply === true);
+	const waitingForReply = computed(() => displayed().waitingForReply === true);
 	const preferences = computed(
 		() => props.preferences?.() ?? defaultChatWorkPreferences,
 	);
 	const compactOutput = computed(() => preferences().compactOutput === true);
 	const waitingClockStartedAtMs = computed(() => {
 		if (preferences().showWorkDuration === false) return undefined;
-		const state = transcript();
+		const state = displayed();
 		return (
 			state.conversation?.active?.workClockStartedAtMs ??
 			state.waitingClockStartedAtMs
@@ -179,7 +223,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
 	};
 	const entranceTracker = createChatMessageEntranceTracker();
 	const syncEntrance = () => {
-		const current = transcript();
+		const current = displayed();
 		const explicit = props.messages?.();
 		const live = explicit ?? current.conversation?.messages ?? noMessages;
 		const historyPrefixLength = explicit ? 0 : current.historyPrefix.length;
@@ -201,55 +245,74 @@ export function ChatMessageList(props: ChatMessageListProps) {
 	};
 	const view = computed(() => {
 		syncEntrance();
-		const current = transcript();
+		const current = displayed();
 		const count =
 			current.historyPrefix.length +
 			(current.conversation?.messages.length ?? 0);
 		return chatListView(current, count);
 	});
-	// Track the session as well as the view to restart the delay on a switch.
-	const loadingSession = computed(() =>
-		view() === "loading" ? sessionKey() : undefined,
-	);
-	const showLoadingSkeleton = linkedSignal(() => {
-		loadingSession();
-		return false;
-	});
-	effect(() => {
-		if (loadingSession() === undefined) return;
-		const timer = setTimeout(() => {
-			showLoadingSkeleton.set(true);
-		}, SKELETON_DELAY_MS);
-		return () => clearTimeout(timer);
-	});
+	// Remember when the loading skeleton was actually rendered so we only fade
+	// incoming content in when leaving the skeleton, keeping fast switches instant.
+	let wasShowingSkeleton = false;
 	return (
-		<View testID="chat-message-list" class="min-h-0 min-w-0 flex-1">
+		<View
+			testID="chat-message-list"
+			class="min-h-0 min-w-0 flex-1"
+			style={{ pointerEvents: holdingPrevious() ? "none" : "auto" }}
+		>
 			{() => {
 				switch (view()) {
 					case "closed":
+						wasShowingSkeleton = false;
 						return null;
-					case "loading":
-						return showLoadingSkeleton() ? <ChatHistorySkeleton /> : null;
+					case "loading": {
+						const showing = showLoadingSkeleton();
+						wasShowingSkeleton = showing;
+						return showing ? <ChatHistorySkeleton /> : null;
+					}
 					case "failed":
+						wasShowingSkeleton = false;
 						return (
 							<ChatLoadFailure
-								message={() => transcript().message}
+								message={() => displayed().message}
 								onRetry={props.onRetry}
 							/>
 						);
 					case "waiting":
+						wasShowingSkeleton = false;
 						return <ChatTurnWaiting onRefresh={props.onRetry} />;
-					case "empty":
+					case "empty": {
+						const fadeIn = wasShowingSkeleton;
+						wasShowingSkeleton = false;
+						const emptyMotion =
+							fadeIn && !reduceMotion()
+								? createMotion({
+										initial: { opacity: 0 },
+										enter: {
+											keyframes: { opacity: [0, 1] },
+											duration: MOTION.duration.view,
+											easing: MOTION.easing.standardTuple,
+										},
+									})
+								: null;
+						if (emptyMotion) cleanup(() => emptyMotion.stop());
 						return (
 							<View
 								testID="chat-empty"
 								class="min-h-0 flex-1 items-center justify-center p-6"
+								style={emptyMotion?.style}
 							>
 								{props.empty?.()}
 							</View>
 						);
+					}
 					case "messages": {
+						const fadeIn = wasShowingSkeleton;
+						wasShowingSkeleton = false;
 						const key = sessionKey();
+						const openingHistory = untracked(
+							() => !waitingForReply() && !displayed().conversation?.active,
+						);
 						const previous = key === null ? undefined : positions.get(key);
 						// A late desktop measurement can save after a switch, but not
 						// once this chat has reopened with a new reading position.
@@ -284,10 +347,26 @@ export function ChatMessageList(props: ChatMessageListProps) {
 										{props.footer}
 									</View>
 								)}
-								onVisibleRangeChange={props.onVisibleRangeChange}
+								onVisibleRangeChange={
+									props.onVisibleRangeChange
+										? (start, end) => {
+												if (untracked(holdingPrevious)) return;
+												props.onVisibleRangeChange?.(start, end);
+											}
+										: undefined
+								}
 								isPlaceholderFailed={props.isPlaceholderFailed}
-								onRetryPlaceholder={props.onRetryPlaceholder}
+								onRetryPlaceholder={
+									props.onRetryPlaceholder
+										? (index) => {
+												if (untracked(holdingPrevious)) return;
+												props.onRetryPlaceholder?.(index);
+											}
+										: undefined
+								}
 								restorePosition={reading.position}
+								settleInitialScroll={openingHistory}
+								fadeIn={fadeIn}
 								onScrollPositionChange={(position) => {
 									reading.position = position;
 								}}
@@ -297,7 +376,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
 				}
 			}}
 			{() =>
-				transcript().abortUnconfirmed ? (
+				displayed().abortUnconfirmed ? (
 					<ConversationColumn class="shrink-0 py-2">
 						<Text class="font-sans text-sm text-destructive">
 							{() => t("chat.modelStreamAbortUnconfirmed")}
