@@ -71,11 +71,30 @@ export function createComposerAssistance(
 				a?.projectId === b?.projectId && a?.sessionId === b?.sessionId,
 		},
 	);
-	const saved = signal<{
+	type SavedEntry = {
 		projectId: string;
 		sessionId: string;
 		value: SavedNextPrompt | null;
-	} | null>(null);
+	};
+	const sameSavedValue = (
+		a: SavedNextPrompt | null,
+		b: SavedNextPrompt | null,
+	) =>
+		a === b ||
+		(!!a &&
+			!!b &&
+			a.requestId === b.requestId &&
+			a.text === b.text &&
+			a.unavailable === b.unavailable);
+	const saved = signal<SavedEntry | null>(null, {
+		equals: (a, b) =>
+			a === b ||
+			(!!a &&
+				!!b &&
+				a.projectId === b.projectId &&
+				a.sessionId === b.sessionId &&
+				sameSavedValue(a.value, b.value)),
+	});
 	const savedRefresh = signal(0);
 	const refreshSaved = () => savedRefresh.update((value) => value + 1);
 	const indexedSession = computed(() => {
@@ -114,10 +133,22 @@ export function createComposerAssistance(
 		const target = savedTarget();
 		savedRefresh();
 		indexedFingerprint();
+		if (external() || !target || !connected()) {
+			untracked(() => {
+				if (saved() !== null) saved.set(null);
+			});
+			return;
+		}
 		untracked(() => {
-			if (saved() !== null) saved.set(null);
+			const current = saved();
+			if (
+				current &&
+				(current.projectId !== target.projectId ||
+					current.sessionId !== target.sessionId)
+			) {
+				saved.set(null);
+			}
 		});
-		if (external() || !target || !connected()) return;
 		const read = (retry: boolean) => {
 			if (savedReads !== id) return;
 			void client.call?.("nextPrompt.get", target).then(
@@ -125,7 +156,9 @@ export function createComposerAssistance(
 					if (savedReads === id) saved.set({ ...target, value });
 				},
 				() => {
-					if (retry && savedReads === id) setTimeout(() => read(false), 1000);
+					if (savedReads !== id) return;
+					if (retry) setTimeout(() => read(false), 1000);
+					else saved.set(null);
 				},
 			);
 		};
@@ -226,7 +259,10 @@ export function createComposerAssistance(
 	const handleEvent = (event: PiloClientEvent, live = true) => {
 		if (event.type === "next_prompt_settings_changed") {
 			acceptNext(event.settings);
-			if (event.settings.connectionId === connectionId()) refreshSaved();
+			if (event.settings.connectionId === connectionId()) {
+				if (!event.settings.enabled) invalidateSaved();
+				refreshSaved();
+			}
 		}
 		if (event.type === "prompt_enhancement_settings_changed")
 			acceptEnhancement(event.settings);

@@ -339,10 +339,10 @@ export function ChatComposer(props: ChatComposerProps) {
 	};
 
 	// Open while a query is typed, with an empty state, as in React.
-	const menuOpen = () => {
+	const menuOpen = computed(() => {
 		const key = queryKey();
-		return focused() && key !== null && key !== dismissedQuery();
-	};
+		return key !== null && focused() && key !== dismissedQuery();
+	});
 	const canPickSuggestion = () => menuOpen() && items().length > 0;
 
 	effect(() => {
@@ -488,13 +488,6 @@ export function ChatComposer(props: ChatComposerProps) {
 		() => images().length > 0 || references().length > 0,
 	);
 
-	const showFocusHint = () =>
-		!focused() &&
-		!ghostText() &&
-		!disabled() &&
-		!state().value &&
-		!hasAttachments() &&
-		focusShortcutLabels().length > 0;
 	const focusRequest = props.focusRequest;
 	if (focusRequest) {
 		const readyFocusRequest = () => {
@@ -518,18 +511,29 @@ export function ChatComposer(props: ChatComposerProps) {
 	const config = () => props.runConfig?.config() ?? null;
 
 	const assistance = props.assistance;
-	const ghostText = () =>
-		state().composing ? null : (assistance?.result()?.text ?? null);
+	const ghostText = computed(() =>
+		state().composing ? null : (assistance?.result()?.text ?? null),
+	);
 	/**
 	 * Whether Tab adopts the suggestion wherever the keyboard focus is: in the
 	 * editor (its ghost plugin) and, from the chat beside it, as an app binding.
 	 */
-	const canAdoptWithTab = () =>
-		!menuOpen() && props.shortcuts?.() !== null && !!ghostText();
-	const inputRightPadding = () => {
+	const canAdoptWithTab = computed(
+		() => !menuOpen() && props.shortcuts?.() !== null && !!ghostText(),
+	);
+	const showFocusHint = computed(
+		() =>
+			!focused() &&
+			!ghostText() &&
+			!disabled() &&
+			!state().value &&
+			!hasAttachments() &&
+			focusShortcutLabels().length > 0,
+	);
+	const inputRightPadding = computed(() => {
 		if (ghostText()) return canAdoptWithTab() ? 80 : 112;
 		return showFocusHint() ? 64 : 4;
-	};
+	});
 	const adoptSuggestion = () => {
 		const text = ghostText();
 		if (!text || menuOpen()) return;
@@ -571,13 +575,14 @@ export function ChatComposer(props: ChatComposerProps) {
 		},
 	});
 
-	const placeholder = () =>
+	const placeholder = computed(() =>
 		headerMissing()
 			? t("chat.sessionHeaderMissing")
 			: readOnly()
 				? t("chat.externalReadOnly")
 				: (ghostText() ??
-					(!hasAttachments() ? t("chat.composerPlaceholder") : undefined));
+					(!hasAttachments() ? t("chat.composerPlaceholder") : undefined)),
+	);
 
 	return (
 		<View
