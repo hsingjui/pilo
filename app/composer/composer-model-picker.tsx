@@ -1,6 +1,8 @@
 import {
+	type Bounds,
 	computed,
 	effect,
+	type JSX,
 	Scroll,
 	signal,
 	split,
@@ -36,6 +38,7 @@ import { Input } from "../ui/input";
 import { MenuCheck } from "../ui/menu-check";
 import { MenuItem, type MenuItemProps } from "../ui/menu-item";
 import { tactileTransition } from "../ui/motion";
+import { RowGlide, RowGlideContext } from "../ui/row-glide";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Spinner } from "../ui/spinner";
 import { Tab } from "../ui/tab";
@@ -68,8 +71,36 @@ function identity(provider: string, id: string) {
 	return JSON.stringify([provider, id]);
 }
 
+function GlideModelRow(props: {
+	class?: string;
+	disabled?: boolean;
+	children: JSX.Element;
+}) {
+	const glide = RowGlideContext();
+	let bounds: Bounds | null = null;
+	return (
+		<View
+			class={props.class}
+			onLayout={(event) => {
+				bounds = event.bounds;
+			}}
+			onMouseEnter={() => {
+				if (!props.disabled) glide?.show(bounds);
+			}}
+			onMouseLeave={() => glide?.leave()}
+			onFocusIn={() => {
+				if (!props.disabled) glide?.show(bounds);
+			}}
+			onFocusOut={() => glide?.leave()}
+		>
+			{props.children}
+		</View>
+	);
+}
+
 function ModelMenuItem(props: MenuItemProps & { containerClass?: string }) {
 	const [local, rest] = split(props, ["class", "containerClass"]);
+	const glide = RowGlideContext();
 	return (
 		// Let the wrapper take pointer events so hovering a clipped row cannot focus and reveal it.
 		<View
@@ -82,6 +113,7 @@ function ModelMenuItem(props: MenuItemProps & { containerClass?: string }) {
 		>
 			<MenuItem
 				{...rest}
+				glide={false}
 				closeOnSelect={false}
 				focusStyle={{
 					...insetFocusOutline(token("ring")),
@@ -90,8 +122,10 @@ function ModelMenuItem(props: MenuItemProps & { containerClass?: string }) {
 						: "transparent",
 				}}
 				class={classNames(
-					// Hover fill must win over both checked and keyboard-focus backgrounds.
-					"px-2 enabled:group-hover:bg-hover! group-hover:text-hover-foreground",
+					// Hover fill must win over both checked and keyboard-focus backgrounds when no glide is active.
+					glide
+						? "px-2 group-hover:text-hover-foreground"
+						: "px-2 enabled:group-hover:bg-hover! group-hover:text-hover-foreground",
 					local.class,
 				)}
 			/>
@@ -277,7 +311,10 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 		const showStar = view() === "scope" && props.onSaveScope !== undefined;
 		const name = model.name || model.id;
 		return (
-			<View class="group relative flex-row items-center">
+			<GlideModelRow
+				class="group relative flex-row items-center"
+				disabled={props.disabled()}
+			>
 				<ModelMenuItem
 					testID={`run-config-model:${model.provider}:${model.id}`}
 					role="menuitemradio"
@@ -321,7 +358,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 						/>
 					</Button>
 				) : null}
-			</View>
+			</GlideModelRow>
 		);
 	};
 
@@ -334,31 +371,33 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 		const checked = () => projectScopeDraftHasModel(draft(), provider, modelId);
 		const detail = `${provider}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`;
 		return (
-			<ModelMenuItem
-				testID={`run-config-scope:${provider}:${modelId}`}
-				checked={checked()}
-				disabled={props.saving()}
-				indicatorClass="size-4 shrink-0 items-center justify-center rounded-[4px] border border-input-border checked:border-primary checked:bg-primary"
-				indicatorStyle={{ boxShadow: styleVar("pilo-shadow-xs"), opacity: 1 }}
-				indicator={
-					// Keep the indicator slot mounted; hide only the checkmark.
-					<Icon
-						name="Check"
-						size={12}
-						color={token("primary-foreground")}
-						style={{ opacity: checked() ? 1 : 0 }}
-					/>
-				}
-				accessibilityLabel={`${name || modelId} · ${provider} · ${modelId}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`}
-				onSelect={() => toggle(provider, modelId)}
-			>
-				<Text class="min-w-0 flex-1 truncate font-sans text-sm">
-					{name || modelId}
-				</Text>
-				<Text class="max-w-32 shrink-0 truncate font-sans text-xs text-muted-foreground">
-					{detail}
-				</Text>
-			</ModelMenuItem>
+			<GlideModelRow disabled={props.saving()}>
+				<ModelMenuItem
+					testID={`run-config-scope:${provider}:${modelId}`}
+					checked={checked()}
+					disabled={props.saving()}
+					indicatorClass="size-4 shrink-0 items-center justify-center rounded-[4px] border border-input-border checked:border-primary checked:bg-primary"
+					indicatorStyle={{ boxShadow: styleVar("pilo-shadow-xs"), opacity: 1 }}
+					indicator={
+						// Keep the indicator slot mounted; hide only the checkmark.
+						<Icon
+							name="Check"
+							size={12}
+							color={token("primary-foreground")}
+							style={{ opacity: checked() ? 1 : 0 }}
+						/>
+					}
+					accessibilityLabel={`${name || modelId} · ${provider} · ${modelId}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`}
+					onSelect={() => toggle(provider, modelId)}
+				>
+					<Text class="min-w-0 flex-1 truncate font-sans text-sm">
+						{name || modelId}
+					</Text>
+					<Text class="max-w-32 shrink-0 truncate font-sans text-xs text-muted-foreground">
+						{detail}
+					</Text>
+				</ModelMenuItem>
+			</GlideModelRow>
 		);
 	};
 
@@ -403,26 +442,30 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 			{loadingText}
 			<Scroll
 				class="max-h-56 min-h-0"
-				contentClass="gap-1 pb-1"
 				bounces={false}
 				scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 			>
-				{() => (showModels() ? visibleModels().map(modelRow) : null)}
-				{() =>
-					!props.loading() &&
-					!listError() &&
-					(!showModels() || visibleModels().length === 0)
-						? emptyText(
-								!showModels()
-									? t("chat.scopeNotResolved")
-									: search()
-										? t("chat.noModelMatches")
-										: view() === "scope"
-											? t("chat.emptyScope")
-											: t("chat.noModels"),
-							)
-						: null
-				}
+				<RowGlide
+					class="gap-1 pb-1"
+					resetKey={() => `${view()}:${search()}:${visibleModels().length}`}
+				>
+					{() => (showModels() ? visibleModels().map(modelRow) : null)}
+					{() =>
+						!props.loading() &&
+						!listError() &&
+						(!showModels() || visibleModels().length === 0)
+							? emptyText(
+									!showModels()
+										? t("chat.scopeNotResolved")
+										: search()
+											? t("chat.noModelMatches")
+											: view() === "scope"
+												? t("chat.emptyScope")
+												: t("chat.noModels"),
+								)
+							: null
+					}
+				</RowGlide>
 			</Scroll>
 			{() =>
 				view() === "scope" ? (
@@ -502,30 +545,36 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 			{loadingText}
 			<Scroll
 				class="max-h-56 min-h-0"
-				contentClass="gap-1 pb-1"
 				bounces={false}
 				scrollbar={{ vertical: scrollbarLook() }}
 			>
-				{() =>
-					visibleModels().map((model) =>
-						draftRow(model.provider, model.id, model.name, true),
-					)
-				}
-				{() =>
-					unavailable().map((entry) =>
-						draftRow(entry.provider, entry.modelId, entry.modelId, false),
-					)
-				}
-				{() =>
-					visibleModels().length === 0 &&
-					unavailable().length === 0 &&
-					!props.loading() &&
-					!listError()
-						? emptyText(
-								search() ? t("chat.noModelMatches") : t("chat.noModels"),
-							)
-						: null
-				}
+				<RowGlide
+					class="gap-1 pb-1"
+					resetKey={() =>
+						`${search()}:${visibleModels().length}:${unavailable().length}`
+					}
+				>
+					{() =>
+						visibleModels().map((model) =>
+							draftRow(model.provider, model.id, model.name, true),
+						)
+					}
+					{() =>
+						unavailable().map((entry) =>
+							draftRow(entry.provider, entry.modelId, entry.modelId, false),
+						)
+					}
+					{() =>
+						visibleModels().length === 0 &&
+						unavailable().length === 0 &&
+						!props.loading() &&
+						!listError()
+							? emptyText(
+									search() ? t("chat.noModelMatches") : t("chat.noModels"),
+								)
+							: null
+					}
+				</RowGlide>
 			</Scroll>
 			<View class="gap-1.5 border-t border-border px-1 pt-2">
 				<View class="flex-row flex-wrap items-center justify-between gap-2">

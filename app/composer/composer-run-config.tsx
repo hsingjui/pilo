@@ -34,7 +34,8 @@ import {
 } from "../ui/menu";
 import { MenuCheck } from "../ui/menu-check";
 import { MenuItem } from "../ui/menu-item";
-import { menuRowClass } from "../ui/menu-row";
+import { menuRowBaseClass, menuRowClass } from "../ui/menu-row";
+import { RowGlide, RowGlideContext } from "../ui/row-glide";
 import { Skeleton } from "../ui/skeleton";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Submenu, type SubmenuProps } from "../ui/submenu";
@@ -71,8 +72,11 @@ export interface ComposerRunConfigProps {
 
 /** A submenu trigger row: its label and the current value, dimmed. */
 function SubTrigger(props: { label: () => string; value: () => string }) {
+	const glide = RowGlideContext();
 	return (
-		<View class={classNames(menuRowClass, "pr-1.5")}>
+		<View
+			class={classNames(glide ? menuRowBaseClass : menuRowClass, "pr-1.5")}
+		>
 			<Text class="min-w-0 flex-1 truncate font-sans">{props.label}</Text>
 			<Text class="ml-4 max-w-40 truncate font-sans text-xs text-muted-foreground">
 				{props.value}
@@ -89,7 +93,7 @@ function RunConfigSubmenu(
 ) {
 	const [local, rest] = split(props, ["anchor", "sidePopup", "children"]);
 	return (
-		<Submenu {...rest} offset={0}>
+		<Submenu {...rest} glide={false} offset={0}>
 			{local.sidePopup ? (
 				// Keep the native submenu's navigation and use the main card's bottom edge for placement.
 				<Overlay
@@ -150,6 +154,7 @@ export function ComposerRunConfig(
 	const triggerStyle = () => composerRunConfigStyle(props.toolbarWidth());
 	return (
 		<Menu
+			glide={false}
 			open={menuOpen()}
 			onOpenChange={({ open }) => menuOpen.set(open)}
 			placement="top"
@@ -243,89 +248,88 @@ export function ComposerRunConfig(
 				</Button>
 			}
 		>
-			<View
-				class={classNames(
-					"gap-1",
-					sidePopup && "min-w-56 p-(--pilo-menu-padding)",
-				)}
-			>
-				<RunConfigSubmenu
-					anchor={menuBounds}
-					sidePopup={sidePopup}
-					trigger={
-						<SubTrigger
-							label={() => t("chat.model")}
-							value={() =>
-								props.loading() ? t("chat.loadingModels") : modelLabel()
-							}
-						/>
-					}
-				>
-					<ComposerModelPicker
-						models={props.models}
-						scopeModels={props.scopeModels}
-						scope={props.scope}
-						scopeReady={props.scopeReady}
-						selected={selected}
-						loading={props.loading}
-						error={props.error}
-						saving={props.savingScope}
-						disabled={() => !props.config()?.ready}
-						onSelect={(model) => {
-							props.onModel(model);
-							menuOpen.set(false);
-						}}
-						onRefresh={props.onRefresh}
-						onSaveScope={props.onSaveScope}
-					/>
-				</RunConfigSubmenu>
-				<RunConfigSubmenu
-					anchor={menuBounds}
-					sidePopup={sidePopup}
-					disabled={props.savingScope()}
-					trigger={
-						<SubTrigger
-							label={() => t("chat.reasoning")}
-							value={thinkingLabel}
-						/>
-					}
-				>
-					<View style={menuListSpacing()}>
-						{() => {
-							const levels = thinkingLevels();
-							return untracked(() =>
-								levels.map((level) => (
-									<MenuItem
-										testID={`run-config-thinking:${level}`}
-										role="menuitemradio"
-										checked={thinking() === level}
-										indicatorClass="hidden"
-										class="min-w-40 justify-between"
-										onSelect={() => props.onThinking(level)}
-									>
-										<Text class="font-sans">{piThinkingLevelLabel(level)}</Text>
-										<MenuCheck checked={() => thinking() === level} />
-									</MenuItem>
-								)),
-							);
-						}}
-						{() =>
-							!hasReasoning()
-								? untracked(() => (
-										<MenuItem disabled>
-											<Text class="font-sans text-muted-foreground">
-												{() =>
-													props.config()?.ready
-														? t("chat.noReasoning")
-														: t("chat.readingReasoning")
-												}
-											</Text>
-										</MenuItem>
-									))
-								: null
+			<View class={classNames(sidePopup && "min-w-56 p-(--pilo-menu-padding)")}>
+				<RowGlide class="gap-1">
+					<RunConfigSubmenu
+						anchor={menuBounds}
+						sidePopup={sidePopup}
+						trigger={
+							<SubTrigger
+								label={() => t("chat.model")}
+								value={() =>
+									props.loading() ? t("chat.loadingModels") : modelLabel()
+								}
+							/>
 						}
-					</View>
-				</RunConfigSubmenu>
+					>
+						<ComposerModelPicker
+							models={props.models}
+							scopeModels={props.scopeModels}
+							scope={props.scope}
+							scopeReady={props.scopeReady}
+							selected={selected}
+							loading={props.loading}
+							error={props.error}
+							saving={props.savingScope}
+							disabled={() => !props.config()?.ready}
+							onSelect={(model) => {
+								props.onModel(model);
+								menuOpen.set(false);
+							}}
+							onRefresh={props.onRefresh}
+							onSaveScope={props.onSaveScope}
+						/>
+					</RunConfigSubmenu>
+					<RunConfigSubmenu
+						anchor={menuBounds}
+						sidePopup={sidePopup}
+						disabled={props.savingScope()}
+						trigger={
+							<SubTrigger
+								label={() => t("chat.reasoning")}
+								value={thinkingLabel}
+							/>
+						}
+					>
+						<RowGlide style={menuListSpacing()}>
+							{() => {
+								const levels = thinkingLevels();
+								return untracked(() =>
+									levels.map((level) => (
+										<MenuItem
+											testID={`run-config-thinking:${level}`}
+											role="menuitemradio"
+											checked={thinking() === level}
+											indicatorClass="hidden"
+											class="min-w-40 justify-between"
+											onSelect={() => props.onThinking(level)}
+										>
+											<Text class="font-sans">
+												{piThinkingLevelLabel(level)}
+											</Text>
+											<MenuCheck checked={() => thinking() === level} />
+										</MenuItem>
+									)),
+								);
+							}}
+							{() =>
+								!hasReasoning()
+									? untracked(() => (
+											<MenuItem disabled>
+												<Text class="font-sans text-muted-foreground">
+													{() =>
+														props.config()?.ready
+															? t("chat.noReasoning")
+															: t("chat.readingReasoning")
+													}
+												</Text>
+											</MenuItem>
+										))
+									: null
+							}
+						</RowGlide>
+					</RunConfigSubmenu>
+				</RowGlide>
 			</View>
 		</Menu>
 	);

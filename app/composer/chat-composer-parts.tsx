@@ -1,4 +1,5 @@
 import {
+	type Bounds,
 	type JSX,
 	Scroll,
 	type ScrollRef,
@@ -10,6 +11,7 @@ import {
 	effect,
 	reduceMotion,
 	token,
+	untracked,
 	windowSize,
 } from "nsh";
 import { Button as BaseButton } from "nsh/base";
@@ -27,8 +29,9 @@ import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { createHover } from "../ui/hover";
 import { Icon, type IconName } from "../ui/icon";
 import { menuListSpacing, menuPopupClass, menuPopupStyle } from "../ui/menu";
-import { menuRowClass } from "../ui/menu-row";
+import { menuRowBaseClass } from "../ui/menu-row";
 import { MOTION, tactileTransition } from "../ui/motion";
+import { RowGlide, type RowGlideController } from "../ui/row-glide";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
 
@@ -65,13 +68,24 @@ export function SuggestionMenu(props: {
 			? t("chat.sessionSuggestion")
 			: t(TRIGGER_META[props.trigger()].titleKey);
 	let list: ScrollRef | undefined;
+	let glide: RowGlideController | undefined;
 	const rows: (ViewRef | undefined)[] = [];
-	// The highlighted row stays in view, as React scrolls its list.
+	const rowBounds: (Bounds | undefined)[] = [];
+	// The highlighted row stays in view and drives the gliding pill for both pointer and keys.
 	effect(() => {
 		const i = props.index();
-		props.items();
-		if (i < 0) list?.scrollTo({ y: 0, animated: false });
-		else rows[i]?.reveal({ vertical: "nearest", animated: false });
+		const count = props.items().length;
+		untracked(() => {
+			if (i < 0 || i >= count) {
+				glide?.dismiss();
+				if (i < 0) list?.scrollTo({ y: 0, animated: false });
+				return;
+			}
+			const bounds = rowBounds[i];
+			if (bounds) glide?.show(bounds);
+			else glide?.dismiss();
+			rows[i]?.reveal({ vertical: "nearest", animated: false });
+		});
 	});
 	const enterMotion = createMotion({
 		enter: reduceMotion()
@@ -114,7 +128,6 @@ export function SuggestionMenu(props: {
 				}}
 				role="listbox"
 				accessibilityLabel={title()}
-				contentStyle={menuListSpacing()}
 				bounces={false}
 				scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
 				// React's `min(18rem | 13rem, 40% of the viewport)`.
@@ -125,75 +138,89 @@ export function SuggestionMenu(props: {
 					),
 				}}
 			>
-				{() => {
-					const entries = props.items();
-					rows.length = 0;
-					if (!entries.length) {
-						return (
-							<Text class="px-3 py-4 text-center font-sans text-xs text-muted-foreground">
-								{() =>
-									props.query()
-										? t("chat.noSuggestionMatch", {
-												query: props.query(),
-												title: title(),
-											})
-										: t("chat.noSuggestionAvailable", { title: title() })
-								}
-							</Text>
-						);
-					}
-					return entries.map((suggestion, i) => {
-						const highlighted = () => i === props.index();
-						const filePath =
-							suggestion.kind === "file"
-								? (fileMentionPath(suggestion.value) ?? suggestion.label)
-								: null;
-						return (
-							<View
-								ref={(ref) => {
-									rows[i] = ref;
-								}}
-								testID={`chat-composer-suggestion:${i}`}
-								role="option"
-								accessibilityState={{ selected: highlighted() }}
-								// Picked with the pointer, the focus stays in the input.
-								focusable={false}
-								class={`${menuRowClass} ${highlighted() ? "bg-hover" : ""}`}
-								style={tactileTransition("background-color, color")}
-								onMouseEnter={() => props.onHighlight(i)}
-								onPress={() => props.onPick(suggestion)}
-							>
-								<View class="size-3.5 shrink-0 items-center justify-center">
-									{filePath ? (
-										<FileTypeIcon path={filePath} size={12} />
-									) : (
-										<Icon
-											name={
-												suggestion.skill
-													? "Sparkles"
-													: SUGGESTION_ICONS[suggestion.kind]
-											}
-											size={12}
-											color={token("muted-foreground")}
-										/>
-									)}
-								</View>
-								<Text
-									class={`min-w-0 flex-1 truncate text-xs ${
-										suggestion.kind === "session" ? "font-sans" : "font-mono"
-									} ${highlighted() ? "text-hover-foreground" : "text-foreground"}`}
-								>
-									{suggestion.label}
+				<RowGlide
+					style={menuListSpacing()}
+					fadeOnMouseLeave={false}
+					controller={(controller) => {
+						glide = controller;
+					}}
+				>
+					{() => {
+						const entries = props.items();
+						rows.length = 0;
+						rowBounds.length = 0;
+						if (!entries.length) {
+							untracked(() => glide?.dismiss());
+							return (
+								<Text class="px-3 py-4 text-center font-sans text-xs text-muted-foreground">
+									{() =>
+										props.query()
+											? t("chat.noSuggestionMatch", {
+													query: props.query(),
+													title: title(),
+												})
+											: t("chat.noSuggestionAvailable", { title: title() })
+									}
 								</Text>
-								{suggestion.detail ? (
-									<Text class="min-w-0 max-w-[45%] shrink truncate font-sans text-xs text-muted-foreground">
-										{suggestion.detail}
+							);
+						}
+						return entries.map((suggestion, i) => {
+							const highlighted = () => i === props.index();
+							const filePath =
+								suggestion.kind === "file"
+									? (fileMentionPath(suggestion.value) ?? suggestion.label)
+									: null;
+							return (
+								<View
+									ref={(ref) => {
+										rows[i] = ref;
+									}}
+									onLayout={({ bounds }) => {
+										rowBounds[i] = bounds;
+										if (i === untracked(props.index)) glide?.show(bounds);
+									}}
+									testID={`chat-composer-suggestion:${i}`}
+									role="option"
+									accessibilityState={{ selected: highlighted() }}
+									// Picked with the pointer, the focus stays in the input.
+									focusable={false}
+									class={menuRowBaseClass}
+									style={tactileTransition("color")}
+									onMouseEnter={() => props.onHighlight(i)}
+									onPress={() => props.onPick(suggestion)}
+								>
+									<View class="size-3.5 shrink-0 items-center justify-center">
+										{filePath ? (
+											<FileTypeIcon path={filePath} size={12} />
+										) : (
+											<Icon
+												name={
+													suggestion.skill
+														? "Sparkles"
+														: SUGGESTION_ICONS[suggestion.kind]
+												}
+												size={12}
+												color={token("muted-foreground")}
+											/>
+										)}
+									</View>
+									<Text
+										class={`min-w-0 flex-1 truncate text-xs ${
+											suggestion.kind === "session" ? "font-sans" : "font-mono"
+										} ${highlighted() ? "text-hover-foreground" : "text-foreground"}`}
+									>
+										{suggestion.label}
 									</Text>
-								) : null}
-							</View>
-						);
-					});
-				}}
+									{suggestion.detail ? (
+										<Text class="min-w-0 max-w-[45%] shrink truncate font-sans text-xs text-muted-foreground">
+											{suggestion.detail}
+										</Text>
+									) : null}
+								</View>
+							);
+						});
+					}}
+				</RowGlide>
 			</Scroll>
 		</View>
 	);
