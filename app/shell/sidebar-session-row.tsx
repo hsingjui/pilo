@@ -24,6 +24,7 @@ import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Menu, menuPopupClass, menuPopupStyle } from "../ui/menu";
 import { MenuItem } from "../ui/menu-item";
+import { RowGlide } from "../ui/row-glide";
 import { createHover } from "../ui/hover";
 import { MOTION, tactileTransition } from "../ui/motion";
 import { AppToaster, showToast } from "../ui/app-toasts";
@@ -276,7 +277,7 @@ export function SessionRow(props: {
 	};
 
 	const menuItems = () => (
-		<View class="gap-1">
+		<RowGlide class="gap-1">
 			<MenuItem
 				testID={`session:${session().id}:rename`}
 				indicatorClass="hidden"
@@ -323,7 +324,7 @@ export function SessionRow(props: {
 					}
 				</Text>
 			</MenuItem>
-		</View>
+		</RowGlide>
 	);
 
 	const resetDelete = ({ open }: { open: boolean }) => {
@@ -469,6 +470,7 @@ export function SessionRow(props: {
 			{() =>
 				!navigationOnly && saved() ? (
 					<Menu
+						glide={false}
 						class="absolute top-0 -left-1 z-20 size-6"
 						open={menuOpen()}
 						onOpenChange={(event) => {
