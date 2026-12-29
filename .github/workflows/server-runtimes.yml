@@ -115,8 +115,8 @@ jobs:
             rust_target: x86_64-pc-windows-msvc
             resource: pilo-server-windows-x86_64.exe
           - target: darwin-aarch64
-            # macOS arm64 runners frequently fail to acquire capacity; cross-build from Intel.
-            runner: macos-15-intel
+            # GitHub macOS arm64 runners frequently fail to acquire capacity; build natively on Avrea.
+            runner: avrea-macos-26-8-vcpu
             rust_target: aarch64-apple-darwin
             resource: pilo-server-darwin-aarch64
 

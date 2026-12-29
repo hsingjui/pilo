@@ -146,8 +146,8 @@ jobs:
             runner: windows-2022
             arch: x64
           - platform: macos
-            # macOS arm64 runners frequently fail to acquire capacity; cross-build from Intel.
-            runner: macos-15-intel
+            # GitHub macOS arm64 runners frequently fail to acquire capacity; build natively on Avrea.
+            runner: avrea-macos-26-8-vcpu
             arch: arm64
             rust_target: aarch64-apple-darwin
           - platform: linux
@@ -187,8 +187,10 @@ jobs:
       - name: Configure Cargo for native binding generation
         shell: bash
         run: |
-          mkdir -p "$CARGO_HOME" .nsh/rust
-          cat .github/nsh-cargo.toml >> "$CARGO_HOME/config.toml"
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$cargo_home" .nsh/rust
+          printf '\n' >> "$cargo_home/config.toml"
+          cat .github/nsh-cargo.toml >> "$cargo_home/config.toml"
 
       - name: Cache Cargo dependencies for the generated nsh workspace
         uses: Swatinem/rust-cache@v2
