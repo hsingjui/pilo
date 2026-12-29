@@ -1,6 +1,7 @@
 import { split, token, windowSize } from "nsh";
 import { Dialog as BaseDialog, type DialogProps } from "nsh/base";
 import { classNames } from "./class-names";
+import { dialogAnimation } from "./motion";
 import { styleVar } from "./theme-style";
 
 export type { DialogProps as CommandDialogProps } from "nsh/base";
@@ -16,7 +17,7 @@ export function CommandDialog(props: DialogProps) {
 	return (
 		<BaseDialog
 			{...rest}
-			animation={local.animation ?? "fade"}
+			animation={dialogAnimation(local.animation)}
 			class={classNames(
 				"self-center mb-auto overflow-hidden rounded-(--pilo-radius-xl) border border-border bg-popover text-popover-foreground font-sans",
 				local.class,

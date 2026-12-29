@@ -19,7 +19,7 @@ import { DialogClose } from "../ui/dialog-close";
 import { DialogDescription } from "../ui/dialog-description";
 import { DialogTitle } from "../ui/dialog-title";
 import { Icon } from "../ui/icon";
-import { MOTION, useMountedDialog } from "../ui/motion";
+import { dialogAnimation, MOTION, useMountedDialog } from "../ui/motion";
 import { scrollbarLook } from "../ui/scrollbar";
 import { Spinner } from "../ui/spinner";
 import { styleVar } from "../ui/theme-style";
@@ -96,7 +96,7 @@ export function UpdateDialog(props: { update: DesktopUpdate }) {
 		<BaseDialog
 			testID="update-dialog"
 			open={update.dialogOpen()}
-			animation="fade"
+			animation={dialogAnimation()}
 			accessibilityLabel={t("settings.updateDialogTitle")}
 			onOpenChange={({ open }) => update.setDialogOpen(open)}
 			onClose={dialog.onClose}

@@ -25,7 +25,12 @@ import { DialogClose } from "../ui/dialog-close";
 import { blurOnPointerPress, focusRingStyle } from "../ui/focus-ring-style";
 import { createHover } from "../ui/hover";
 import { Icon, type IconName } from "../ui/icon";
-import { MOTION, tactileTransition, useMountedDialog } from "../ui/motion";
+import {
+	dialogAnimation,
+	MOTION,
+	tactileTransition,
+	useMountedDialog,
+} from "../ui/motion";
 import { RowGlide, type RowGlideController } from "../ui/row-glide";
 import { scrollbarLook } from "../ui/scrollbar";
 import { styleVar } from "../ui/theme-style";
@@ -272,7 +277,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
 		<Dialog
 			testID="settings-dialog"
 			open={props.open()}
-			animation="fade"
+			animation={dialogAnimation()}
 			accessibilityLabel={t("settings.title")}
 			onOpenChange={({ open }) => {
 				if (!open) props.onClose();

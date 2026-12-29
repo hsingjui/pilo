@@ -4,13 +4,14 @@ import {
 	computed,
 	createMotion,
 	effect,
+	platform,
 	reduceMotion,
 	signal,
 	untracked,
 	type MotionSpring,
 	type ViewStyle,
 } from "nsh";
-import type { ScrollbarMotion } from "nsh/base";
+import type { DialogProps, ScrollbarMotion } from "nsh/base";
 
 /**
  * Single motion language for Pilo (desktop + Remote WebUI).
@@ -239,6 +240,11 @@ export function toastMotionProps(): {
 		endingClass: "opacity-0 -translate-y-1 scale-[0.97] duration-[130ms]",
 		swipingClass: "transition-none",
 	};
+}
+
+// nsh 0.11.0 on Windows misaligns dialog exit snapshots. Remove once fixed upstream.
+export function dialogAnimation(animation: DialogProps["animation"] = "fade") {
+	return platform.os === "windows" ? "none" : animation;
 }
 
 /**
