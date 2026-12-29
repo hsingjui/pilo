@@ -53,6 +53,8 @@ interface WorkspaceSidebarProps {
 	isDesktop: boolean;
 	open: boolean;
 	sidebarVisible: boolean;
+	mode: SidebarViewMode;
+	onChangeMode: (mode: SidebarViewMode) => void;
 	onClose: () => void;
 	onOpenSearch: () => void;
 	onRenameSession: (target: {
@@ -102,6 +104,8 @@ export function WorkspaceSidebar({
 	isDesktop,
 	open,
 	sidebarVisible,
+	mode,
+	onChangeMode,
 	onClose,
 	onOpenSearch,
 	onRenameSession,
@@ -111,7 +115,6 @@ export function WorkspaceSidebar({
 }: WorkspaceSidebarProps) {
 	const state = useSignal(store.state);
 
-	const [mode, setMode] = useState<SidebarViewMode>("projects");
 	const [archiveView, setArchiveView] = useState<ArchiveScope | null>(null);
 	const [confirmingDeleteKey, setConfirmingDeleteKey] = useState<string | null>(
 		null,
@@ -395,7 +398,7 @@ export function WorkspaceSidebar({
 				onOpenSearch={onOpenSearch}
 				onCloseMobile={onClose}
 				onNewSession={() => handleNewSession()}
-				onChangeMode={setMode}
+				onChangeMode={onChangeMode}
 				onShowArchive={showArchive}
 			/>
 

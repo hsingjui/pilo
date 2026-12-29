@@ -36,6 +36,7 @@ import {
 	SidebarDrawerShell,
 	type WorkspaceSidebarDrawerHandle,
 } from "../sidebar/SidebarDrawerShell";
+import type { SidebarViewMode } from "../sidebar/SidebarHeader";
 import {
 	SidebarProjectListSkeleton,
 	WorkspaceSidebarSkeleton,
@@ -198,6 +199,7 @@ function RemoteWorkspaceView({
 
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+	const [sidebarMode, setSidebarMode] = useState<SidebarViewMode>("projects");
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [renaming, setRenaming] = useState<RenameSessionTarget | null>(null);
 	const [deleting, setDeleting] = useState<DeleteSessionTarget | null>(null);
@@ -684,6 +686,8 @@ function RemoteWorkspaceView({
 							isDesktop={isDesktop}
 							open={sidebarOpen}
 							sidebarVisible={sidebarVisible}
+							mode={sidebarMode}
+							onChangeMode={setSidebarMode}
 							onClose={handleCloseSidebar}
 							onOpenSearch={() => setSearchOpen(true)}
 							onRenameSession={setRenaming}
