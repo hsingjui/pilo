@@ -146,8 +146,10 @@ jobs:
             runner: windows-2022
             arch: x64
           - platform: macos
-            runner: macos-15
+            # macOS arm64 runners frequently fail to acquire capacity; cross-build from Intel.
+            runner: macos-15-intel
             arch: arm64
+            rust_target: aarch64-apple-darwin
           - platform: linux
             runner: ubuntu-24.04
             arch: x64
@@ -170,6 +172,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target || '' }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -219,15 +223,16 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
           NSH_MANIFEST: ${{ needs.preflight.outputs.nsh_manifest }}
         run: |
           set -euo pipefail
           printf '%s\n' "$NSH_MANIFEST" > nsh.json
-          sign_args=()
+          package_args=()
           if [[ "$TARGET" == "macos" ]]; then
-            sign_args=(--sign -)
+            package_args=(--arch "$ARCH" --sign -)
           fi
-          nsh package --target "$TARGET" --app-version "$VERSION" --out .nsh/release "${sign_args[@]}"
+          nsh package --target "$TARGET" --app-version "$VERSION" --out .nsh/release "${package_args[@]}"
 
       - name: Stage app resources
         shell: bash
@@ -253,7 +258,7 @@ jobs:
           fi
           # The CLI connects to the packaged app's ID by default and lives in bin/, not runtime/.
           app_id=$(python3 -c 'import json, os; print(json.loads(os.environ["NSH_MANIFEST"])["id"])')
-          bash scripts/stage-pilo-cli.sh "$app_resources" "$app_id" "$VERSION"
+          PILO_CLI_TARGET="${{ matrix.rust_target }}" bash scripts/stage-pilo-cli.sh "$app_resources" "$app_id" "$VERSION"
 
       - name: Archive Windows portable app and compile installer
         if: runner.os == 'Windows'
@@ -306,6 +311,10 @@ jobs:
           set -euo pipefail
           out=.nsh/release
           app="$out/Pilo.app"
+          # Verify every Mach-O executable in the bundle targets Apple silicon.
+          test "$(lipo -archs "$app/Contents/MacOS/Pilo")" = "arm64"
+          test "$(lipo -archs "$app/Contents/Resources/runtime/pilo-server-darwin-aarch64")" = "arm64"
+          test "$(lipo -archs "$app/Contents/Resources/bin/pilo")" = "arm64"
           # The executable in Resources is sealed as data, not verified as nested code.
           codesign --verify --strict "$app/Contents/Resources/runtime/pilo-server-darwin-aarch64"
           codesign --verify --strict "$app/Contents/Resources/bin/pilo"

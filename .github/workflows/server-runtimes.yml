@@ -115,7 +115,8 @@ jobs:
             rust_target: x86_64-pc-windows-msvc
             resource: pilo-server-windows-x86_64.exe
           - target: darwin-aarch64
-            runner: macos-latest
+            # macOS arm64 runners frequently fail to acquire capacity; cross-build from Intel.
+            runner: macos-15-intel
             rust_target: aarch64-apple-darwin
             resource: pilo-server-darwin-aarch64
 
@@ -161,6 +162,7 @@ jobs:
           RUNTIME: resources/${{ matrix.resource }}
         run: |
           set -euo pipefail
+          test "$(lipo -archs "$RUNTIME")" = "arm64"
           codesign --force --sign - --timestamp=none "$RUNTIME"
           codesign --verify --strict "$RUNTIME"
 
