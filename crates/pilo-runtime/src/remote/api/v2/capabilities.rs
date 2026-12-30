@@ -80,6 +80,7 @@ pub(crate) struct Capabilities<'a> {
     wsl: bool,
     methods: Vec<&'static str>,
     methods_hash: &'a str,
+    chat_queue_request_id_echo: bool,
 }
 
 pub(crate) fn host_capabilities() -> Capabilities<'static> {
@@ -88,5 +89,6 @@ pub(crate) fn host_capabilities() -> Capabilities<'static> {
         wsl: cfg!(target_os = "windows"),
         methods: host_api::methods().iter().map(|spec| spec.name).collect(),
         methods_hash: methods_hash(),
+        chat_queue_request_id_echo: true,
     }
 }

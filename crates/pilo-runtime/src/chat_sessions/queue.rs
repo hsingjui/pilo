@@ -187,15 +187,19 @@ impl SessionQueue {
         }
         self.requests
             .push_back((client_request_id, entry.id.clone()));
-        let position = match entry.kind {
+        let position = self.insertion_position(entry.kind);
+        self.entries.insert(position, entry);
+    }
+
+    fn insertion_position(&self, kind: QueueKind) -> usize {
+        match kind {
             QueueKind::Steer => self
                 .entries
                 .iter()
                 .position(|queued| queued.kind == QueueKind::FollowUp)
                 .unwrap_or(self.entries.len()),
             QueueKind::FollowUp => self.entries.len(),
-        };
-        self.entries.insert(position, entry);
+        }
     }
 
     pub(crate) fn remove(&mut self, id: &str) -> Option<QueueEntry> {
@@ -542,7 +546,7 @@ impl ChatQueues {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Serializes Host edits of one session's queue against each other.
+    /// Orders one session's Host queue operations and user sends to Pi.
     pub(crate) fn gate(&self, session_key: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut gates = self
             .gates
@@ -555,6 +559,12 @@ impl ChatQueues {
         let gate = Arc::new(tokio::sync::Mutex::new(()));
         gates.insert(session_key.to_owned(), Arc::downgrade(&gate));
         gate
+    }
+
+    /// A direct send waits for earlier queue work without delaying Stop while
+    /// the direct send itself waits for Pi. Call before taking policy/config locks.
+    pub(crate) async fn wait_for_queue(&self, session_key: &str) {
+        drop(self.gate(session_key).lock_owned().await);
     }
 
     /// The live instance of the session's queue; refused for a deleted session
@@ -619,6 +629,51 @@ impl ChatQueues {
                 DELETED_SESSION.to_owned()
             }
         })
+    }
+
+    /// Commits an admission before exposing it to readers or sending it to Pi.
+    /// The caller holds the session gate across admission and forwarding.
+    pub(crate) async fn admit(
+        &self,
+        instance: &Arc<SessionInstance>,
+        entry: QueueEntry,
+        client_request_id: String,
+    ) -> Result<u64, String> {
+        let Some(project_id) = project_of(&instance.key) else {
+            // Internal opaque keys have no project; the Host API requires a project-scoped key.
+            self.try_update_instance(instance, |queue| {
+                queue.push(entry, client_request_id);
+                (true, ())
+            })?;
+            return Ok(self.version(&instance.key));
+        };
+        let (database, events) = self
+            .store
+            .get()
+            .ok_or_else(|| QUEUE_UNAVAILABLE.to_owned())?;
+        let (instance, events) = (Arc::clone(instance), events.clone());
+        database
+            .write(move |db| {
+                let mut held = instance.lock();
+                if held.closed {
+                    return Err(DELETED_SESSION.to_owned());
+                }
+                let mut stored = instance
+                    .stored
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut rows: Vec<_> = held.queue.entries().iter().map(entry_row).collect();
+                rows.insert(held.queue.insertion_position(entry.kind), entry_row(&entry));
+                if !write_rows(db, &project_id, &instance, &rows, stored.lifts)? {
+                    return Err(DELETED_SESSION.to_owned());
+                }
+                held.queue.push(entry, client_request_id);
+                // An older background write must not overwrite this committed entry.
+                let version = publish_queue(&events, &instance.key, &held.queue);
+                stored.written = version;
+                Ok(version)
+            })
+            .await
     }
 
     /// Refuses work for an instance that was closed.
@@ -954,13 +1009,8 @@ impl ChatQueues {
         queue: &SessionQueue,
     ) -> Option<QueueWrite> {
         let (_, events) = self.store.get()?;
-        let entries = queue.entries();
-        let body = json!({ "entries": entries });
-        let rows: Vec<_> = entries.iter().map(entry_row).collect();
-        let version = events
-            .sessions()
-            .publish(&instance.key, PatchKind::Queue, body)
-            .version;
+        let version = publish_queue(events, &instance.key, queue);
+        let rows = queue.entries().iter().map(entry_row).collect();
         Some(QueueWrite {
             instance: Arc::clone(instance),
             version,
@@ -997,16 +1047,7 @@ impl ChatQueues {
                     if stored.closed || stored.written >= version {
                         return Ok(());
                     }
-                    let tx = db.transaction().map_err(|error| error.to_string())?;
-                    storage::replace_session_queue(
-                        &tx,
-                        &project_id,
-                        &instance.key,
-                        instance.id,
-                        &rows,
-                        stored.lifts,
-                    )?;
-                    tx.commit().map_err(|error| error.to_string())?;
+                    write_rows(db, &project_id, &instance, &rows, stored.lifts)?;
                     stored.written = version;
                     Ok(())
                 })
@@ -1016,6 +1057,31 @@ impl ChatQueues {
             }
         });
     }
+}
+
+fn publish_queue(events: &RuntimeEventBus, session_key: &str, queue: &SessionQueue) -> u64 {
+    events
+        .sessions()
+        .publish(
+            session_key,
+            PatchKind::Queue,
+            json!({ "entries": queue.entries() }),
+        )
+        .version
+}
+
+fn write_rows(
+    db: &mut rusqlite::Connection,
+    project_id: &str,
+    instance: &SessionInstance,
+    rows: &[QueueEntryRow],
+    lifts: Option<i64>,
+) -> Result<bool, String> {
+    let tx = db.transaction().map_err(|error| error.to_string())?;
+    let replaced =
+        storage::replace_session_queue(&tx, project_id, &instance.key, instance.id, rows, lifts)?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(replaced)
 }
 
 fn project_of(session_key: &str) -> Option<String> {

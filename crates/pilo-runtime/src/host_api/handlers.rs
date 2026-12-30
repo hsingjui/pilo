@@ -463,6 +463,8 @@ register! {
         json(result.map_err(HostApiError::invalid)?)
     }
     "chat.queue.enqueue": Chat Json |rt, who| (session_key: String, kind: String, submission: Value, client_request_id: String) {
+        serde_json::from_str::<[String; 2]>(&session_key)
+            .map_err(|_| HostApiError::invalid("queue sessionKey must contain a project and session"))?;
         let command = chat_queue::queued_command(&kind, &submission).map_err(HostApiError::invalid)?;
         validation::validate_rpc(who, &command).map_err(HostApiError::invalid)?;
         json(chat_queue::enqueue(rt, session_key, kind, submission, client_request_id, queue_owner(who)).await.map_err(HostApiError::invalid)?)

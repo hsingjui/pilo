@@ -43,6 +43,15 @@ function entryIssue(entry: ChatQueueEntry): {
 	}
 }
 
+function appearanceKey(entry: ChatQueueEntry): string {
+	const requestId = entry.submission.clientRequestId;
+	return typeof requestId === "string" ? requestId : entry.id;
+}
+
+function isPreview(entry: ChatQueueEntry): boolean {
+	return entry.id === entry.submission.clientRequestId && entry.owner === "";
+}
+
 export function PendingQueuePanel({
 	entries,
 	disabled = false,
@@ -60,15 +69,18 @@ export function PendingQueuePanel({
 	const hadEntriesRef = useRef(entries.length > 0);
 	const animatePanelRef = useRef(entries.length === 0);
 	if (seenEntryIdsRef.current === null) {
-		seenEntryIdsRef.current = new Set(entries.map((entry) => entry.id));
+		seenEntryIdsRef.current = new Set(entries.map(appearanceKey));
 	}
 	const seenEntryIds = seenEntryIdsRef.current;
 	const animatedEntryIds = animatedEntryIdsRef.current;
-	if (hadEntriesRef.current) {
-		for (const entry of entries) {
-			if (!seenEntryIds.has(entry.id)) {
-				animatedEntryIds.add(entry.id);
-			}
+	for (const entry of entries) {
+		const key = appearanceKey(entry);
+		if (isPreview(entry)) {
+			// Show the local row on the first paint, with no entry fade on confirmation.
+			animatePanelRef.current = false;
+			seenEntryIds.add(key);
+		} else if (hadEntriesRef.current && !seenEntryIds.has(key)) {
+			animatedEntryIds.add(key);
 		}
 	}
 
@@ -83,8 +95,9 @@ export function PendingQueuePanel({
 		hadEntriesRef.current = true;
 		const activeIds = new Set<string>();
 		for (const entry of entries) {
-			seenEntryIds.add(entry.id);
-			activeIds.add(entry.id);
+			const key = appearanceKey(entry);
+			seenEntryIds.add(key);
+			activeIds.add(key);
 		}
 		for (const id of animatedEntryIds) {
 			if (!activeIds.has(id)) {
@@ -133,9 +146,10 @@ export function PendingQueuePanel({
 
 				<div className="scrollbar-pro max-h-[min(240px,25dvh)] divide-y divide-border/30 overflow-y-auto">
 					{entries.map((entry, index) => {
+						const key = appearanceKey(entry);
 						const issue = entryIssue(entry);
 						const isEditing = editingId === entry.id;
-						const isExpanded = expandedId === entry.id;
+						const isExpanded = expandedId === key;
 						const canResend =
 							entry.state.type === "unconfirmed" ||
 							entry.state.type === "failed";
@@ -152,12 +166,10 @@ export function PendingQueuePanel({
 
 						return (
 							<div
-								key={entry.id}
+								key={key}
 								data-testid={`chat-pending-item-${index}`}
 								className={`flex min-w-0 items-center gap-2 px-3 py-2${
-									animatedEntryIds.has(entry.id)
-										? " chat-pending-item-enter"
-										: ""
+									animatedEntryIds.has(key) ? " chat-pending-item-enter" : ""
 								}`}
 							>
 								<span className="shrink-0 font-sans text-2xs text-muted-foreground">
@@ -192,9 +204,7 @@ export function PendingQueuePanel({
 												type="button"
 												aria-expanded={isExpanded}
 												title={displayText}
-												onClick={() =>
-													setExpandedId(isExpanded ? null : entry.id)
-												}
+												onClick={() => setExpandedId(isExpanded ? null : key)}
 												className="-my-1 flex min-h-11 w-full cursor-pointer touch-manipulation items-center gap-1 rounded text-left font-sans text-xs text-foreground/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 sm:my-0 sm:min-h-0"
 											>
 												<span

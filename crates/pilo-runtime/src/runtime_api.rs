@@ -37,11 +37,16 @@ pub async fn chat_session_send_rpc(
     session_key: String,
     command: Value,
 ) -> Result<(), String> {
+    let kind = command["type"].as_str();
+    if matches!(kind, Some("prompt" | "steer" | "follow_up")) {
+        runtime
+            .chat_sessions
+            .queues()
+            .wait_for_queue(&session_key)
+            .await;
+    }
     let _policy = runtime.pi_resource_policy.read().await;
-    let _config = if matches!(
-        command["type"].as_str(),
-        Some("prompt" | "steer" | "follow_up" | "compact")
-    ) {
+    let _config = if matches!(kind, Some("prompt" | "steer" | "follow_up" | "compact")) {
         let guard = super::chat_sessions::run_config::gate(runtime, &session_key)
             .await
             .lock_owned()

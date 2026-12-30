@@ -18,6 +18,8 @@ export type HostCapabilities = {
 	wsl: boolean;
 	methods: string[];
 	methodsHash: string;
+	/** The first Host queue patch echoes the enqueue clientRequestId in the submission. */
+	chatQueueRequestIdEcho?: boolean;
 };
 
 export type HostHelloMessage = {

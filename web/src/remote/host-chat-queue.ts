@@ -46,7 +46,9 @@ export type HostQueueClient = Pick<
 	| "syncSession"
 	| "subscribeSession"
 > &
-	Partial<Pick<HostClient, "sendChatCommand" | "interruptChat">>;
+	Partial<
+		Pick<HostClient, "capabilities" | "sendChatCommand" | "interruptChat">
+	>;
 
 export type HostQueueTarget = {
 	sessionKey: string;
@@ -61,9 +63,16 @@ export interface HostQueueDraftRestorer {
 	): void;
 }
 
+type QueuePreview = {
+	entry: ChatQueueEntry;
+	observed: boolean;
+	acceptedVersion?: number;
+};
+
 type SessionQueueState = {
 	version: number;
 	entries: ChatQueueEntry[];
+	previews: Map<string, QueuePreview>;
 	inFlight: number;
 };
 
@@ -124,10 +133,31 @@ export class HostChatQueueStore {
 	private ensureSession(sessionKey: string): SessionQueueState {
 		let state = this.sessions.get(sessionKey);
 		if (!state) {
-			state = { version: 0, entries: [], inFlight: 0 };
+			state = { version: 0, entries: [], previews: new Map(), inFlight: 0 };
 			this.sessions.set(sessionKey, state);
 		}
 		return state;
+	}
+
+	private replaceEntries(
+		state: SessionQueueState,
+		entries: ChatQueueEntry[],
+	): void {
+		state.entries = entries;
+		for (const [id, preview] of state.previews) {
+			if (
+				preview.acceptedVersion !== undefined &&
+				state.version >= preview.acceptedVersion
+			) {
+				state.previews.delete(id);
+			} else if (
+				!preview.observed &&
+				entries.some((entry) => entry.submission.clientRequestId === id)
+			) {
+				// Remember the match even if Pi consumes the entry before HTTP returns.
+				preview.observed = true;
+			}
+		}
 	}
 
 	/** Subscribes to live session patches for `sessionKey` and fetches current queue. */
@@ -162,7 +192,7 @@ export class HostChatQueueStore {
 			const state = this.ensureSession(sessionKey);
 			if (result.version >= state.version) {
 				state.version = result.version;
-				state.entries = result.entries;
+				this.replaceEntries(state, result.entries);
 				this.bump();
 			}
 		} catch {
@@ -179,8 +209,10 @@ export class HostChatQueueStore {
 		const state = this.ensureSession(message.sessionKey);
 		if (message.type === "session.snapshot") {
 			state.version = message.version;
-			const queueEntries = extractQueueEntries(message.state.queue);
-			state.entries = queueEntries ?? [];
+			this.replaceEntries(
+				state,
+				extractQueueEntries(message.state.queue) ?? [],
+			);
 			this.bump();
 			return;
 		}
@@ -197,7 +229,7 @@ export class HostChatQueueStore {
 		if (patch.kind === "queue") {
 			const entries = extractQueueEntries(patch.body);
 			if (entries) {
-				state.entries = entries;
+				this.replaceEntries(state, entries);
 				this.bump();
 			}
 		}
@@ -212,8 +244,10 @@ export class HostChatQueueStore {
 			if (this.disposed) return;
 			if (result.type === "session.snapshot") {
 				state.version = result.snapshot.version;
-				const entries = extractQueueEntries(result.snapshot.state.queue);
-				state.entries = entries ?? [];
+				this.replaceEntries(
+					state,
+					extractQueueEntries(result.snapshot.state.queue) ?? [],
+				);
 				this.bump();
 				return;
 			}
@@ -222,7 +256,7 @@ export class HostChatQueueStore {
 				state.version = patch.version;
 				if (patch.kind === "queue") {
 					const entries = extractQueueEntries(patch.body);
-					if (entries) state.entries = entries;
+					if (entries) this.replaceEntries(state, entries);
 				}
 			}
 			this.bump();
@@ -235,7 +269,53 @@ export class HostChatQueueStore {
 
 	entries(sessionKey: string): ChatQueueEntry[] {
 		this.tick();
-		return this.sessions.get(sessionKey)?.entries ?? [];
+		const state = this.sessions.get(sessionKey);
+		if (!state) return [];
+		if (state.previews.size === 0) return state.entries;
+		const entries = [...state.entries];
+		for (const { entry, observed } of state.previews.values()) {
+			if (observed) continue;
+			const position =
+				entry.kind === "steer"
+					? entries.findIndex((item) => item.kind === "follow_up")
+					: -1;
+			if (position === -1) entries.push(entry);
+			else entries.splice(position, 0, entry);
+		}
+		return entries;
+	}
+
+	previewEnqueue(
+		sessionKey: string,
+		kind: ChatQueueKind,
+		submission: ChatSubmission,
+		clientRequestId: string,
+	): () => void {
+		if (this.client.capabilities?.chatQueueRequestIdEcho !== true) {
+			return () => {};
+		}
+		const state = this.ensureSession(sessionKey);
+		const preview: QueuePreview = {
+			entry: {
+				id: clientRequestId,
+				kind,
+				submission: { ...toWireSubmission(submission), clientRequestId },
+				owner: "", // No Host ID yet; the queue panel disables row actions.
+				state: { type: "pending" },
+				createdAtMs: Date.now(),
+			},
+			observed: false,
+		};
+		state.previews.set(clientRequestId, preview);
+		this.bump();
+		return () => {
+			if (
+				preview.acceptedVersion === undefined &&
+				state.previews.delete(clientRequestId)
+			) {
+				this.bump();
+			}
+		};
 	}
 
 	busy(sessionKey: string): boolean {
@@ -259,17 +339,24 @@ export class HostChatQueueStore {
 		if (canDispatch && !canDispatch()) return "cancelled";
 
 		const state = this.ensureSession(target.sessionKey);
+		const preview = state.previews.get(clientRequestId);
 		state.inFlight += 1;
 		this.bump();
 		try {
-			const receipt = await this.client.enqueueChatQueue(
-				target.sessionKey,
-				kind,
-				toWireSubmission(submission),
-				clientRequestId,
-			);
+			const receipt = await this.client
+				.enqueueChatQueue(
+					target.sessionKey,
+					kind,
+					preview?.entry.submission ?? toWireSubmission(submission),
+					clientRequestId,
+				)
+				.catch((error: unknown) => {
+					if (!preview?.observed) throw error;
+				});
 			retainChatFiles(submission.text);
-			if (receipt.version > state.version) {
+			if (receipt && receipt.version > state.version) {
+				if (preview && !preview.observed)
+					preview.acceptedVersion = receipt.version;
 				void this.refreshSession(target.sessionKey);
 			}
 			return "queued";

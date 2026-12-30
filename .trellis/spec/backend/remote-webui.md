@@ -99,17 +99,37 @@ enum EventBatch {
 
 ### Host-owned WebUI queue (`chat.queue.enqueue`)
 
-- **Contract:** Render only Host entries from queue patches, snapshots, or
-  `chat.queue.get`. Show in-flight enqueue feedback in the composer, not as a
-  second queue row. A patch can arrive before its RPC receipt, including with
-  older Hosts that do not echo request metadata in rows.
-- **Identity:** Retry enqueue with the same `clientRequestId` so the Host can
-  reuse its entry. Edit, remove, and resend by Host entry ID; never deduplicate
-  by message text. A receipt can trigger a refresh but does not add a row.
-- **Checks when authorized:** Delay the receipt while delivering the patch: one
-  editable row, with or without request metadata. Two equal messages sent with
-  distinct request IDs remain separate. A consumed row must not return when
-  the receipt arrives.
+- **Scope:** Host admission and the optional WebUI preview for steer/follow-up input.
+- **Signatures:** `chat.queue.enqueue({ sessionKey, kind, submission,
+  clientRequestId })` returns `{ entryId, version }`. The session key is a JSON
+  pair of project ID and session identity. `hello.capabilities.chatQueueRequestIdEcho?:
+  boolean` advertises that the Host copies `clientRequestId` into
+  `submission.clientRequestId` in the first queue patch.
+- **Admission contract:** Commit the entry in SQLite, then publish the queue
+  patch and return its version. The receipt does not wait for Pi. Keep the
+  session queue lock across forwarding; direct user sends wait for earlier queue
+  work before acquiring policy/config locks, and edits and interrupts use the
+  same queue lock.
+- **Preview contract:** Show a non-editable local row only when the capability
+  is `true`. Replace it when its Host entry is observed, even if the patch
+  precedes the receipt. If the receipt arrives first, keep the row until the
+  corresponding queue version is available. Without the capability, use only
+  authoritative queue patches, snapshots, and `chat.queue.get`.
+- **Errors:** A validation or SQLite admission error rejects the request without
+  publishing or forwarding the entry. A definite rejection restores the draft;
+  an unknown outcome does not. A Pi rejection after admission remains a failed
+  Host entry.
+- **Examples:** On an older Host a patch arriving ahead of the receipt still
+  displays one authoritative row. On a capable Host two equal messages with
+  distinct request IDs remain separate. Retry with the same `clientRequestId`;
+  edit, remove, and resend only by Host entry ID.
+- **Checks when authorized:** Delay SQLite and verify no row or receipt until
+  commit; fail the write and verify no Pi send. Delay Pi after the receipt and
+  verify a later direct prompt waits while a restart restores the durable entry
+  without sending it automatically. Delay patch and receipt independently and
+  verify the preview neither duplicates nor resurrects a consumed entry.
+- **Wrong / correct:** Do not infer echo support from method presence or match
+  by message text. Check the explicit capability and match the request ID.
 
 ### Interrupt and send from the Host queue (`chat.interrupt`)
 

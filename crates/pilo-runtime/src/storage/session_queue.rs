@@ -49,6 +49,7 @@ pub(crate) fn list_session_queues(
 }
 
 /// Replaces the rows one queue instance stored; another instance's rows stay.
+/// Returns false if a tombstone blocks this instance.
 pub(crate) fn replace_session_queue(
     tx: &Transaction<'_>,
     project_id: &str,
@@ -56,7 +57,7 @@ pub(crate) fn replace_session_queue(
     instance_id: u64,
     entries: &[QueueEntryRow],
     lifts: Option<i64>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     // A deleted session's queue stays deleted; only an instance revived after
     // that very deletion may lift its tombstone.
     match session_queue_tombstone(tx, project_id, session_key)? {
@@ -68,7 +69,7 @@ pub(crate) fn replace_session_queue(
             )
             .map_err(|error| error.to_string())?;
         }
-        Some(_) => return Ok(()),
+        Some(_) => return Ok(false),
     }
     delete_session_queue_instance(tx, project_id, session_key, instance_id)?;
     let mut insert = tx
@@ -93,7 +94,7 @@ pub(crate) fn replace_session_queue(
             ])
             .map_err(|error| error.to_string())?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Deletes a deleted session's stored queues under every name that keys them.

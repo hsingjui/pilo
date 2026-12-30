@@ -87,23 +87,27 @@ async fn enqueue_now(
     owner: String,
 ) -> Result<Value, String> {
     validate_request_id(&client_request_id)?;
-    let entry = new_entry(parse_kind(&kind)?, submission, owner)?;
+    let mut entry = new_entry(parse_kind(&kind)?, submission, owner)?;
+    entry.submission["clientRequestId"] = json!(&client_request_id);
     let queues = runtime.chat_sessions.queues();
     // Bound before waiting: work for a deleted session never reaches its successor.
     let instance = queues.instance(&session_key)?;
-    let gate = queues.gate(&session_key);
-    let _gate = gate.lock().await;
+    let gate = queues.gate(&session_key).lock_owned().await;
+    queues.ensure_open(&instance)?;
     let retried = instance.read(|queue| queue.request(&client_request_id).map(str::to_owned));
     if let Some(entry_id) = retried {
         return Ok(receipt(runtime, &session_key, Some(&entry_id)));
     }
     let (id, command) = (entry.id.clone(), entry.command());
-    queues.try_update_instance(&instance, |queue| {
-        queue.push(entry, client_request_id);
-        (true, ())
-    })?;
-    dispatch(runtime, &instance, &id, command).await;
-    Ok(receipt(runtime, &session_key, Some(&id)))
+    let version = queues.admit(&instance, entry, client_request_id).await?;
+    let accepted = json!({ "entryId": &id, "version": version });
+    let runtime = runtime.clone();
+    tokio::spawn(async move {
+        // Return admission now, but keep later queue operations behind this send.
+        let _gate = gate;
+        dispatch(&runtime, &instance, &id, command).await;
+    });
+    Ok(accepted)
 }
 
 /// Sends an entry that was restored or failed; the user asked to send it again.
@@ -307,13 +311,22 @@ pub(crate) async fn prompt(
         .chat_sessions
         .queues()
         .confirmed(&request, async move {
+            let queues = runtime_task.chat_sessions.queues();
+            let instance = queues
+                .instance(&session_key)
+                .map_err(PiCommandError::NotAccepted)?;
+            queues.wait_for_queue(&session_key).await;
+            queues
+                .ensure_open(&instance)
+                .map_err(PiCommandError::NotAccepted)?;
             let _policy = runtime_task.pi_resource_policy.read().await;
             let gate = run_config::gate(&runtime_task, &session_key).await;
             let _config = gate.lock().await;
             run_config::before_prompt(&runtime_task, &session_key)
                 .await
                 .map_err(PiCommandError::NotAccepted)?;
-            session_ops::call(&runtime_task, &session_key, command, false).await
+            let alive = || queues.ensure_open(&instance).is_ok();
+            session_ops::call_while(&runtime_task, &session_key, command, &alive).await
         })
         .await
 }

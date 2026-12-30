@@ -82,6 +82,7 @@ interface SendAttempt<T> {
 	sessionKey: string;
 	draft: DraftSnapshot;
 	refreshRunConfig: boolean;
+	rejectedTitle?: string;
 	submit: () => Promise<T>;
 }
 
@@ -693,12 +694,15 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			this.persistCurrentDraft();
 		} else {
 			const prev = this.drafts.get(sessionKey);
+			const value = [draft.value, prev?.value].filter(Boolean).join("\n\n");
+			const mentions = [...draft.mentions, ...(prev?.mentions ?? [])];
 			this.drafts.set(sessionKey, {
-				value: [draft.value, prev?.value].filter(Boolean).join("\n\n"),
+				value,
 				images: [...draft.images, ...(prev?.images ?? [])],
-				mentions: [...draft.mentions, ...(prev?.mentions ?? [])],
+				mentions,
 				suggestion: prev?.suggestion ?? null,
 			});
+			writePersistedDraft(sessionKey, value, mentions);
 		}
 	}
 
@@ -722,6 +726,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 		sessionKey,
 		draft,
 		refreshRunConfig,
+		rejectedTitle,
 		submit,
 	}: SendAttempt<T>): Promise<SendAttemptOutcome<T>> {
 		const { signal } = this.lifetime;
@@ -752,7 +757,7 @@ export class WebComposerController implements HostQueueDraftRestorer {
 					this.setSessionStatus(sessionKey, message);
 					this.toasts.show({
 						variant: "error",
-						title: t("common.unknownError"),
+						title: rejectedTitle ?? t("common.unknownError"),
 						description: message,
 					});
 					return { ok: false, reason: "rejected" };
@@ -942,21 +947,37 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			if (wasRunning && !sendNow) {
 				this.lastSubmissionSignal.set({ sessionKey: target.sessionKey });
 				const clientRequestId = randomId();
-				await this.submitWithRetry({
-					sessionKey: target.sessionKey,
-					draft,
-					refreshRunConfig: false,
-					submit: async () => {
-						await this.queue.enqueue(
-							target,
-							queueKind,
-							submission,
-							undefined,
-							undefined,
-							clientRequestId,
-						);
-					},
-				});
+				const finishPreview = this.queue.previewEnqueue(
+					target.sessionKey,
+					queueKind,
+					submission,
+					clientRequestId,
+				);
+				try {
+					const outcome = await this.submitWithRetry({
+						sessionKey: target.sessionKey,
+						draft,
+						refreshRunConfig: false,
+						rejectedTitle: t("chat.promptNotSent"),
+						submit: () =>
+							this.queue.enqueue(
+								target,
+								queueKind,
+								submission,
+								undefined,
+								undefined,
+								clientRequestId,
+							),
+					});
+					if (!outcome.ok && outcome.reason === "unknown") {
+						this.toasts.show({
+							variant: "error",
+							title: t("chat.promptOutcomeUnknown"),
+						});
+					}
+				} finally {
+					finishPreview();
+				}
 				return;
 			}
 

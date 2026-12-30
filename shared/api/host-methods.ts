@@ -13,6 +13,8 @@ export type ChatQueueSubmission = {
 	text: string;
 	images?: unknown[];
 	message?: string;
+	/** Matches the WebUI preview with the Host entry before the enqueue receipt. */
+	clientRequestId?: string;
 };
 
 export type ChatQueueEntryState =

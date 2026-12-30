@@ -876,6 +876,7 @@ async fn send_prompt(
     message: String,
     temporary: bool,
 ) -> Result<Value, PiCommandError> {
+    runtime.chat_sessions.queues().wait_for_queue(key).await;
     let _policy = runtime.pi_resource_policy.read().await;
     let response = call(
         runtime,
