@@ -82,7 +82,7 @@ export function createDesktopNotifications(
 				}
 				if (token !== pumpToken || id === null) break;
 				for (const listener of Array.from(listeners)) {
-					listener({ id });
+					listener({ id, action: null });
 				}
 			}
 		})();

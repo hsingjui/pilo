@@ -504,7 +504,7 @@ export function SidebarPanel(props: SidebarPanelProps) {
 				layout.collapsed() ? null : (
 					<View
 						testID="sidebar-resize-handle"
-						role="adjustable"
+						role="splitter"
 						focusable
 						accessibilityLabel={t("sidebar.adjustSidebar")}
 						accessibilityValue={{

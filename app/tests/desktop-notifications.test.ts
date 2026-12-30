@@ -83,7 +83,7 @@ test("fallback mode routes notifications through native module without touching 
 	expect(waiters.length).toBe(1);
 	waiters.shift()?.("pilo-session:1");
 	await flush();
-	expect(pressed).toEqual([{ id: "pilo-session:1" }]);
+	expect(pressed).toEqual([{ id: "pilo-session:1", action: null }]);
 
 	unsub();
 	expect(stopped).toBe(1);
@@ -139,8 +139,8 @@ test("packaged mode delegates directly to nsh Notifications", async () => {
 
 	const pressed: NotificationPress[] = [];
 	const unsub = api.onPress((press) => pressed.push(press));
-	listeners[0]?.({ id: "test" });
-	expect(pressed).toEqual([{ id: "test" }]);
+	listeners[0]?.({ id: "test", action: null });
+	expect(pressed).toEqual([{ id: "test", action: null }]);
 	unsub();
 	expect(listeners.length).toBe(0);
 	expect(nativeTouched).toBe(false);
@@ -268,13 +268,13 @@ test("connectSessionNotifications sends on completion and navigates on click", a
 		'pilo-session:[42,"p1","somewhere"]',
 		"other",
 	]) {
-		pressHandlers[0]?.({ id });
+		pressHandlers[0]?.({ id, action: null });
 	}
 	await flush();
 	expect(windowShown).toBe(0);
 	expect(store.state().navigation.session).toBe(null);
 
-	pressHandlers[0]?.({ id: shown[0].id });
+	pressHandlers[0]?.({ id: shown[0].id, action: null });
 	await flush();
 	await flush();
 	expect(windowShown).toBe(1);
@@ -285,6 +285,7 @@ test("connectSessionNotifications sends on completion and navigates on click", a
 	await store.selectProject("p1");
 	pressHandlers[0]?.({
 		id: `pilo-session:${JSON.stringify(["p1", sessionPath])}`,
+		action: null,
 	});
 	await flush();
 	expect(windowShown).toBe(2);
