@@ -13,6 +13,7 @@ import { Icon } from "../ui/icon";
 import { collapsibleRevealProps, useMountedCollapsible } from "../ui/motion";
 import { scrollbarTheme } from "../ui/scrollbar";
 import { workDurationText } from "./chat-activity-labels";
+import { createChatActivityGlide } from "./chat-activity-glide";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
 import { ChatMarkdown } from "./chat-markdown";
@@ -90,9 +91,12 @@ export function ChatThinkingActivity(props: {
 			? t("chat.thoughtDuration", { duration: workDurationText(durationMs) })
 			: t("chat.thought");
 	});
+	const glide = createChatActivityGlide(hasDetails);
 	return (
-		<View class="w-full">
+		<View class="w-full" onLayout={glide?.onItemLayout}>
 			<ChatDisclosureRow
+				{...glide?.headerProps}
+				gliding={glide !== null}
 				testID="chat-thinking"
 				expanded={hasDetails() ? open() : undefined}
 				disclosureKey={props.expansionKey()}

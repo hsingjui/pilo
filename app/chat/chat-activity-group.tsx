@@ -2,12 +2,12 @@ import {
 	computed,
 	effect,
 	linkedSignal,
+	reduceMotion,
 	Text,
 	untracked,
 	View,
 	type ViewRef,
 } from "nsh";
-import { Collapsible } from "nsh/base";
 
 import {
 	shouldAutoCollapseAssistantActivity,
@@ -24,9 +24,10 @@ import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import {
 	chevronRotateStyle,
-	collapsibleRevealProps,
+	MOTION,
 	useMountedCollapsible,
 } from "../ui/motion";
+import { RowGlide } from "../ui/row-glide";
 import { Spinner } from "../ui/spinner";
 import {
 	activitySummaryLabel,
@@ -52,6 +53,8 @@ import {
 } from "./chat-sticky-work";
 import { ChatThinkingActivity } from "./chat-thinking-activity";
 import { ChatToolActivity } from "./chat-tool-activity";
+
+const ACTIVITY_MOUNT_BATCH_SIZE = 12;
 
 export interface ChatActivityGroupProps {
 	/** A run of thinking and tool calls between two texts of a reply. */
@@ -84,6 +87,7 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 	const readingFont = ChatReadingFont();
 	const iconAlignment = createReadingIconAlignment();
 	let container: ViewRef | undefined;
+	let region: ViewRef | undefined;
 	const groupKey = computed(() => `${props.expansionKey()}:group`);
 	const running = computed(() =>
 		activity().some((item) => item.status === "running"),
@@ -106,6 +110,61 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 		),
 	);
 	const showBody = useMountedCollapsible(open, groupKey);
+	const mountLimit = linkedSignal<number | null>(() => {
+		groupKey();
+		return null;
+	});
+	// Mount each batch inside the clip first; animate its measured height in a
+	// separate commit so list relayout cannot replace the reveal with a jump.
+	const revealHeight = linkedSignal<number | undefined>(() => {
+		groupKey();
+		return undefined;
+	});
+	const bodyVisible = computed(() => open() && revealHeight() !== 0);
+	let measuredBodyHeight = 0;
+	const animateReveal = () => {
+		if (!reduceMotion()) {
+			region?.animateLayout({ type: "spring", ...MOTION.spring.smooth });
+		}
+	};
+	const revealMeasuredBody = (height: number) => {
+		measuredBodyHeight = height;
+		if (height <= 0 || !open() || revealHeight() === undefined) return;
+		// Once all rows are measured, return to natural height for nested details.
+		const next = mountLimit() === null ? undefined : height;
+		if (revealHeight() === next) return;
+		animateReveal();
+		revealHeight.set(next);
+	};
+	const renderedActivities = () => {
+		const items = activity();
+		const limit = mountLimit();
+		return limit === null ? items : items.slice(0, limit);
+	};
+	effect(() => {
+		if (!showBody()) measuredBodyHeight = 0;
+	});
+	effect(() => {
+		const limit = mountLimit();
+		if (!bodyVisible() || limit === null) return;
+		// Leave a frame for the current batch to commit before mounting more rows.
+		let frame = requestAnimationFrame(() => {
+			frame = requestAnimationFrame(() => {
+				const total = activity().length;
+				if (total <= limit) {
+					mountLimit.set(null);
+					if (untracked(open) && untracked(revealHeight) !== undefined) {
+						animateReveal();
+						revealHeight.set(undefined);
+					}
+					return;
+				}
+				const next = limit + ACTIVITY_MOUNT_BATCH_SIZE;
+				mountLimit.set(next < total ? next : null);
+			});
+		});
+		return () => cancelAnimationFrame(frame);
+	});
 	const bodyHeight = linkedSignal(() => {
 		groupKey();
 		showBody();
@@ -133,6 +192,7 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 					activity(),
 				)
 			) {
+				animateReveal();
 				expansion.setOpen(key, false);
 			}
 		});
@@ -152,6 +212,7 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 			: activitySummaryLabel(summarizeAssistantActivity(activity())),
 	);
 	const collapseGroup = () => {
+		animateReveal();
 		expansion.setOpen(groupKey(), false);
 		expansion.collapseActivityDetails(
 			props.messageId(),
@@ -190,6 +251,22 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 					if (open()) {
 						collapseGroup();
 					} else {
+						if (showBody()) {
+							animateReveal();
+							if (mountLimit() === null) {
+								revealHeight.set(undefined);
+							} else if (revealHeight() === 0 && measuredBodyHeight > 0) {
+								revealHeight.set(measuredBodyHeight);
+							}
+						} else {
+							measuredBodyHeight = 0;
+							mountLimit.set(
+								activity().length > ACTIVITY_MOUNT_BATCH_SIZE
+									? ACTIVITY_MOUNT_BATCH_SIZE
+									: null,
+							);
+							revealHeight.set(reduceMotion() ? undefined : 0);
+						}
 						expansion.setOpen(groupKey(), true);
 					}
 				}}
@@ -235,77 +312,85 @@ export function ChatActivityGroup(props: ChatActivityGroupProps) {
 					) : null
 				}
 			</ChatDisclosureRow>
-			<Collapsible
-				open={open()}
-				class="-mx-1"
-				{...collapsibleRevealProps()}
-				content={
-					<>
-						{() =>
-							showBody() ? (
-								<View class="px-1 pt-0.5">
-									<View
-										class="gap-0.5"
-										onLayout={
-											props.topLevel
-												? ({ bounds }) => {
-														const next = bounds.size.height;
-														if (Math.abs(untracked(bodyHeight) - next) >= 1) {
-															bodyHeight.set(next);
-															stickyWork.notifyLayout();
-														}
-													}
-												: undefined
-										}
-									>
-										{/* Kept by place and kind, as the reply's segments are. */}
-										<Each
-											of={activity()}
-											key={(item, index) =>
-												`${index}:${item.type === "thinking" ? "thinking" : "tool"}`
+			<View
+				ref={(node) => {
+					region = node;
+				}}
+				class="-mx-1 overflow-hidden"
+				accessibilityElementsHidden={!bodyVisible()}
+				style={{
+					height: open() ? revealHeight() : 0,
+					pointerEvents: bodyVisible() ? undefined : "none",
+				}}
+			>
+				{() =>
+					showBody() ? (
+						<View
+							class="shrink-0 px-1 pt-0.5"
+							onLayout={({ bounds }) => revealMeasuredBody(bounds.size.height)}
+						>
+							<RowGlide
+								class="gap-0.5"
+								pillClass="-mx-1 rounded-(--pilo-radius-md) bg-hover"
+								resetKey={groupKey}
+								onLayout={
+									props.topLevel
+										? ({ bounds }) => {
+												const next = bounds.size.height;
+												if (Math.abs(untracked(bodyHeight) - next) >= 1) {
+													bodyHeight.set(next);
+													stickyWork.notifyLayout();
+												}
 											}
-										>
-											{(item) =>
-												untracked(item).type === "thinking" ? (
-													<ChatThinkingActivity
-														activity={item as () => ThinkingActivity}
-														expansion={expansion}
-														expansionKey={() =>
-															chatThinkingExpansionKey(
-																props.expansionKey(),
-																item().id,
-															)
-														}
-														showDuration={() =>
-															props.preferences().showWorkDuration
-														}
-													/>
-												) : (
-													<ChatToolActivity
-														activity={item as () => ToolCallActivity}
-														expansion={expansion}
-														expansionKey={() =>
-															chatToolExpansionKey(props.messageId(), item().id)
-														}
-													/>
-												)
-											}
-										</Each>
-									</View>
-									{props.topLevel ? (
-										<ChatWorkCollapseFooter
-											testID="chat-activity-collapse-bottom"
-											parentOpen={open()}
-											tall={tall()}
-											entry={stickyEntry}
-										/>
-									) : null}
-								</View>
-							) : null
-						}
-					</>
+										: undefined
+								}
+							>
+								{/* Kept by place and kind, as the reply's segments are. */}
+								<Each
+									of={renderedActivities()}
+									key={(item, index) =>
+										`${index}:${item.type === "thinking" ? "thinking" : "tool"}`
+									}
+								>
+									{(item) =>
+										untracked(item).type === "thinking" ? (
+											<ChatThinkingActivity
+												activity={item as () => ThinkingActivity}
+												expansion={expansion}
+												expansionKey={() =>
+													chatThinkingExpansionKey(
+														props.expansionKey(),
+														item().id,
+													)
+												}
+												showDuration={() =>
+													props.preferences().showWorkDuration
+												}
+											/>
+										) : (
+											<ChatToolActivity
+												activity={item as () => ToolCallActivity}
+												expansion={expansion}
+												expansionKey={() =>
+													chatToolExpansionKey(props.messageId(), item().id)
+												}
+											/>
+										)
+									}
+								</Each>
+							</RowGlide>
+							{props.topLevel ? (
+								<ChatWorkCollapseFooter
+									testID="chat-activity-collapse-bottom"
+									parentOpen={open()}
+									tall={tall()}
+									entry={stickyEntry}
+								/>
+							) : null}
+						</View>
+					) : null
 				}
-			/>
+			</View>
 		</View>
 	);
 }

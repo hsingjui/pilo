@@ -23,8 +23,14 @@ import { Foreground } from "../ui/foreground";
 import { Icon } from "../ui/icon";
 import { collapsibleRevealProps } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
+import { createChatActivityGlide } from "./chat-activity-glide";
 import { ChatActivityPreview } from "./chat-activity-preview";
-import { toolIconName, toolLabel, toolSkillName } from "./chat-activity-labels";
+import {
+	toolCodePreview,
+	toolIconName,
+	toolLabel,
+	toolSkillName,
+} from "./chat-activity-labels";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
 import { ChatMediaActions } from "./chat-media-actions";
@@ -55,6 +61,7 @@ export function ChatToolActivity(props: {
 	const running = computed(() => activity().status === "running");
 	const failed = computed(() => activity().isError === true);
 	const preview = computed(() => toolPreview(activity()));
+	const hoverPreview = computed(() => toolCodePreview(activity()) ?? preview());
 	const filePath = computed(() => toolFilePath(activity()));
 	const toolName = computed(() => activity().toolName.toLowerCase());
 	const showsFile = () => {
@@ -152,8 +159,11 @@ export function ChatToolActivity(props: {
 		media.openFile?.(path, lineRange);
 	};
 	const rowColor = () => token(failed() ? "destructive" : "muted-foreground");
+	const glide = createChatActivityGlide(
+		() => hasDetails() || openablePath() !== null,
+	);
 	return (
-		<View class="w-full">
+		<View class="w-full" onLayout={glide?.onItemLayout}>
 			{() => {
 				const path = openablePath();
 				const value = previewLabel();
@@ -165,10 +175,11 @@ export function ChatToolActivity(props: {
 					return (
 						<Foreground.Provider value={rowColor}>
 							<View
+								{...glide?.headerProps}
 								testID="chat-tool"
 								class={classNames(
 									"-mx-1 min-h-6 flex-row items-center gap-1.5 rounded-(--pilo-radius-md) px-1 py-0.5",
-									hasDetails() ? "hover:bg-hover" : undefined,
+									hasDetails() && !glide ? "hover:bg-hover" : undefined,
 									open() ? "bg-hover" : undefined,
 								)}
 							>
@@ -217,7 +228,7 @@ export function ChatToolActivity(props: {
 											onPress={openPath}
 										>
 											<Text
-												class="min-w-0 truncate font-mono font-normal text-muted-foreground"
+												class="pointer-events-none min-w-0 truncate font-mono font-normal text-muted-foreground"
 												style={{ fontSize: token("pilo-code-font-size") }}
 											>
 												{value}
@@ -254,6 +265,8 @@ export function ChatToolActivity(props: {
 				const iconAlignment = createReadingIconAlignment();
 				return (
 					<ChatDisclosureRow
+						{...glide?.headerProps}
+						gliding={glide !== null}
 						testID="chat-tool"
 						tone={failed() ? "destructive" : "muted"}
 						expanded={hasDetails() ? open() : undefined}
@@ -263,7 +276,7 @@ export function ChatToolActivity(props: {
 						accessibilityLabel={
 							previewLabel() ? `${label()} ${previewLabel()}` : label()
 						}
-						previewText={preview}
+						previewText={hoverPreview}
 						onPress={() =>
 							props.expansion.setOpen(props.expansionKey(), !open())
 						}

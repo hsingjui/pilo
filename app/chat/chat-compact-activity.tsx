@@ -31,10 +31,12 @@ import type {
 import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
 import { collapsibleRevealProps, useMountedCollapsible } from "../ui/motion";
+import { RowGlide } from "../ui/row-glide";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import {
 	activitySummaryLabel,
 	compactToolDisplay as buildCompactToolDisplay,
+	toolCodePreview,
 	toolIconName,
 	workDurationText,
 } from "./chat-activity-labels";
@@ -162,7 +164,11 @@ export function ChatCompactActivityItems(props: {
 	showDuration: () => boolean;
 }) {
 	return (
-		<View class="gap-0.5">
+		<RowGlide
+			class="gap-0.5"
+			pillClass="-mx-1 rounded-(--pilo-radius-md) bg-hover"
+			resetKey={props.messageId}
+		>
 			<Each
 				of={props.activities()}
 				key={(item, index) => `${index}:${item.type}`}
@@ -188,7 +194,7 @@ export function ChatCompactActivityItems(props: {
 					)
 				}
 			</Each>
-		</View>
+		</RowGlide>
 	);
 }
 
@@ -264,7 +270,7 @@ export function ChatCompactActivityGroup(props: {
 	const livePreviewText = computed(() => {
 		const current = liveActivity();
 		return current?.type === "tool"
-			? compactToolDisplay(current).tooltip
+			? (toolCodePreview(current) ?? compactToolDisplay(current).tooltip)
 			: null;
 	});
 

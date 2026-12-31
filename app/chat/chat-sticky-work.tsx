@@ -1,8 +1,20 @@
-import { computed, context, Text, View, type ViewRef } from "nsh";
+import {
+	computed,
+	context,
+	effect,
+	reduceMotion,
+	Text,
+	View,
+	type ViewRef,
+} from "nsh";
 
 import { t } from "../state/i18n";
 import { Icon } from "../ui/icon";
-import { chevronRotateStyle } from "../ui/motion";
+import {
+	chevronRotateStyle,
+	MOTION,
+	useMountedCollapsible,
+} from "../ui/motion";
 import { Spinner } from "../ui/spinner";
 import { ChatDisclosureRow } from "./chat-disclosure-row";
 import type { ChatDisclosureScrollRow } from "./chat-expansion";
@@ -160,31 +172,60 @@ export function ChatWorkCollapseFooter(props: {
 	);
 
 	const visible = computed(() => visibility().open);
+	const showFooter = useMountedCollapsible(visible, props.entry.key);
+	let region: ViewRef | undefined;
+	let previous: { key: string; open: boolean } | undefined;
+	effect(() => {
+		const current = visibility();
+		const before = previous;
+		previous = current;
+		if (!before || before.key !== current.key || before.open === current.open) {
+			return;
+		}
+		if (!reduceMotion()) {
+			region?.animateLayout({ type: "spring", ...MOTION.spring.smooth });
+		}
+	});
 
-	return () =>
-		visible() ? (
-			<View class="mt-1 border-t border-border/40 pt-1">
-				<ChatDisclosureRow
-					testID={props.testID}
-					expanded
-					disclosureKey={props.entry.key()}
-					scrollTarget={() => workScrollTarget(props.entry)}
-					onPress={() => props.entry.collapse()}
-				>
-					<View
-						class="shrink-0 items-center justify-center"
-						style={iconAlignment.style()}
-					>
-						<Icon name="ChevronUp" size={14} />
+	return (
+		<View
+			ref={(node) => {
+				region = node;
+			}}
+			class="overflow-hidden"
+			accessibilityElementsHidden={!visible()}
+			style={{
+				height: visible() ? undefined : 0,
+				pointerEvents: visible() ? undefined : "none",
+			}}
+		>
+			{() =>
+				showFooter() ? (
+					<View class="mt-1 shrink-0 border-t border-border/40 pt-1">
+						<ChatDisclosureRow
+							testID={props.testID}
+							expanded
+							disclosureKey={props.entry.key()}
+							scrollTarget={() => workScrollTarget(props.entry)}
+							onPress={() => props.entry.collapse()}
+						>
+							<View
+								class="shrink-0 items-center justify-center"
+								style={iconAlignment.style()}
+							>
+								<Icon name="ChevronUp" size={14} />
+							</View>
+							<Text
+								class="min-w-0 flex-1 truncate font-sans font-medium leading-snug text-muted-foreground"
+								style={readingTextStyle(readingFont())}
+								onTextLayout={iconAlignment.onTextLayout}
+							>
+								{() => t("chat.collapseWorkActivity")}
+							</Text>
+						</ChatDisclosureRow>
 					</View>
-					<Text
-						class="min-w-0 flex-1 truncate font-sans font-medium leading-snug text-muted-foreground"
-						style={readingTextStyle(readingFont())}
-						onTextLayout={iconAlignment.onTextLayout}
-					>
-						{() => t("chat.collapseWorkActivity")}
-					</Text>
-				</ChatDisclosureRow>
-			</View>
-		) : null;
+				) : null
+			}
+		</View>
+	);
 }

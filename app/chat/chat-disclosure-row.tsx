@@ -1,4 +1,4 @@
-import { split, token, View, type ViewProps } from "nsh";
+import { computed, split, token, View, type ViewProps } from "nsh";
 
 import { classNames } from "../ui/class-names";
 import { focusRingStyle } from "../ui/focus-ring-style";
@@ -20,6 +20,7 @@ export interface ChatDisclosureRowProps extends Omit<ViewProps, "onPress"> {
 	/** The row's text and icons color: muted, or destructive for a failure. */
 	tone?: "muted" | "destructive";
 	previewText?: () => string | null;
+	gliding?: boolean;
 	onPress?: () => void;
 }
 
@@ -38,12 +39,15 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 		"scrollTarget",
 		"tone",
 		"previewText",
+		"gliding",
 		"class",
 		"disabled",
 		"onPress",
 		"children",
 	]);
 	const disclose = ChatDisclosureAction();
+	const previewText = local.previewText;
+	const hasPreview = computed(() => Boolean(previewText?.()));
 	const color = () =>
 		token(local.tone === "destructive" ? "destructive" : "muted-foreground");
 	const row = () => (
@@ -58,10 +62,15 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 			}
 			class={classNames(
 				"-mx-1 min-h-6 flex-row items-center gap-1.5 rounded-(--pilo-radius-md) px-1 py-0.5",
-				local.disabled ? undefined : "hover:bg-hover",
+				local.disabled || local.gliding ? undefined : "hover:bg-hover",
 				local.class,
 			)}
-			style={[tactileTransition("background-color"), rest.style]}
+			style={[
+				tactileTransition("background-color"),
+				rest.style,
+				// Keep nsh from showing a second hint on truncated text.
+				hasPreview() ? { pointerEvents: "box-only" } : undefined,
+			]}
 			focusVisibleStyle={focusRingStyle(token("ring"), undefined, undefined, {
 				width: 2,
 			})}
@@ -78,7 +87,6 @@ export function ChatDisclosureRow(props: ChatDisclosureRowProps) {
 			{local.children}
 		</View>
 	);
-	const previewText = local.previewText;
 	return (
 		<Foreground.Provider value={color}>
 			{previewText ? (
