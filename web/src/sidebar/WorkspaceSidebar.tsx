@@ -54,6 +54,8 @@ interface WorkspaceSidebarProps {
 	open: boolean;
 	sidebarVisible: boolean;
 	mode: SidebarViewMode;
+	sectionOverrides: Readonly<Record<string, boolean>>;
+	onToggleSection: (key: string, defaultExpanded: boolean) => void;
 	onChangeMode: (mode: SidebarViewMode) => void;
 	onClose: () => void;
 	onOpenSearch: () => void;
@@ -105,6 +107,8 @@ export function WorkspaceSidebar({
 	open,
 	sidebarVisible,
 	mode,
+	sectionOverrides,
+	onToggleSection,
 	onChangeMode,
 	onClose,
 	onOpenSearch,
@@ -119,9 +123,6 @@ export function WorkspaceSidebar({
 	const [confirmingDeleteKey, setConfirmingDeleteKey] = useState<string | null>(
 		null,
 	);
-	const [sectionOverrides, setSectionOverrides] = useState<
-		Record<string, boolean>
-	>({});
 	const [projectLimits, setProjectLimits] = useState<Record<string, number>>(
 		{},
 	);
@@ -248,13 +249,6 @@ export function WorkspaceSidebar({
 		);
 		return { groups, loading, failed };
 	}, [archiveView, projects, state]);
-
-	const toggleSection = (key: string, defaultExpanded: boolean) => {
-		setSectionOverrides((prev) => ({
-			...prev,
-			[key]: !(prev[key] ?? defaultExpanded),
-		}));
-	};
 
 	const handleSelectSession = (session: SidebarSession) => {
 		setConfirmingDeleteKey(null);
@@ -461,7 +455,7 @@ export function WorkspaceSidebar({
 						projectLimits={projectLimits}
 						isDesktop={isDesktop}
 						classes={classes}
-						onToggleSection={toggleSection}
+						onToggleSection={onToggleSection}
 						onLoadSessions={(projectId) => void store.loadSessions(projectId)}
 						onShowArchive={showArchive}
 						onNewSession={handleNewSession}

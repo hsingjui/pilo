@@ -196,10 +196,14 @@ function RemoteWorkspaceView({
 	const transcriptState = useSignal(chat.state);
 	const isBusy = useSignal(() => composer.running());
 	const lastSubmission = useSignal(composer.lastSubmission);
+	const lastDraftSubmission = useSignal(composer.lastDraftSubmission);
 
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
 	const [sidebarMode, setSidebarMode] = useState<SidebarViewMode>("projects");
+	const [sidebarSectionOverrides, setSidebarSectionOverrides] = useState<
+		Record<string, boolean>
+	>({});
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [renaming, setRenaming] = useState<RenameSessionTarget | null>(null);
 	const [deleting, setDeleting] = useState<DeleteSessionTarget | null>(null);
@@ -244,6 +248,33 @@ function RemoteWorkspaceView({
 		workspace.reconcileProjects(idList);
 		terminals.reconcileProjects(new Set(idList));
 	}, [appState.projects, workspace, terminals]);
+
+	// The drawer unmounts while closed, but a first send still expands its project.
+	useEffect(() => {
+		if (!lastDraftSubmission) return;
+		const { projectId } = lastDraftSubmission;
+		const { projects, sessionIndexes } = store.state();
+		const project = projects.find((item) => item.id === projectId);
+		const projectKey = `project:${projectId}`;
+		const envKey = project ? `env:${project.connection.id}` : null;
+		setSidebarSectionOverrides((prev) => {
+			const expandEnv = envKey !== null && prev[envKey] === false;
+			if (prev[projectKey] === true && !expandEnv) return prev;
+			return {
+				...prev,
+				[projectKey]: true,
+				...(expandEnv ? { [envKey]: true } : {}),
+			};
+		});
+		if (!sessionIndexes[projectId]) void store.loadSessions(projectId);
+	}, [lastDraftSubmission, store]);
+
+	const toggleSidebarSection = (key: string, defaultExpanded: boolean) => {
+		setSidebarSectionOverrides((prev) => ({
+			...prev,
+			[key]: !(prev[key] ?? defaultExpanded),
+		}));
+	};
 
 	const canUseGit =
 		client.hasMethod("git.status") && client.hasMethod("git.diff");
@@ -687,6 +718,8 @@ function RemoteWorkspaceView({
 							open={sidebarOpen}
 							sidebarVisible={sidebarVisible}
 							mode={sidebarMode}
+							sectionOverrides={sidebarSectionOverrides}
+							onToggleSection={toggleSidebarSection}
 							onChangeMode={setSidebarMode}
 							onClose={handleCloseSidebar}
 							onOpenSearch={() => setSearchOpen(true)}

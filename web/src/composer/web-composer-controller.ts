@@ -29,6 +29,7 @@ import { piModelSupportsImages } from "@shared/pi-model-selection";
 import { promptEnhancementModel } from "@shared/prompt-enhancement";
 import { randomId } from "@shared/random-id";
 
+import { isTemporarySessionKey } from "../../../app/state/app-state";
 import { t } from "../../../app/state/i18n";
 import type { ChatRunConfigStore } from "../../../app/state/chat-run-config";
 import type { ChatTranscriptStore } from "../../../app/state/chat-transcript-store";
@@ -129,6 +130,11 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	private readonly lastSubmissionSignal = signal<{ sessionKey: string } | null>(
 		null,
 	);
+	private readonly submittedDraftKeys = new Set<string>();
+	private readonly lastDraftSubmissionSignal = signal<{
+		projectId: string;
+		sessionKey: string;
+	} | null>(null);
 	private readonly current = signal<Omit<WebComposerState, "sendMode">>({
 		value: "",
 		images: [],
@@ -151,6 +157,10 @@ export class WebComposerController implements HostQueueDraftRestorer {
 	readonly target: Accessor<HostQueueTarget | null> = this.targetSignal;
 	readonly lastSubmission: Accessor<{ sessionKey: string } | null> =
 		this.lastSubmissionSignal;
+	readonly lastDraftSubmission: Accessor<{
+		projectId: string;
+		sessionKey: string;
+	} | null> = this.lastDraftSubmissionSignal;
 
 	constructor(deps: {
 		client: HostClient;
@@ -795,6 +805,17 @@ export class WebComposerController implements HostQueueDraftRestorer {
 			const clientRequestId = randomId();
 			const outgoingMessage = chatSubmissionMessage(submission);
 			this.lastSubmissionSignal.set({ sessionKey: target.sessionKey });
+			if (
+				!target.sessionPath &&
+				!isTemporarySessionKey(target.sessionKey) &&
+				!this.submittedDraftKeys.has(target.sessionKey)
+			) {
+				this.submittedDraftKeys.add(target.sessionKey);
+				this.lastDraftSubmissionSignal.set({
+					projectId: target.projectId,
+					sessionKey: target.sessionKey,
+				});
+			}
 			localMessageId =
 				this.transcript?.submitLocal(
 					target.sessionKey,

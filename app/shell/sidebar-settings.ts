@@ -1,10 +1,16 @@
 import { type Accessor, signal, Storage } from "nsh";
 
+import type { Connection } from "@shared/api/pi-runtime-types";
 import {
 	hostStorageKey,
 	LOCAL_HOST_ID,
 	readMigratedStorage,
 } from "@shared/host-id";
+import {
+	connectionSection,
+	isLocal,
+	projectSection,
+} from "../state/sidebar-projects";
 
 /** How the sidebar lists sessions: under their projects, or newest first. */
 export type SidebarView = "projects" | "recent";
@@ -107,15 +113,47 @@ export class SidebarSettingsStore {
 	}
 
 	setSectionCollapsed(id: string, collapsed: boolean): Promise<void> {
-		const collapsedSections = {
-			...this.current().collapsedSections,
-			[id]: collapsed,
-		};
+		return this.setSectionsCollapsed({ [id]: collapsed });
+	}
+
+	setSectionsCollapsed(updates: Record<string, boolean>): Promise<void> {
+		const current = this.current().collapsedSections;
+		let changed = false;
+		for (const [id, collapsed] of Object.entries(updates)) {
+			if (current[id] !== collapsed) {
+				changed = true;
+				break;
+			}
+		}
+		if (!changed) return Promise.resolve();
+		const collapsedSections = { ...current, ...updates };
 		this.current.set({ ...this.current(), collapsedSections });
 		return Storage.setItem(
 			hostStorageKey(this.hostId, COLLAPSED_SECTIONS_KEY),
 			JSON.stringify(collapsedSections),
 		);
+	}
+
+	/**
+	 * Expands a project section and, when collapsed, its connection section.
+	 * Leaves already-expanded default connection entries out of storage.
+	 */
+	expandProject(projectId: string, connection?: Connection): Promise<void> {
+		const current = this.current().collapsedSections;
+		const updates: Record<string, boolean> = {};
+		const projectKey = projectSection(projectId);
+		if (current[projectKey] !== false) {
+			updates[projectKey] = false;
+		}
+		if (connection) {
+			const envKey = connectionSection(connection.id);
+			const envDefaultCollapsed =
+				this.hostId !== LOCAL_HOST_ID && isLocal(connection);
+			if (current[envKey] ?? envDefaultCollapsed) {
+				updates[envKey] = false;
+			}
+		}
+		return this.setSectionsCollapsed(updates);
 	}
 
 	setProjectOrder(

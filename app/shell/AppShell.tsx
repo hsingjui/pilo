@@ -256,6 +256,52 @@ export function AppShell(props: AppShellProps) {
 	const sessionShortcuts = () => (shortcutsPaused() ? null : shortcuts());
 	const sidebarSettings = props.sidebarSettings ?? new SidebarSettingsStore();
 	if (!sidebarSettings.loaded()) void sidebarSettings.load();
+	// Expand a project once when a new chat in it sends its first message, so
+	// the new session row stays visible after the project row drops selection.
+	const seenSubmittedDrafts = new Set<string>(
+		untracked(() => {
+			const initial = store.state();
+			return [
+				...initial.pendingDrafts.keys(),
+				...(initial.sentDrafts?.keys() ?? []),
+				...(initial.sendIssues?.keys() ?? []),
+			];
+		}),
+	);
+	const submittedDrafts = computed(
+		() => {
+			const { pendingDrafts, sentDrafts } = store.state();
+			return { pendingDrafts, sentDrafts };
+		},
+		{
+			equals: (prev, next) =>
+				prev.pendingDrafts === next.pendingDrafts &&
+				prev.sentDrafts === next.sentDrafts,
+		},
+	);
+	effect(() => {
+		if (!sidebarSettings.loaded()) return;
+		const { pendingDrafts, sentDrafts } = submittedDrafts();
+		untracked(() => {
+			const projectsToExpand = new Set<string>();
+			for (const [key, draft] of pendingDrafts) {
+				if (seenSubmittedDrafts.has(key)) continue;
+				seenSubmittedDrafts.add(key);
+				projectsToExpand.add(draft.projectId);
+			}
+			for (const [key, draft] of sentDrafts ?? []) {
+				if (seenSubmittedDrafts.has(key)) continue;
+				seenSubmittedDrafts.add(key);
+				projectsToExpand.add(draft.projectId);
+			}
+			if (projectsToExpand.size === 0) return;
+			const projects = store.state().projects;
+			for (const projectId of projectsToExpand) {
+				const project = projects.find((item) => item.id === projectId);
+				void sidebarSettings.expandProject(projectId, project?.connection);
+			}
+		});
+	});
 	const sidebarLayout = createSidebarLayout(sidebarSettings);
 	const collapsed = sidebarLayout.collapsed;
 	// The expand button fades in once the sidebar has collapsed, and out as
