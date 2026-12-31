@@ -97,7 +97,7 @@ export function ProjectSection(props: {
 	const canDrag = () => collapsed() && sort?.enabled() === true;
 	const selected = computed(() => {
 		if (background) return false;
-		const open = store.openSession();
+		const open = store.sidebarSession();
 		if (open === null) return activeProject(store.state())?.id === id();
 		if (
 			open.projectId !== id() ||

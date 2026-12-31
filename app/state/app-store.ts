@@ -1,4 +1,10 @@
-import { type Accessor, computed, lifecycle, signal } from "@pilo-reactive";
+import {
+	type Accessor,
+	batch,
+	computed,
+	lifecycle,
+	signal,
+} from "@pilo-reactive";
 
 import { errorMessage } from "@shared/app-error";
 import {
@@ -81,6 +87,35 @@ export class AppStore {
 	readonly state: Accessor<AppState> = this.current;
 	/** The active navigation session slice, isolated from unrelated AppState changes. */
 	readonly openSession = computed(() => this.current().navigation.session);
+	private readonly pendingSidebarSession = signal<{
+		navigation: AppState["navigation"];
+		session: SessionSelection;
+	} | null>(null);
+	private readonly sidebarPreview = computed(() => {
+		const pending = this.pendingSidebarSession();
+		if (!pending) return null;
+		const { navigation, projects } = this.current();
+		const previous = pending.navigation.session;
+		const open = navigation.session;
+		// Project refreshes can replace navigation, and a draft can gain a path
+		// without changing which chat is open.
+		if (
+			navigation.projectId !== pending.navigation.projectId ||
+			open?.projectId !== previous?.projectId ||
+			open?.sessionId !== previous?.sessionId ||
+			(open?.sessionId === undefined &&
+				runtimeSessionPathKey(open?.sessionPath ?? "") !==
+					runtimeSessionPathKey(previous?.sessionPath ?? "")) ||
+			!projects.some(({ id }) => id === pending.session.projectId)
+		) {
+			return null;
+		}
+		return pending.session;
+	});
+	/** The desktop sidebar can highlight a clicked session before opening its chat. */
+	readonly sidebarSession = computed(
+		() => this.sidebarPreview() ?? this.openSession(),
+	);
 	/** The saved session whose chat is visible in the foreground. */
 	readonly viewedSessionKey = computed(() => {
 		const open = this.openSession();
@@ -358,10 +393,14 @@ export class AppStore {
 			focusComposer,
 		}: { temporary: boolean; focusComposer: boolean },
 	) {
-		if (!focusComposer && this.allocatingDraft === this.selectionRequest)
-			return;
-		const request = ++this.selectionRequest;
 		const state = this.current();
+		if (
+			!focusComposer &&
+			(this.allocatingDraft === this.selectionRequest ||
+				this.sidebarPreview() !== null)
+		)
+			return;
+		const request = this.beginSelection();
 		const openId = this.keepsOpenDraft(projectId, temporary)
 			? state.navigation.session?.sessionId
 			: undefined;
@@ -517,9 +556,36 @@ export class AppStore {
 		});
 	}
 
+	private beginSelection() {
+		const request = ++this.selectionRequest;
+		this.pendingSidebarSession.set(null);
+		return request;
+	}
+
+	/** Highlights a saved session now; the sidebar commits the navigation after a frame. */
+	previewSessionSelection(
+		session: { projectId: string; sessionPath: string },
+		showChat: () => void,
+	) {
+		const request = ++this.selectionRequest;
+		const navigation = this.current().navigation;
+		this.pendingSidebarSession.set({ navigation, session });
+		return () => {
+			if (request !== this.selectionRequest) return;
+			if (!this.sidebarPreview() || !this.isShown()) {
+				this.pendingSidebarSession.set(null);
+				return;
+			}
+			batch(() => {
+				showChat();
+				this.selectSession(session.projectId, session.sessionPath);
+			});
+		};
+	}
+
 	/** Opens again a new chat Pi has not saved yet, by its draft session id. */
 	selectDraft(projectId: string, sessionId: string) {
-		this.selectionRequest++;
+		this.beginSelection();
 		this.apply({ type: "project_selected", projectId, sessionId });
 	}
 
@@ -528,7 +594,7 @@ export class AppStore {
 	 * completed turns.
 	 */
 	selectSession(projectId: string, sessionPath: string) {
-		this.selectionRequest++;
+		this.beginSelection();
 		const sessions = this.current().sessionIndexes[projectId]?.sessions;
 		const pathKey = runtimeSessionPathKey(sessionPath);
 		// Pi can report a different Windows spelling than the session index.

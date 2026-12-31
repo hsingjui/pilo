@@ -223,7 +223,7 @@ export function SessionRow(props: {
 	});
 	const selected = computed(() => {
 		if (navigationOnly) return false;
-		const open = store.openSession();
+		const open = store.sidebarSession();
 		const current = session();
 		if (open?.projectId !== current.projectId) return false;
 		return saved()
@@ -617,7 +617,22 @@ export function SessionRow(props: {
 				onPress={() => {
 					glide?.dismiss();
 					const { projectId, sessionPath, id } = session();
-					props.onSelectChat?.(projectId);
+					const showChat = () => props.onSelectChat?.(projectId);
+					const open = store.openSession();
+					const alreadyOpen =
+						open?.projectId === projectId && open.sessionPath === sessionPath;
+					if (sessionPath && !navigationOnly && !alreadyOpen) {
+						const commit = store.previewSessionSelection(
+							{ projectId, sessionPath },
+							showChat,
+						);
+						// The first callback is before paint. Let that frame show the selection.
+						requestAnimationFrame(() => {
+							requestAnimationFrame(commit);
+						});
+						return;
+					}
+					showChat();
 					if (sessionPath) store.selectSession(projectId, sessionPath);
 					else store.selectDraft(projectId, id);
 				}}
