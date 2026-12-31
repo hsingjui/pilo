@@ -254,6 +254,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	let lastContentHeight = 0;
 	let lastMaxOffset = 0;
 	let lastScrollMaxOffset: number | null = null;
+	let lastOffsetY: number | null = null;
 	let dragging = false;
 	let settlingInitialEnd = restore === null;
 	let initialEndSettleFrame: number | undefined;
@@ -497,6 +498,9 @@ export function ChatMessages(props: ChatMessagesProps) {
 		}
 		if (lastContentHeight > 0) {
 			lastMaxOffset = Math.max(0, lastContentHeight - height);
+			if (lastOffsetY !== null && lastOffsetY > lastMaxOffset) {
+				lastOffsetY = lastMaxOffset;
+			}
 		}
 	};
 	const noteContentHeight = (height: number) => {
@@ -511,10 +515,62 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const viewport = untracked(viewportHeight);
 		if (viewport > 0) {
 			lastMaxOffset = Math.max(0, height - viewport);
+			if (lastOffsetY !== null && lastOffsetY > lastMaxOffset) {
+				lastOffsetY = lastMaxOffset;
+			}
+		}
+	};
+	const syncAwayForContentSize = (prevMaxOffset: number) => {
+		if (
+			stopped ||
+			suspendedFollowing !== undefined ||
+			restoring ||
+			settlingInitialEnd ||
+			catchingUpToEnd
+		) {
+			return;
+		}
+		const viewport = untracked(viewportHeight);
+		if (viewport <= 0) return;
+		const isPaused = untracked(followPaused);
+		// While actively following, maintainVisibleContentPosition moves the list
+		// to the new end; avoid flashing the button before that scroll commits.
+		if (!isPaused && untracked(atEnd)) return;
+		if (!isPaused && lastMaxOffset <= 0) {
+			if (!untracked(atEnd) || untracked(away)) {
+				batch(() => {
+					atEnd.set(true);
+					away.set(false);
+				});
+			}
+			return;
+		}
+		if (!isPaused) return;
+		const offsetY =
+			lastOffsetY ??
+			(prevMaxOffset === 0 ? 0 : restore === null ? prevMaxOffset : null);
+		if (offsetY === null) return;
+		const clampedOffsetY = Math.min(offsetY, lastMaxOffset);
+		const isAtEnd = lastMaxOffset - clampedOffsetY <= followThreshold;
+		const nextAway = shouldShowChatScrollToLatest(
+			{
+				clientHeight: viewport,
+				scrollHeight: lastContentHeight,
+				scrollTop: clampedOffsetY,
+			},
+			untracked(away),
+		);
+		if (untracked(atEnd) !== isAtEnd || untracked(away) !== nextAway) {
+			batch(() => {
+				atEnd.set(isAtEnd);
+				away.set(nextAway);
+			});
 		}
 	};
 	const handleContentSizeChange = ({ size }: { size: { height: number } }) => {
+		const prevMaxOffset = lastMaxOffset;
 		noteContentHeight(size.height);
+		syncAwayForContentSize(prevMaxOffset);
 		schedulePinnedCheck();
 		scheduleInitialReveal();
 	};
@@ -529,6 +585,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const maxOffset = Math.max(0, contentSize.height - size.height);
 		lastMaxOffset = maxOffset;
 		lastScrollMaxOffset = maxOffset;
+		lastOffsetY = offset.y;
 		const isAtEnd = maxOffset - offset.y <= followThreshold;
 		const scrollResult = disclosureFollow.onScroll({
 			offsetY: offset.y,
@@ -628,6 +685,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	const handleScrollEnd = ({ offset }: { offset: { y: number } }) => {
 		dragging = false;
+		lastOffsetY = offset.y;
 		const wasCatchingUp = catchingUpToEnd;
 		const wasReachedEnd = reachedEndDuringScroll;
 		const contentGrew = contentGrewSinceEndIntent;
@@ -728,7 +786,11 @@ export function ChatMessages(props: ChatMessagesProps) {
 		const frame = requestAnimationFrame(() => {
 			const followOnResume = suspendedFollowing;
 			suspendedFollowing = undefined;
-			if (followOnResume) jumpToLatest(false);
+			if (followOnResume) {
+				jumpToLatest(false);
+			} else {
+				syncAwayForContentSize(lastMaxOffset);
+			}
 		});
 		return () => cancelAnimationFrame(frame);
 	});
@@ -766,7 +828,11 @@ export function ChatMessages(props: ChatMessagesProps) {
 								}
 					}
 					onLayout={({ bounds }) => {
+						const prevMaxOffset = lastMaxOffset;
 						updateViewportHeight(bounds.size.height);
+						if (lastContentHeight > 0) {
+							syncAwayForContentSize(prevMaxOffset);
+						}
 						schedulePinnedCheck();
 					}}
 				>
