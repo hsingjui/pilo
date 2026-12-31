@@ -277,7 +277,9 @@ impl Drop for BootstrapFixture {
 fn create_project_session_dir(cwd: &str) -> Result<PathBuf, String> {
     let sessions = std::env::var_os("PI_CODING_AGENT_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pi/agent")))
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pi").join("agent"))
+        })
         .ok_or("Pi agent directory is unavailable")?
         .join("sessions");
     fs::create_dir_all(&sessions).map_err(|error| error.to_string())?;
