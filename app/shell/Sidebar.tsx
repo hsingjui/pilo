@@ -19,7 +19,6 @@ import { sortSidebarSessionsByRecency } from "@shared/sidebar/session-list";
 import type { Connection } from "@shared/api/pi-runtime-types";
 import { isDefaultWorkspace, type Project } from "@shared/api/projects-types";
 import type { AppStore } from "../state/app-store";
-import { chatPx } from "../chat/layout";
 import { HostList } from "../hosts/host-list";
 import type { HostEntry, HostRegistry } from "../hosts/host-registry";
 import type { HostSession } from "../hosts/host-session";
@@ -153,59 +152,64 @@ function SidebarContents(props: SidebarProps) {
 					offset: scrollOffset,
 				};
 				return (
-					<Scroll
-						ref={(node) => {
-							scroll = node;
-						}}
-						testID="sidebar-projects"
-						class="min-h-0 min-w-0 flex-1"
-						bounces={false}
-						onScroll={
-							recent ? undefined : ({ offset }) => scrollOffset.set(offset.y)
-						}
-						scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
-					>
-						<View
-							ref={(node) => {
-								content = node;
-							}}
-							class="min-w-0 pt-1 pr-2.5 pb-3 pl-1.5"
-						>
-							{hosts ? (
-								<HostList
-									registry={hosts}
-									entries={entries}
-									sectionClass={SECTION}
-									renderProjects={
-										recent
-											? undefined
-											: (host, fallback) => (
-													<HostConnectionGroups
-														{...props}
-														hosts={hosts}
-														host={host}
-														viewport={viewport}
-														fallback={fallback}
-													/>
-												)
-									}
-								/>
-							) : null}
-							{recent ? (
-								<RecentSection {...props} projects={projects} />
-							) : !hosts ? (
-								<Each of={groups()} key={(group) => group.connection.id}>
-									{(group) => (
-										<ConnectionSection
-											{...props}
-											group={group}
-											viewport={viewport}
+					<SessionGlide
+						viewport={(onScroll) => (
+							<Scroll
+								ref={(node) => {
+									scroll = node;
+								}}
+								testID="sidebar-projects"
+								class="min-h-0 min-w-0 flex-1"
+								bounces={false}
+								onScroll={({ offset }) => {
+									onScroll();
+									if (!recent) scrollOffset.set(offset.y);
+								}}
+								scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
+							>
+								<View
+									ref={(node) => {
+										content = node;
+									}}
+									class="min-w-0 pt-1 pr-2.5 pb-3 pl-1.5"
+								>
+									{hosts ? (
+										<HostList
+											registry={hosts}
+											entries={entries}
+											sectionClass={SECTION}
+											renderProjects={
+												recent
+													? undefined
+													: (host, fallback) => (
+															<HostConnectionGroups
+																{...props}
+																hosts={hosts}
+																host={host}
+																viewport={viewport}
+																fallback={fallback}
+															/>
+														)
+											}
 										/>
-									)}
-								</Each>
-							) : null}
-						</View>
-					</Scroll>
+									) : null}
+									{recent ? (
+										<RecentSection {...props} projects={projects} />
+									) : !hosts ? (
+										<Each of={groups()} key={(group) => group.connection.id}>
+											{(group) => (
+												<ConnectionSection
+													{...props}
+													group={group}
+													viewport={viewport}
+												/>
+											)}
+										</Each>
+									) : null}
+								</View>
+							</Scroll>
+						)}
+					/>
 				);
 			}}
 		</View>
@@ -381,7 +385,7 @@ function RecentSection(
 					!hasSessions() ? (
 						<NoSessions testID={RECENT_SECTION} />
 					) : (
-						<SessionGlide>
+						<View class="w-full min-w-0 gap-(--pilo-sidebar-session-gap)">
 							<Each of={sessions()} key={sessionRowKey}>
 								{(session) => (
 									<SessionRow
@@ -396,7 +400,7 @@ function RecentSection(
 									/>
 								)}
 							</Each>
-						</SessionGlide>
+						</View>
 					)
 				}
 			/>
@@ -411,64 +415,68 @@ function ArchivedSessions(props: {
 }) {
 	const archive = useArchivedSessions(props.store, props.view);
 	return (
-		<Scroll
-			testID="sidebar-archived-sessions"
-			class="min-h-0 min-w-0 flex-1"
-			bounces={false}
-			scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
-		>
-			<View class="gap-3 pt-1 pr-2.5 pb-3 pl-1.5">
-				<Each of={archive.groups()} key={({ project }) => project.id}>
-					{(group) => (
-						<View class="gap-(--pilo-sidebar-session-gap)">
-							{() =>
-								props.view()?.projectId === undefined && (
-									<View class="ml-px px-2">
-										<Text
-											testID={`sidebar-archived-project:${group().project.id}`}
-											class="truncate font-sans font-medium text-sidebar-foreground-muted"
-											style={sidebarText("xs")}
-										>
-											{sidebarProjectName(group().project)}
-										</Text>
-									</View>
-								)
-							}
-							<SessionGlide>
-								<Each of={group().sessions} key={sessionRowKey}>
-									{(session) => (
-										<SessionRow
-											store={props.store}
-											session={session}
-											onSelectChat={props.onSelectChat}
-										/>
-									)}
-								</Each>
-							</SessionGlide>
-						</View>
-					)}
-				</Each>
-				{() => {
-					const failed = archive.failed();
-					const loading = archive.loading();
-					if (!failed && !loading && archive.groups().length > 0) return null;
-					return (
-						<Text
-							class="px-3 py-8 text-center font-sans text-sidebar-foreground-muted"
-							style={sidebarText("xs")}
-						>
-							{t(
-								loading
-									? "sidebar.refreshingSessions"
-									: failed
-										? "sidebar.loadArchivedFailed"
-										: "sidebar.noArchivedSessions",
+		<SessionGlide
+			viewport={(onScroll) => (
+				<Scroll
+					testID="sidebar-archived-sessions"
+					class="min-h-0 min-w-0 flex-1"
+					bounces={false}
+					onScroll={onScroll}
+					scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
+				>
+					<View class="gap-3 pt-1 pr-2.5 pb-3 pl-1.5">
+						<Each of={archive.groups()} key={({ project }) => project.id}>
+							{(group) => (
+								<View class="gap-(--pilo-sidebar-session-gap)">
+									{() =>
+										props.view()?.projectId === undefined && (
+											<View class="ml-px px-2">
+												<Text
+													testID={`sidebar-archived-project:${group().project.id}`}
+													class="truncate font-sans font-medium text-sidebar-foreground-muted"
+													style={sidebarText("xs")}
+												>
+													{sidebarProjectName(group().project)}
+												</Text>
+											</View>
+										)
+									}
+									<Each of={group().sessions} key={sessionRowKey}>
+										{(session) => (
+											<SessionRow
+												store={props.store}
+												session={session}
+												onSelectChat={props.onSelectChat}
+											/>
+										)}
+									</Each>
+								</View>
 							)}
-						</Text>
-					);
-				}}
-			</View>
-		</Scroll>
+						</Each>
+						{() => {
+							const failed = archive.failed();
+							const loading = archive.loading();
+							if (!failed && !loading && archive.groups().length > 0)
+								return null;
+							return (
+								<Text
+									class="px-3 py-8 text-center font-sans text-sidebar-foreground-muted"
+									style={sidebarText("xs")}
+								>
+									{t(
+										loading
+											? "sidebar.refreshingSessions"
+											: failed
+												? "sidebar.loadArchivedFailed"
+												: "sidebar.noArchivedSessions",
+									)}
+								</Text>
+							);
+						}}
+					</View>
+				</Scroll>
+			)}
+		/>
 	);
 }
 
@@ -956,8 +964,7 @@ function AllProjectSessions(
 				<List
 					testID={`${section}:all`}
 					class="min-h-0 min-w-0 flex-1"
-					contentClass="pt-1 pr-2.5 pb-3 pl-1.5"
-					contentStyle={{ gap: chatPx(token("pilo-sidebar-session-gap")) }}
+					contentClass="gap-(--pilo-sidebar-session-gap) pt-1 pr-2.5 pb-3 pl-1.5"
 					bounces={false}
 					onScroll={onScroll}
 					scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}

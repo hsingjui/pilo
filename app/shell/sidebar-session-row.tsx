@@ -1,6 +1,5 @@
 import {
 	type Accessor,
-	type Bounds,
 	cleanup,
 	computed,
 	effect,
@@ -24,7 +23,7 @@ import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Menu, menuPopupClass, menuPopupStyle } from "../ui/menu";
 import { MenuItem } from "../ui/menu-item";
-import { RowGlide } from "../ui/row-glide";
+import { createRowGlideProps, RowGlide } from "../ui/row-glide";
 import { createHover } from "../ui/hover";
 import { MOTION, tactileTransition } from "../ui/motion";
 import { AppToaster, showToast } from "../ui/app-toasts";
@@ -177,8 +176,7 @@ export function SessionRow(props: {
 	});
 	const toasts = AppToaster();
 	const glide = SessionGlideContext();
-	const trackViewportRow = glide?.trackViewportRow;
-	let bounds: Bounds | null = null;
+	const glideProps = createRowGlideProps(glide);
 	const menuOpen = signal(false);
 	const contextOpen = signal(false);
 	const archiveFocused = signal(false);
@@ -363,7 +361,7 @@ export function SessionRow(props: {
 		<View class="min-h-6 min-w-0 flex-row items-center">
 			<Text
 				testID={`session:${session().id}:title`}
-				class={`min-w-0 flex-1 truncate font-sans ${
+				class={`pointer-events-none min-w-0 flex-1 truncate font-sans ${
 					selected()
 						? "text-sidebar-selection-foreground"
 						: "text-sidebar-foreground dark:text-sidebar-foreground/75"
@@ -642,19 +640,7 @@ export function SessionRow(props: {
 		);
 
 	return (
-		<View
-			class="relative w-full min-w-0"
-			onLayout={(event) => {
-				bounds = event.bounds;
-			}}
-			onMouseEnter={trackViewportRow ? undefined : () => glide?.show(bounds)}
-			onMouseLeave={glide?.leaveViewportRow}
-			onMouseMove={
-				trackViewportRow
-					? (event) => trackViewportRow(bounds, event)
-					: undefined
-			}
-		>
+		<View class="relative w-full min-w-0" {...glideProps}>
 			{() =>
 				archived() || navigationOnly ? (
 					rowTrigger()

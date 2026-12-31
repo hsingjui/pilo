@@ -22,6 +22,7 @@ import {
 	springTransition,
 	tactileTransition,
 } from "../ui/motion";
+import { createRowGlideProps, RowGlideContext } from "../ui/row-glide";
 import { t } from "../state/i18n";
 
 /**
@@ -76,6 +77,7 @@ export function createSidebarProjectRowAppearance(
 		selected?: Accessor<boolean>;
 		refreshing?: Accessor<boolean>;
 		menuOpen?: Accessor<boolean>;
+		glided?: boolean;
 	} = {},
 ) {
 	const hover = createHover();
@@ -89,7 +91,8 @@ export function createSidebarProjectRowAppearance(
 	const rowStateClass = () => {
 		if (state.selected?.())
 			return "border-(--pilo-sidebar-selected-border) bg-(--pilo-sidebar-selected-background)";
-		return state.menuOpen?.() ? "bg-sidebar-hover" : "hover:bg-sidebar-hover";
+		if (state.menuOpen?.()) return "bg-sidebar-hover";
+		return state.glided ? "" : "hover:bg-sidebar-hover";
 	};
 	return {
 		hover: hover.props,
@@ -120,6 +123,10 @@ export function SidebarSectionHeader(props: {
 	children?: JSX.Element;
 }) {
 	const hover = createHover();
+	const glide = RowGlideContext();
+	const glideProps = createRowGlideProps(glide, {
+		enabled: () => !props.disabled,
+	});
 	const foreground = () =>
 		token(
 			!props.disabled && hover.hovered()
@@ -139,6 +146,7 @@ export function SidebarSectionHeader(props: {
 	);
 	return (
 		<View
+			{...glideProps}
 			class="group flex-row items-center gap-0.5 rounded-md border border-transparent pr-2"
 			style={{ minHeight: sidebarRowHeight("pilo-sidebar-env-height") }}
 		>

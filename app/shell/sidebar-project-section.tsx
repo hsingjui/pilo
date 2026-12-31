@@ -1,6 +1,5 @@
 import {
 	type Accessor,
-	type Bounds,
 	cleanup,
 	computed,
 	createMotion,
@@ -37,6 +36,7 @@ import {
 	viewTransition,
 } from "../ui/motion";
 import { Spinner } from "../ui/spinner";
+import { createRowGlideProps } from "../ui/row-glide";
 import { tooltipStyle } from "../ui/tooltip";
 import { t } from "../state/i18n";
 import {
@@ -54,7 +54,7 @@ import {
 	sidebarSessions,
 } from "../state/sidebar-projects";
 import type { SidebarProjectSort } from "./sidebar-project-sort";
-import { SessionGlide, SessionGlideContext } from "./sidebar-session-glide";
+import { SessionGlideContext } from "./sidebar-session-glide";
 import { SessionRow } from "./sidebar-session-row";
 import type { SidebarSettingsStore } from "./sidebar-settings";
 
@@ -82,6 +82,7 @@ export function ProjectSection(props: {
 	cleanup(() => sort?.removeRow(id()));
 	const name = () => sidebarProjectName(props.project());
 	const selectProject = () => {
+		glide?.dismiss();
 		if (background) {
 			background.onSelectProject(id());
 			return;
@@ -120,10 +121,15 @@ export function ProjectSection(props: {
 	);
 	const menuOpen = signal(false);
 	const confirmingRemove = signal(false);
+	const glide = SessionGlideContext();
+	const glideProps = createRowGlideProps(glide, {
+		enabled: () => !sort?.draggedId(),
+	});
 	const appearance = createSidebarProjectRowAppearance({
 		selected,
 		refreshing,
 		menuOpen,
+		glided: Boolean(glide),
 	});
 	const row = signal<ViewRef | null>(null);
 	const detailsOpen = signal(false);
@@ -169,7 +175,7 @@ export function ProjectSection(props: {
 			onLayout={sort && (({ bounds }) => sort.recordRow(id(), bounds))}
 		>
 			<Foreground.Provider value={appearance.foreground}>
-				<View ref={row.set} testID={`${testID()}:row`}>
+				<View ref={row.set} testID={`${testID()}:row`} {...glideProps}>
 					<Button
 						testID={`${testID()}:select`}
 						onMouseEnter={() => {
@@ -245,6 +251,7 @@ export function ProjectSection(props: {
 							onResponderGrant={(event) => {
 								if (!canDrag()) return;
 								closeDetails();
+								glide?.dismiss();
 								return sort?.start(id(), event, row());
 							}}
 							onResponderMove={sort?.track}
@@ -600,7 +607,7 @@ function ProjectSessions(props: {
 		<>
 			{() =>
 				hasSessions() ? (
-					<SessionGlide>
+					<View class="w-full min-w-0 gap-(--pilo-sidebar-session-gap)">
 						<Each of={sessions().visible} key={sessionRowKey}>
 							{(session) => (
 								<SessionRow
@@ -619,7 +626,7 @@ function ProjectSessions(props: {
 								/>
 							) : null
 						}
-					</SessionGlide>
+					</View>
 				) : null
 			}
 			{() => {
@@ -677,15 +684,9 @@ function ProjectSessions(props: {
 
 /** 「查看全部」: opens the project's every session in the list. */
 function ViewAllRow(props: { testID: string; onPress: () => void }) {
-	const glide = SessionGlideContext();
-	let bounds: Bounds | null = null;
+	const glideProps = createRowGlideProps(SessionGlideContext());
 	return (
-		<View
-			onLayout={(event) => {
-				bounds = event.bounds;
-			}}
-			onMouseEnter={() => glide?.show(bounds)}
-		>
+		<View {...glideProps}>
 			<Button
 				testID={props.testID}
 				class="group w-full flex-row items-center gap-1.5 rounded-md border border-transparent px-2 py-1"

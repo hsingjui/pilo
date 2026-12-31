@@ -12,6 +12,7 @@ import {
 	untracked,
 	View,
 	type ViewStyle,
+	type ViewProps,
 } from "nsh";
 import { classNames } from "./class-names";
 import { MOTION, tactileTransition } from "./motion";
@@ -36,6 +37,7 @@ export const RowGlideContext = context<RowGlideController | null>(null);
 export interface RowGlideProps {
 	class?: string;
 	style?: StyleProp<ViewStyle>;
+	onLayout?: ViewProps["onLayout"];
 	/** Pill surface class for normal rows. */
 	pillClass?: string;
 	/** Pill surface class for destructive rows (e.g. Delete menu items). */
@@ -207,6 +209,12 @@ export function RowGlide(props: RowGlideProps) {
 		? (props.viewportPillInsetClass ?? "inset-x-0")
 		: "inset-x-0";
 
+	const updateViewportTop = viewport
+		? ({ pagePosition, position }: MouseEvent) => {
+				viewportTop = pagePosition.y - position.y;
+			}
+		: undefined;
+
 	return (
 		<View
 			class={classNames(
@@ -216,13 +224,9 @@ export function RowGlide(props: RowGlideProps) {
 				props.class,
 			)}
 			style={props.style}
-			onMouseEnter={
-				viewport
-					? ({ pagePosition, position }) => {
-							viewportTop = pagePosition.y - position.y;
-						}
-					: undefined
-			}
+			onLayout={props.onLayout}
+			onMouseEnter={updateViewportTop}
+			onMouseMove={updateViewportTop}
 			onMouseLeave={() => {
 				viewportTop = null;
 				if (props.fadeOnMouseLeave !== false) fadeOut();
@@ -248,4 +252,35 @@ export function RowGlide(props: RowGlideProps) {
 			</RowGlideContext.Provider>
 		</View>
 	);
+}
+
+/** Binds a row's layout and pointer events to the nearest `RowGlide`. */
+export function createRowGlideProps(
+	glide: RowGlideController | null,
+	options?: {
+		enabled?: () => boolean;
+		tone?: () => RowGlideTone;
+	},
+) {
+	let bounds: Bounds | null = null;
+	const trackViewportRow = glide?.trackViewportRow;
+	const show = (event?: MouseEvent) => {
+		if (!glide || options?.enabled?.() === false) return;
+		const tone = options?.tone?.();
+		if (trackViewportRow) {
+			if (event) trackViewportRow(bounds, event, tone);
+		} else {
+			glide.show(bounds, tone);
+		}
+	};
+	return {
+		onLayout: (event: { bounds: Bounds }) => {
+			bounds = event.bounds;
+		},
+		onMouseEnter: glide ? (event: MouseEvent) => show(event) : undefined,
+		onMouseMove: trackViewportRow
+			? (event: MouseEvent) => show(event)
+			: undefined,
+		onMouseLeave: glide?.leaveViewportRow,
+	};
 }

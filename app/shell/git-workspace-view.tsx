@@ -739,8 +739,7 @@ function GitWorkspacePanel(props: {
 												<List
 													testID="git-file-list"
 													class="min-h-0 flex-1"
-													contentClass="px-2"
-													contentStyle={{ gap: 2 }}
+													contentClass="gap-0.5 px-2"
 													bounces={false}
 													onScroll={onScroll}
 													scrollbar={scrollbarTheme({
